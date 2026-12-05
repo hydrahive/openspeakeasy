@@ -72,6 +72,7 @@ export class Realtime {
   private pending = new Map<string, PendingSend>();
   private stateCbs = new Set<(s: ConnState) => void>();
   private unreadCbs = new Set<(rooms: UnreadRoom[]) => void>();
+  private presenceCbs = new Set<(online: string[]) => void>();
   private state: ConnState = "offline";
   private ready = false;
   private closed = false;
@@ -168,6 +169,20 @@ export class Realtime {
     };
   }
 
+  /**
+   * Fordert die Anwesenheit an (ADR 0008). Der Server meldet zuerst die vollständige Liste der Benutzernamen, die
+   * online sind, und danach bei jeder Änderung wieder die vollständige Liste. Nach jedem Wiederverbinden wird neu
+   * angefordert.
+   */
+  watchPresence(cb: (online: string[]) => void): () => void {
+    this.presenceCbs.add(cb);
+    this.start();
+    this.raw({ type: "watch_presence", id: "wp" });
+    return () => {
+      this.presenceCbs.delete(cb);
+    };
+  }
+
   /** Sendet eine Nachricht. Das Versprechen wird mit der Bestätigung erfüllt, auch nach einem Wiederverbinden. */
   send(room: string, content: Record<string, unknown>, txn: string, eventType = "chat.message.v1"): Promise<Ack> {
     if (this.closed) return Promise.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
@@ -218,12 +233,19 @@ export class Realtime {
         this.setState("online");
         for (const r of this.subs.keys()) this.sendSubscribe(r);
         if (this.unreadCbs.size > 0) this.raw({ type: "watch_unread", id: "wu" });
+        if (this.presenceCbs.size > 0) this.raw({ type: "watch_presence", id: "wp" });
         for (const p of this.pending.values()) this.transmit(p);
         return;
       }
       case "unread": {
         const rooms = Array.isArray(m.rooms) ? (m.rooms as UnreadRoom[]) : [];
         for (const cb of [...this.unreadCbs]) cb(rooms);
+        return;
+      }
+      case "presence": {
+        const list = m["online"];
+        const online = Array.isArray(list) ? (list as unknown[]).filter((x): x is string => typeof x === "string") : [];
+        for (const cb of [...this.presenceCbs]) cb(online);
         return;
       }
       case "event": {

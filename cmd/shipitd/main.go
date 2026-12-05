@@ -13,10 +13,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"shipit-connect/internal/accounts"
+	"shipit-connect/internal/blobs"
 	"shipit-connect/internal/buildinfo"
 	"shipit-connect/internal/config"
 	"shipit-connect/internal/db"
@@ -83,6 +85,12 @@ func main() {
 		log.Error("Räume", "fehler", err)
 		os.Exit(2)
 	}
+	store, err := blobs.NewFS(filepath.Join(cfg.DataDir, "anhaenge"))
+	if err != nil {
+		log.Error("Anhänge", "fehler", err)
+		os.Exit(2)
+	}
+	rms.SetBlobs(store)
 	if len(os.Args) > 1 && os.Args[1] != "" && os.Args[1][0] != '-' {
 		os.Exit(runCommand(ctx, os.Args[1:], cfg, acc))
 	}
@@ -94,6 +102,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	go cleanupLoop(ctx, log, rms)
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -111,4 +120,23 @@ func newLogger(level string) *slog.Logger {
 	var l slog.Level
 	_ = l.UnmarshalText([]byte(level))
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: l}))
+}
+
+// cleanupLoop räumt Uploads auf, die nie an eine Nachricht gehängt wurden, und verwaiste Dateien (ADR 0009).
+func cleanupLoop(ctx context.Context, log *slog.Logger, rms *rooms.Service) {
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		n, err := rms.CleanupOrphans(ctx, rooms.PendingTTL)
+		if err != nil && ctx.Err() == nil {
+			log.Error("Aufräumen der Anhänge", "fehler", err)
+		} else if n > 0 {
+			log.Info("Anhänge aufgeräumt", "entfernt", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

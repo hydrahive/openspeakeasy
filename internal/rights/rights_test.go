@@ -127,6 +127,28 @@ func TestOnlyAuthorEditsAndDeletes(t *testing.T) {
 	}
 }
 
+// Anhänge folgen genau den Raumrechten: Hochladen wie Schreiben, Abrufen wie Lesen.
+func TestAttachmentRightsFollowRoomRights(t *testing.T) {
+	cases := []Resource{
+		{Exists: true, Visibility: VisCommunity},
+		{Exists: true, Visibility: VisPrivate},
+		{Exists: true, Visibility: VisPrivate, IsMember: true},
+		{Exists: true, Visibility: VisPrivate, IsMember: true, Kind: KindDM},
+		{Exists: true, Visibility: VisPrivate, Kind: KindDM},
+		{},
+	}
+	for _, r := range cases {
+		for _, s := range []Subject{owner, member, {}, {UserID: 3, Role: RoleMember, Disabled: true}} {
+			if Can(s, AttachmentUpload, r) != Can(s, RoomSend, r) {
+				t.Errorf("Hochladen weicht vom Schreiben ab: %+v %+v", s, r)
+			}
+			if Can(s, AttachmentRead, r) != Can(s, RoomRead, r) {
+				t.Errorf("Abrufen weicht vom Lesen ab: %+v %+v", s, r)
+			}
+		}
+	}
+}
+
 func TestDirectMessageAndUserListAreOpenToEveryAccountButNotToAnonymous(t *testing.T) {
 	for _, a := range []string{DMCreate, UserList} {
 		for _, s := range []Subject{owner, member} {

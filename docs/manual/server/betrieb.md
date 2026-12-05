@@ -120,12 +120,21 @@ Der Server startet dann nicht (Exit-Code `2`). **Grund:** Der Servername steckt 
 - Den **Servernamen** zu ändern ist **nicht vorgesehen**. Wähle ihn zu Beginn mit Bedacht. Ein Umzug auf einen neuen Namen wird erst mit der Kontoumzug-Funktion (Meilenstein M9) möglich.
 - `identity.json` gehört in die Datensicherung. Fehlt die Datei, schreibt der Server beim nächsten Start den *konfigurierten* Namen neu fest. Stelle deshalb bei einer Wiederherstellung sicher, dass der Name zur wiederhergestellten Datenbank passt.
 
+## Anhänge und Anwesenheit
+
+- **Anhänge** liegen im Klartext unter `<SHIPIT_DATA_DIR>/anhaenge/`. Eine Sicherung der Datenbank allein enthält **keine** Dateien, eine des Verzeichnisses allein keine Zuordnung: **sichere beides gemeinsam**. Eine Datei, deren Nachricht gelöscht wurde, ist aus dem Verzeichnis entfernt; **ältere Sicherungen enthalten sie weiter**.
+- **Größe:** höchstens 25 MiB je Datei. Der Server hat **keine Obergrenze für den Gesamtplatz** und keine Kontingente je Konto; behalte den freien Platz im Datenverzeichnis selbst im Auge.
+- **Aufräumen:** Der Server entfernt alle 10 Minuten hochgeladene Dateien, die seit über einer Stunde an keiner Nachricht hängen, sowie Dateien ohne Eintrag in der Datenbank (laut Programmtext erscheint dann die Meldung „Anhänge aufgeräumt“ im Protokoll; am laufenden Server nicht geprüft). Die Aufräumfunktion ist in Tests belegt, nicht unter Last.
+- **Keine Virenprüfung.** Der Server prüft Dateien nicht auf Schadsoftware.
+- **Anwesenheit** liegt nur im Arbeitsspeicher des Prozesses. Ein Neustart vergisst sie; die Clients holen sie beim Wiederverbinden neu. Mehrere Server-Prozesse hinter einem Verteiler werden nicht unterstützt (jeder kennt nur seine Verbindungen).
+
 ## Dateien und Rechte
 
 | Pfad | Inhalt | Rechte |
 |---|---|---|
 | `<SHIPIT_DATA_DIR>/` | alle Daten des Servers | `0700` (nur der Benutzer des Servers) |
 | `<SHIPIT_DATA_DIR>/identity.json` | festgeschriebener Servername und Zeitpunkt | `0600` |
+| `<SHIPIT_DATA_DIR>/anhaenge/` | hochgeladene Dateien, je Datei eine zufällige Kennung, in Unterordnern nach den ersten zwei Zeichen | `0700` |
 
 Der Server läuft **nicht als root**. Lege einen eigenen Benutzer an und gib ihm nur das Datenverzeichnis.
 

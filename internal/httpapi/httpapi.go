@@ -16,6 +16,7 @@ import (
 	"shipit-connect/internal/accounts"
 	"shipit-connect/internal/buildinfo"
 	"shipit-connect/internal/config"
+	"shipit-connect/internal/presence"
 	"shipit-connect/internal/rooms"
 )
 
@@ -35,6 +36,7 @@ type Server struct {
 	accounts *accounts.Service
 	rooms    *rooms.Service
 	wsc      wsConns
+	presence *presence.Registry
 	log      *slog.Logger
 	ui       fs.FS // Weboberfläche (kann leer sein)
 }
@@ -58,7 +60,7 @@ func NewServer(d Deps) *Server {
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	return &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, log: l, ui: d.UI}
+	return &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, log: l, ui: d.UI, presence: presence.New(presenceGrace)}
 }
 
 type nopWriter struct{}
@@ -103,7 +105,7 @@ func (s *Server) routes() []Route {
 			},
 		},
 	}
-	return append(append(append(base, s.routesAuth()...), s.routesRooms()...), s.routesWS()...)
+	return append(append(append(base, s.routesAuth()...), s.routesRooms()...), append(s.routesAttachments(), s.routesWS()...)...)
 }
 
 // Doc ist die für das Handbuch nötige Sicht auf eine Route.

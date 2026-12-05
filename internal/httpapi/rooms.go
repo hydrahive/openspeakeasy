@@ -29,6 +29,13 @@ type roomJSON struct {
 	Capabilities map[string]bool `json:"capabilities"`
 }
 
+type memberJSON struct {
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Owner       bool   `json:"owner"`
+}
+
 type peerJSON struct {
 	ID          string `json:"id"`
 	Username    string `json:"username"`
@@ -54,6 +61,8 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 		writeErr(w, http.StatusForbidden, "forbidden", "Dafür fehlt dir die Berechtigung.")
 	case errors.Is(err, rooms.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", "Diesen Raum gibt es nicht.")
+	case errors.Is(err, rooms.ErrNoStore):
+		writeErr(w, http.StatusServiceUnavailable, "attachments_off", "Anhänge sind auf diesem Server nicht eingerichtet.")
 	case errors.Is(err, rooms.ErrUnknown):
 		writeErr(w, http.StatusNotFound, "user_not_found", "Dieses Konto gibt es nicht.")
 	case errors.As(err, &ie):
@@ -63,6 +72,12 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 			status = http.StatusConflict
 		case "target_not_found", "thread_root_not_found":
 			status = http.StatusNotFound
+		case "file_too_large":
+			status = http.StatusRequestEntityTooLarge
+		case "too_many_pending":
+			status = http.StatusTooManyRequests
+		case "attachment_unavailable", "attachment_mismatch":
+			status = http.StatusConflict
 		}
 		writeJSON(w, status, map[string]any{"error": apiError{Code: ie.Code, Message: ie.Msg, Field: ie.Field}})
 	default:
@@ -259,6 +274,22 @@ func (s *Server) routesRooms() []Route {
 					return
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"seq": mark})
+			}),
+		},
+		{
+			Method: "GET", Path: "/api/v1/rooms/{room}/members", Auth: "Sitzung, Leserecht im Raum", Since: "M1",
+			Summary: "Liefert die Konten, die diesen Raum lesen dürfen (Mitgliederliste): in einem offenen Raum alle Konten dieses Servers, in einem privaten Raum und in einer Direktnachricht die eingetragenen. Je Konto Kennung, Benutzername, Anzeigename und `owner` (ob es Besitzer ist). Besitzer stehen zuerst, danach alphabetisch. Das eigene Konto ist enthalten.",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				ms, err := s.rooms.Members(r.Context(), actorFrom(r), r.PathValue("room"))
+				if err != nil {
+					s.handleRoomErr(w, r, err)
+					return
+				}
+				out := make([]memberJSON, 0, len(ms))
+				for _, m := range ms {
+					out = append(out, memberJSON{m.ID, m.Username, m.DisplayName, m.Owner})
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"members": out})
 			}),
 		},
 	}

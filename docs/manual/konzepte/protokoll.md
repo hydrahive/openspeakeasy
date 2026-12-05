@@ -79,7 +79,7 @@ Jede Nachricht und jede Änderung in einem Raum ist ein **Ereignis**. Beispiel, 
 
 | `type` | `content` | Wer darf |
 |---|---|---|
-| `chat.message.v1` | `{"body": "Text"}`, als Antwort im Faden zusätzlich `"thread_root": "$…"`, mit Erwähnungen zusätzlich `"mentions": ["@name:servername", …]` | jedes Konto mit Schreibrecht im Raum |
+| `chat.message.v1` | `{"body": "Text"}`, als Antwort im Faden zusätzlich `"thread_root": "$…"`, mit Erwähnungen zusätzlich `"mentions": ["@name:servername", …]`, mit Dateien zusätzlich `"attachments": [{"id","name","size","type"}, …]` (höchstens 10; mit Anhang darf `body` leer sein) | jedes Konto mit Schreibrecht im Raum |
 | `chat.edit.v1` | `{"target": "$…", "body": "neuer Text"}` | nur der Verfasser der Nachricht |
 | `chat.delete.v1` | `{"target": "$…"}` | nur der Verfasser der Nachricht |
 | `room.created.v1` | `{"name": "…", "visibility": "community"\|"private"}` | der Server (immer `seq` 1) |
@@ -151,9 +151,10 @@ Ein WebSocket unter `/api/v1/ws`. Jede Nachricht ist ein JSON-Textrahmen mit `"v
 | `subscribe` | `room_id`, `since` (letzte bekannte `seq`, 0 für nichts) | Antwort `ack`, dann alle Ereignisse mit `seq` > `since` als `event` (in Seiten zu 100), danach `synced`, danach live |
 | `unsubscribe` | `room_id` | Antwort `ack` |
 | `watch_unread` | nichts | Antwort `ack`, dann **einmal der Gesamtstand** aller lesbaren Räume als `unread` (auch mit leerer Liste), danach nur noch Änderungen. Kann jederzeit wiederholt werden und liefert dann wieder den Gesamtstand |
+| `watch_presence` | nichts | Antwort `ack`, dann **sofort die vollständige Liste** der Konten, die online sind, als `presence`, danach bei jeder Änderung wieder die vollständige Liste. Kann wiederholt werden |
 | `send` | `room_id`, `event_type` (`chat.message.v1`, `chat.edit.v1` oder `chat.delete.v1`), `content`, `txn_id` | Antwort `ack` mit `seq`, `event` und `duplicate` |
 
-**Nachrichten des Servers:** `ready` (nach dem Aufbau, mit dem angemeldeten Konto), `event`, `synced` (alles bis zur aktuellen Position geliefert), `ack`, `since_ahead` (der Client kennt eine spätere Position als der Server, z. B. nach einer Wiederherstellung aus einer Sicherung; er muss neu laden), `unsubscribed` (z. B. Mitgliedschaft entzogen; mit `reason`), `error` (mit `code` und `message`), `pong` und, nur nach `watch_unread`, `unread` (`rooms`: je Raum `room_id`, `last_seq`, `unread`, `mentions`).
+**Nachrichten des Servers:** `ready` (nach dem Aufbau, mit dem angemeldeten Konto), `event`, `synced` (alles bis zur aktuellen Position geliefert), `ack`, `since_ahead` (der Client kennt eine spätere Position als der Server, z. B. nach einer Wiederherstellung aus einer Sicherung; er muss neu laden), `unsubscribed` (z. B. Mitgliedschaft entzogen; mit `reason`), `error` (mit `code` und `message`), `pong` nach `watch_unread` `unread` (`rooms`: je Raum `room_id`, `last_seq`, `unread`, `mentions`) und nach `watch_presence` `presence` (`online`: sortierte Liste der Benutzernamen; Konten ohne offene Verbindung erscheinen nach einer Schonfrist von 3 Sekunden nicht mehr).
 
 **Zusagen** (jede ist durch einen Test belegt):
 
@@ -161,10 +162,10 @@ Ein WebSocket unter `/api/v1/ws`. Jede Nachricht ist ein JSON-Textrahmen mit `"v
 - **Fortsetzen:** Mit `since` bekommt ein Client nach einem Abbruch genau das Verpasste, in Reihenfolge.
 - **Wiederholungsschutz:** Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt **genau ein** Ereignis, auch bei 20 gleichzeitigen Sendungen und nach einem Verbindungsabbruch. Das gilt auch für Bearbeiten und Löschen. Wird eine Nachricht gelöscht und danach ihre ursprüngliche Sendung wiederholt, liefert der Server das geschwärzte Ereignis zurück; der Text kommt nicht wieder. Jede Wiederholung bekommt dasselbe Ereignis mit `duplicate: true`. Dieselbe `txn_id` mit **anderem Inhalt** wird mit `txn_conflict` abgelehnt (HTTP 409). Eine abgelehnte oder zurückgerollte Sendung verbraucht keine Position.
 - **Rechte gelten laufend:** Wird die Mitgliedschaft entzogen, endet die Zustellung für diesen Raum sofort (`unsubscribed`). Bei jedem `send` wird zusätzlich geprüft, ob die Sitzung noch gilt.
-- **Abgemeldete Sitzungen:** Eine ruhende Verbindung prüft alle 10 Sekunden, ob ihre Sitzung noch gilt, und wird sonst geschlossen.
+- **Abgemeldete Sitzungen:** Eine ruhende Verbindung prüft alle 7 Sekunden, ob ihre Sitzung noch gilt und die Leitung noch lebt (Ping; Antwort binnen 4 Sekunden), und wird sonst geschlossen ([ADR 0008](../../adr/0008-anwesenheit.md)).
 - **Grenzen:** 64 KiB je Nachricht des Clients (größere schließen die Verbindung), höchstens 20 gleichzeitige Verbindungen je Konto (die 21. bekommt 429), höchstens 200 Abonnements je Verbindung. Unbekannte Felder, ungültiges JSON, Binärrahmen und eine falsche Version schließen die Verbindung.
 
-**Noch nicht vorhanden:** eine Begrenzung der Sendehäufigkeit, Anhänge, Anwesenheit und Anrufe. Die Schnittstelle dafür kommt mit den folgenden Scheiben.
+**Noch nicht vorhanden:** eine Begrenzung der Sendehäufigkeit und Anrufe. Die Schnittstelle dafür kommt mit den folgenden Scheiben.
 
 ## Direktnachrichten, Lesemarken und Zähler
 
@@ -177,6 +178,22 @@ Die **Lesemarke** setzt `PUT /api/v1/rooms/{room}/read` mit `{"seq": N}`. Sie **
 **Gezählt** (`unread`, davon `mentions`) werden Textnachrichten **anderer** Konten, die **nicht gelöscht** sind, nach der Lesemarke und nicht älter als der Beitritt: in privaten Räumen und Direktnachrichten ab der Position beim Eintragen, in offenen Räumen ab der Anlage des Kontos (auf die Millisekunde). Bearbeitungen, Löschungen und `room.created` zählen nicht; Antworten in Fäden zählen als Nachrichten des Raums. `GET /api/v1/rooms` liefert die Zähler und `kind` mit.
 
 > **Grenze:** Der Server berechnet die Zähler bei jedem Weckruf für alle Räume jeder Verbindung neu, die `watch_unread` gesendet hat. Das ist für 50 bis 200 Konten gedacht und **nicht gemessen**.
+
+## Anhänge
+
+Eine Datei wird in zwei Schritten gesendet ([ADR 0009](../../adr/0009-anhaenge.md)): `POST /api/v1/rooms/{room}/attachments?name=…` mit der Datei als rohem Rumpf liefert `id`, `name`, `size` und `type`; diese vier Angaben stehen danach in `content.attachments` der Nachricht. Beim Senden prüft der Server, dass jeder Anhang vom Absender stammt, zu **diesem** Raum gehört, noch frei ist und in Name, Größe und Typ stimmt; sonst scheitert die Nachricht mit 409 (`attachment_unavailable` oder `attachment_mismatch`) und nichts bleibt halb verknüpft.
+
+- **Grenzen:** 25 MiB (26 214 400 Bytes) je Datei, 413 darüber (auch ohne Längenangabe der Anfrage); leere Datei 400; höchstens 10 Anhänge je Nachricht; höchstens 20 noch nicht gesendete Uploads je Konto (429).
+- **Typ:** wird aus den ersten Bytes erkannt, nicht aus Angaben des Clients. Nur PNG, JPEG, GIF und WebP werden angezeigt, alles andere ist Download.
+- **Name:** ohne Pfad (auch Windows-Pfade), ohne Steuer- und Umkehrzeichen, höchstens 200 Zeichen.
+- **Link:** `GET /api/v1/attachments/{id}/link` (Leserecht im Raum nötig) liefert einen **Pfad**, der **5 Minuten** gilt. Er trägt eine Signatur über Datei, Konto und Frist; keine dieser drei Angaben lässt sich austauschen.
+- **Abruf:** `GET /api/v1/files/{id}?t=…` braucht kein Cookie, prüft aber Form, Signatur, Frist und **das Recht des Kontos im Link im Moment des Abrufs**. Ein noch nicht gesendeter Upload gehört nur dem Hochladenden. Im Host-Modus nur über https.
+- **Auslieferung:** Nicht-Bilder mit `Content-Disposition: attachment` und Typ `application/octet-stream`; jede Datei mit `Content-Security-Policy: default-src 'none'; sandbox`, `X-Content-Type-Options: nosniff` und `Cross-Origin-Resource-Policy: same-origin`. Teilabrufe (`Range`) gehen.
+- **Löschen:** Löscht der Verfasser die Nachricht, entfernt der Server die Anhänge in derselben Transaktion aus der Datenbank und danach die Dateien. Eine noch nicht gesendete Datei nimmt `DELETE /api/v1/attachments/{id}` weg (nur der Hochladende).
+
+## Anwesenheit
+
+Der Server zählt die offenen Echtzeit-Verbindungen je Konto im Arbeitsspeicher; **nichts davon wird gespeichert** ([ADR 0008](../../adr/0008-anwesenheit.md)). Ein Konto ist online, solange eine Verbindung offen ist, und danach noch 3 Sekunden (Schonfrist gegen Aufblitzen beim Neuladen). Eine still abgerissene Leitung erkennt der Server am ausbleibenden Ping (Takt 7 Sekunden, Antwort binnen 4 Sekunden): rechnerisch höchstens 14 Sekunden bis „offline“ (**nur gerechnet**, nicht gemessen; gemessen ist das ordentliche Schließen: 3,3 Sekunden im Browser). Die Liste enthält alle Konten des Servers, die online sind; es gibt keine Möglichkeit, unsichtbar zu sein.
 
 ## Fehlerformat
 

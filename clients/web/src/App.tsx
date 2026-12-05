@@ -9,6 +9,7 @@ import { Register } from "./pages/Register";
 import { RoomList, RoomView } from "./pages/Rooms";
 import { Realtime, type ConnState } from "./realtime";
 import { titleFor, totals, useUnread } from "./unread";
+import { useOnline } from "./presence";
 
 type Auth = { state: "loading" } | { state: "anonymous" } | { state: "user"; user: User } | { state: "error"; message: string };
 
@@ -55,6 +56,7 @@ export function App() {
   }, [rt]);
 
   const unread = useUnread(rt);
+  const online = useOnline(rt);
   const unreadTotal = totals(unread.map).unread;
   useEffect(() => {
     document.title = titleFor("shipit-connect", unreadTotal);
@@ -108,8 +110,8 @@ export function App() {
         {user && route.name === "devices" && <Devices onEndedCurrent={signedOut} />}
         {user && route.name === "invites" && (user.role === "owner" ? <Invites /> : <Forbidden />)}
         {user && route.name === "password" && <PasswordPage />}
-        {user && (route.name === "home" || route.name === "login" || route.name === "invite") && <RoomList user={user} unread={unread} />}
-        {user && rt && route.name === "room" && <RoomView key={route.id} roomId={route.id} user={user} rt={rt} conn={conn} unread={unread} />}
+        {user && (route.name === "home" || route.name === "login" || route.name === "invite") && <RoomList user={user} unread={unread} online={online} />}
+        {user && rt && route.name === "room" && <RoomView key={route.id} roomId={route.id} user={user} rt={rt} conn={conn} unread={unread} online={online} />}
       </main>
       <footer>
         <span>Serverversion {cfg?.server_version}</span>

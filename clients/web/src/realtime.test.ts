@@ -98,6 +98,32 @@ describe("Realtime", () => {
     expect(got).toEqual([[], []]);
   });
 
+  it("fordert die Anwesenheit erst nach ready an, meldet die Liste und fordert sie nach dem Wiederverbinden neu an", () => {
+    const rt = make();
+    const got: unknown[] = [];
+    rt.watchPresence((o) => got.push(o));
+    const s = last();
+    expect(s.of("watch_presence")).toEqual([]);
+    s.deliver({ type: "ready" });
+    expect(s.of("watch_presence")).toHaveLength(1);
+    s.deliver({ type: "presence", online: ["anna", "bob"] });
+    s.deliver({ type: "presence", online: "kaputt" });
+    s.deliver({ type: "presence", online: ["anna", 5, null] });
+    expect(got).toEqual([["anna", "bob"], [], ["anna"]]);
+    s.drop();
+    vi.advanceTimersByTime(200);
+    const s2 = last();
+    s2.deliver({ type: "ready" });
+    expect(s2.of("watch_presence")).toHaveLength(1);
+  });
+
+  it("schickt ohne Zuhörer nie watch_presence", () => {
+    const rt = make();
+    rt.watchUnread(() => undefined);
+    last().deliver({ type: "ready" });
+    expect(last().of("watch_presence")).toEqual([]);
+  });
+
   it("baut die Adresse aus der Herkunft der Seite: ws bei http, wss bei https, nie ein fester Host", () => {
     const real = window.location;
     const withLocation = (protocol: string, host: string) => {

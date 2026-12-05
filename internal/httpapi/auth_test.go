@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"shipit-connect/internal/accounts"
+	"shipit-connect/internal/blobs"
 	"shipit-connect/internal/config"
 	"shipit-connect/internal/db/dbtest"
 	"shipit-connect/internal/password"
@@ -47,6 +48,11 @@ func newEnvWith(t *testing.T, mod func(*config.Config)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store, err := blobs.NewFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rms.SetBlobs(store)
 	cfg := &config.Config{ServerName: "a.example.org", PublicBaseURL: base, SessionDays: 30, DataDir: "/x", Listen: ":0", LogLevel: "info"}
 	mod(cfg)
 	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms})
@@ -189,10 +195,17 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"GET /api/v1/ws": false,
 		// Direktnachrichten, Konten, Lesemarken (ADR 0006): jedes angemeldete Konto; den Raumzugriff prüft T3, zweiter Teil
 		"GET /api/v1/users": false, "PUT /api/v1/dm/{username}": false, "PUT /api/v1/rooms/{room}/read": false,
+		"GET /api/v1/rooms/{room}/members": false,
+		// Anhänge (ADR 0009): Hochladen, Link holen, Entfernen mit Sitzung; den Raumzugriff prüft T3, zweiter Teil
+		"POST /api/v1/rooms/{room}/attachments": false, "GET /api/v1/attachments/{id}/link": false,
+		"DELETE /api/v1/attachments/{id}": false,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/shipit/server": true,
 		"POST /api/v1/register": true, "POST /api/v1/login": true,
+		// Ohne Sitzung, aber nicht offen: Der Zugang ist der signierte, kurzlebige Link (ADR 0009). Ohne gültigen
+		// Link liefert die Route 403; TestFilesNeedValidLink prüft das.
+		"GET /api/v1/files/{id}": true,
 	}
 	for _, d := range Docs() {
 		k := d.Method + " " + d.Path

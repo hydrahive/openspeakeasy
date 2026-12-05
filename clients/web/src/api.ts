@@ -74,6 +74,14 @@ export interface RoomInfo {
   capabilities: { "room.read": boolean; "room.send": boolean; "room.manage": boolean };
 }
 
+/** Antwort auf das Hochladen: genau diese vier Angaben gehören in `content.attachments` der Nachricht. */
+export interface UploadedFile {
+  id: string;
+  name: string;
+  size: number;
+  type: string;
+}
+
 export interface ServerConfig {
   server_name: string;
   public_base_url: string;
@@ -134,6 +142,36 @@ export function guessDeviceName(ua: string = navigator.userAgent): string {
   return os ? `${browser} auf ${os}` : browser;
 }
 
+/**
+ * Lädt eine Datei in einen Raum hoch (roher Rumpf, Name in der Adresse). fetch kann den Fortschritt des Hochladens
+ * nicht melden, daher XMLHttpRequest. Mit `signal` lässt sich der Vorgang abbrechen.
+ */
+export function uploadFile(room: string, file: File, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<UploadedFile> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/v1/rooms/${encodeURIComponent(room)}/attachments?name=${encodeURIComponent(file.name)}`);
+    xhr.withCredentials = true;
+    xhr.responseType = "text";
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total);
+    };
+    xhr.onerror = () => reject(new ApiError(0, "network", "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal."));
+    xhr.onabort = () => reject(new ApiError(0, "aborted", "Abgebrochen."));
+    xhr.onload = () => {
+      let data: { error?: { code?: string; message?: string; field?: string } } & Partial<UploadedFile> = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        /* keine JSON-Antwort */
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && typeof data.id === "string") resolve(data as UploadedFile);
+      else reject(new ApiError(xhr.status, data.error?.code ?? "unknown", data.error?.message ?? `Unerwartete Antwort des Servers (${xhr.status}).`, data.error?.field));
+    };
+    signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(file);
+  });
+}
+
 export const api = {
   config: () => request<ServerConfig>("GET", "/config"),
   me: () => request<{ user: User }>("GET", "/api/v1/me"),
@@ -162,6 +200,10 @@ export const api = {
   openDM: (username: string) => request<{ room: RoomInfo }>("PUT", `/api/v1/dm/${encodeURIComponent(username)}`),
   /** Setzt die Lesemarke; sie steigt nur. */
   markRead: (room: string, seq: number) => request<{ seq: number }>("PUT", `/api/v1/rooms/${encodeURIComponent(room)}/read`, { seq }),
+  /** Kurzlebiger Link (Pfad) zum Anzeigen oder Laden eines Anhangs; gilt fünf Minuten. */
+  attachmentLink: (id: string) => request<{ url: string; expires_at: number }>("GET", `/api/v1/attachments/${encodeURIComponent(id)}/link`),
+  /** Nimmt eine hochgeladene, noch nicht gesendete Datei wieder weg. */
+  deleteAttachment: (id: string) => request<void>("DELETE", `/api/v1/attachments/${encodeURIComponent(id)}`),
   addMember: (room: string, username: string) => request<void>("PUT", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
   removeMember: (room: string, username: string) => request<void>("DELETE", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
 };

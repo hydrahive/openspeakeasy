@@ -15,7 +15,17 @@ import (
 
 	"shipit-connect/internal/accounts"
 	"shipit-connect/internal/events"
+	"shipit-connect/internal/presence"
 	"shipit-connect/internal/rooms"
+)
+
+// Takte der Anwesenheit (T9: ein hart geschlossener Tab ist nach höchstens 15 s offline). Im schlimmsten Fall
+// reißt die Verbindung still ab, ohne dass der Server es merkt: Dann dauert es höchstens einen Takt, bis der
+// nächste Ping fällig ist, dazu die Wartezeit auf die Antwort, dazu die Schonfrist. Schließt der Browser die
+// Verbindung ordentlich (Tab zu), merkt der Server es sofort und es bleibt nur die Schonfrist.
+var (
+	presenceGrace = presence.DefaultGrace // 3 s
+	wsPingTimeout = 4 * time.Second
 )
 
 // Grenzen und Takte des Echtzeit-Kanals (ADR 0004).
@@ -55,6 +65,7 @@ type wsOut struct {
 	User      *userJSON     `json:"user,omitempty"`
 	Reason    string        `json:"reason,omitempty"`
 	Rooms     *[]unreadJSON `json:"rooms,omitempty"`
+	Online    *[]string     `json:"online,omitempty"`
 }
 
 // unreadJSON ist der Zähler eines Raums in der Nachricht `unread`.
@@ -67,7 +78,7 @@ type unreadJSON struct {
 
 // wsTick ist der Takt, in dem eine ruhende Verbindung prüft, ob ihre Sitzung noch gilt, und die Leitung
 // anpingt. Eine Variable nur, damit Tests ihn verkürzen können.
-var wsTick = 10 * time.Second
+var wsTick = 7 * time.Second
 
 // wsConns zählt offene Verbindungen je Konto.
 type wsConns struct {
@@ -132,6 +143,12 @@ type wsConn struct {
 	watching    bool
 	unreadFirst bool
 	lastUnread  map[string]unreadJSON
+
+	// Anwesenheit (ADR 0008): Wer online ist, melden wir nur auf Anfrage (watch_presence), zuerst vollständig,
+	// danach bei jeder Änderung die vollständige Liste (sie ist klein; so kann kein Unterschied verloren gehen).
+	presWatching bool
+	presLast     []string
+	kick         chan struct{}
 }
 
 func (w *wsConn) write(m wsOut) error {
@@ -152,7 +169,7 @@ func (w *wsConn) fail(id, code, msg string) {
 func (s *Server) routesWS() []Route {
 	return []Route{{
 		Method: "GET", Path: "/api/v1/ws", Auth: "Sitzung (Cookie), Herkunft muss zur öffentlichen Adresse passen", Since: "M1",
-		Summary: "Echtzeit-Kanal (WebSocket, Nachrichten als JSON mit `v: 1`): `subscribe` mit Fortsetzungsposition `since`, `unsubscribe`, `watch_unread` (Zähler anfordern), `send` mit `txn_id`, `ping`. Der Server liefert `event`, `synced`, `ack`, `error`, `since_ahead`, `unsubscribed`, `pong` und, nach `watch_unread`, `unread`. Höchstens 20 Verbindungen je Konto, 64 KiB je Nachricht des Clients.",
+		Summary: "Echtzeit-Kanal (WebSocket, Nachrichten als JSON mit `v: 1`): `subscribe` mit Fortsetzungsposition `since`, `unsubscribe`, `watch_unread` (Zähler anfordern), `watch_presence` (Anwesenheit anfordern), `send` mit `txn_id`, `ping`. Der Server liefert `event`, `synced`, `ack`, `error`, `since_ahead`, `unsubscribed`, `pong` und, nach den Anforderungen, `unread` und `presence`. Höchstens 20 Verbindungen je Konto, 64 KiB je Nachricht des Clients.",
 		handler: s.auth(false, s.serveWS),
 	}}
 }
@@ -183,16 +200,22 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	ck, _ := r.Cookie(s.cookieName(r))
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	conn := &wsConn{s: s, c: c, actor: a, token: ck.Value, ctx: ctx, cancel: cancel, subs: map[string]*subscription{}}
+	conn := &wsConn{s: s, c: c, actor: a, token: ck.Value, ctx: ctx, cancel: cancel, subs: map[string]*subscription{}, kick: make(chan struct{}, 1)}
 	u := userFrom(r)
 	uv := s.userView(u)
 	if err := conn.write(wsOut{Type: "ready", User: &uv}); err != nil {
 		return
 	}
 
+	// Solange diese Verbindung offen ist, gilt das Konto als online (auch ohne watch_presence: Wer nur
+	// mitliest, ist trotzdem da).
+	leave := s.presence.Join(a.Username)
+	defer leave()
 	wake, unsub := s.rooms.Hub().Subscribe()
 	defer unsub()
-	go conn.pump(wake)
+	pres, unsubPres := s.presence.Subscribe()
+	defer unsubPres()
+	go conn.pump(wake, pres)
 
 	conn.readLoop()
 }
@@ -243,6 +266,15 @@ func (w *wsConn) readLoop() {
 			w.mu.Unlock()
 			_ = w.write(wsOut{Type: "ack", ID: in.ID})
 			w.s.rooms.Hub().Notify() // der Pump liefert den Gesamtstand sofort
+		case "watch_presence":
+			w.mu.Lock()
+			w.presWatching, w.presLast = true, nil
+			w.mu.Unlock()
+			_ = w.write(wsOut{Type: "ack", ID: in.ID})
+			select {
+			case w.kick <- struct{}{}: // der Pump liefert die vollständige Liste sofort
+			default:
+			}
 		case "send":
 			w.send(in)
 		default:
@@ -327,7 +359,7 @@ func (w *wsConn) send(in wsIn) {
 
 // pump liefert Ereignisse an die Abonnements. Er liest immer aus der Datenbank ab der letzten gesendeten
 // seq: Ein verlorener Weckruf kostet nur Zeit, nie ein Ereignis, und es kann keine Lücke entstehen.
-func (w *wsConn) pump(wake <-chan struct{}) {
+func (w *wsConn) pump(wake <-chan struct{}, pres <-chan struct{}) {
 	tick := time.NewTicker(wsTick)
 	defer tick.Stop()
 	for {
@@ -335,13 +367,15 @@ func (w *wsConn) pump(wake <-chan struct{}) {
 		case <-w.ctx.Done():
 			return
 		case <-wake:
+		case <-pres:
+		case <-w.kick:
 		case <-tick.C:
 			if !w.sessionAlive() {
 				_ = w.c.Close(websocket.StatusPolicyViolation, "Sitzung beendet")
 				w.cancel()
 				return
 			}
-			pctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
+			pctx, cancel := context.WithTimeout(w.ctx, wsPingTimeout)
 			err := w.c.Ping(pctx)
 			cancel()
 			if err != nil {
@@ -349,7 +383,7 @@ func (w *wsConn) pump(wake <-chan struct{}) {
 				return
 			}
 		}
-		if !w.deliver() || !w.pushUnread() {
+		if !w.deliver() || !w.pushUnread() || !w.pushPresence() {
 			w.cancel()
 			return
 		}
@@ -396,6 +430,38 @@ func (w *wsConn) pushUnread() bool {
 		return true
 	}
 	return w.write(wsOut{Type: "unread", Rooms: &changed}) == nil
+}
+
+// pushPresence meldet, falls angefordert, die Liste der Konten, die online sind: zuerst immer, danach nur bei
+// einer Änderung. false heißt: Schreiben ist gescheitert.
+func (w *wsConn) pushPresence() bool {
+	w.mu.Lock()
+	if !w.presWatching {
+		w.mu.Unlock()
+		return true
+	}
+	last := w.presLast
+	w.mu.Unlock()
+	now := w.s.presence.Online()
+	if last != nil && equalStrings(last, now) {
+		return true
+	}
+	w.mu.Lock()
+	w.presLast = append([]string{}, now...)
+	w.mu.Unlock()
+	return w.write(wsOut{Type: "presence", Online: &now}) == nil
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // deliver sendet alles Neue. false heißt: Schreiben ist gescheitert, die Verbindung ist zu beenden.

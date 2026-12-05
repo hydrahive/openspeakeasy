@@ -269,3 +269,48 @@ func (s *Service) MarkRead(ctx context.Context, a Actor, roomID string, seq int6
 	s.hub.Notify()
 	return mark, nil
 }
+
+// Member ist ein Konto in der Mitgliederliste eines Raums.
+type Member struct {
+	ID, Username, DisplayName string
+	Owner                     bool
+}
+
+// MaxMembers ist die größte Zahl von Konten, die eine Mitgliederliste liefert.
+const MaxMembers = 500
+
+// Members liefert die Konten, die einen Raum lesen dürfen: in einem offenen Raum alle (nicht abgeschalteten)
+// Konten, in einem privaten Raum und in einer Direktnachricht die eingetragenen. Die Entscheidung trifft
+// rights.Can; die Abfrage liefert nur die Tatsachen. Der Aufrufer muss den Raum selbst lesen dürfen.
+// Das eigene Konto ist eingeschlossen (anders als bei der Suche): Die Liste zeigt, wer im Raum ist.
+func (s *Service) Members(ctx context.Context, a Actor, roomID string) ([]Member, error) {
+	room, err := s.Get(ctx, a, roomID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT u.username, u.display_name, u.role,
+		       EXISTS (SELECT 1 FROM room_members m WHERE m.user_id = u.id AND m.room_pk = $1)
+		FROM users u WHERE u.disabled_at IS NULL
+		ORDER BY (u.role = 'owner') DESC, lower(u.display_name), u.username`, room.pk)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Member
+	for rows.Next() {
+		var name, display, role string
+		var member bool
+		if err := rows.Scan(&name, &display, &role, &member); err != nil {
+			return nil, err
+		}
+		if !rights.Can(rights.Subject{UserID: 1, Role: role}, rights.RoomRead, resource(room, member)).Allowed {
+			continue
+		}
+		out = append(out, Member{ID: "@" + name + ":" + s.server, Username: name, DisplayName: display, Owner: role == rights.RoleOwner})
+		if len(out) == MaxMembers {
+			break
+		}
+	}
+	return out, rows.Err()
+}

@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type Peer, type RoomInfo, type User, type WireEvent } from "../api";
+import { api, ApiError, uploadFile, type Peer, type RoomInfo, type User, type WireEvent } from "../api";
 import { Button, ErrorBox, errorText, Field, Form } from "../components/ui";
 import { navigate } from "../route";
 import type { ConnState, Realtime } from "../realtime";
 import { RealtimeError } from "../realtime";
 import { Rich } from "../components/Rich";
+import { Attachments } from "../components/Attachments";
+import { canSend as canSendNow, checkFile, formatSize, readyRefs, type AttachmentRef, type Pending } from "../attachments";
 import { derive, type Message } from "../timeline";
 import { activeToken, applyPick, resolveMentions, type Token } from "../mentions";
 import { countFor, formatCount, nextMark, type UnreadApi } from "../unread";
+import { isOnline, presenceLabel, type Online } from "../presence";
 
 const PAGE = 50;
 
@@ -38,7 +41,14 @@ function Counts({ unread, mentions }: { unread: number; mentions: number }) {
   );
 }
 
-export function RoomList({ user, unread }: { user: User; unread: UnreadApi }) {
+/** Punkt mit Text für Bildschirmleser: Farbe allein sagt nichts. */
+function Dot({ online }: { online: boolean }) {
+  return (
+    <span className={"presence " + (online ? "on" : "off")} role="img" aria-label={presenceLabel(online)} title={presenceLabel(online)} />
+  );
+}
+
+export function RoomList({ user, unread, online }: { user: User; unread: UnreadApi; online: Online }) {
   const [rooms, setRooms] = useState<RoomInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -117,7 +127,10 @@ export function RoomList({ user, unread }: { user: User; unread: UnreadApi }) {
               const c = countFor(r, unread.map);
               return (
                 <li key={r.room_id} className={c.unread > 0 ? "unread" : undefined}>
-                  <a href={"#/raum/" + encodeURIComponent(r.room_id)}>{r.peer?.display_name || r.peer?.username || "Unbekannt"}</a>
+                  <span>
+                    <Dot online={isOnline(online, r.peer?.username)} />{" "}
+                    <a href={"#/raum/" + encodeURIComponent(r.room_id)}>{r.peer?.display_name || r.peer?.username || "Unbekannt"}</a>
+                  </span>
                   <span className="row-end">
                     <Counts {...c} />
                     <code>{r.peer?.id}</code>
@@ -208,6 +221,8 @@ interface Outgoing {
   body: string;
   /** Erwähnte Konten (Kennungen); bei „Erneut senden“ dieselben. */
   mentions?: string[];
+  /** Angehängte Dateien (schon hochgeladen); bei „Erneut senden“ dieselben. */
+  attachments?: AttachmentRef[];
   /** Antwort im Faden: Kennung der Ursprungsnachricht */
   thread?: string;
   state: "sending" | "failed";
@@ -220,7 +235,7 @@ function newTxn(): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
 
-export function RoomView({ roomId, user, rt, conn, unread }: { roomId: string; user: User; rt: Realtime; conn: ConnState; unread: UnreadApi }) {
+export function RoomView({ roomId, user, rt, conn, unread, online }: { roomId: string; user: User; rt: Realtime; conn: ConnState; unread: UnreadApi; online: Online }) {
   const [room, setRoom] = useState<RoomInfo | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const [evs, setEvs] = useState<WireEvent[]>([]);
@@ -228,6 +243,8 @@ export function RoomView({ roomId, user, rt, conn, unread }: { roomId: string; u
   const [out, setOut] = useState<Outgoing[]>([]);
   const [text, setText] = useState("");
   const [replyText, setReplyText] = useState("");
+  // Dateien, die für die nächste Nachricht (Hauptfeld) bereitliegen; im Faden gibt es in M1 keine Anhänge.
+  const [files, setFiles] = useState<Pending[]>([]);
   const [older, setOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -330,6 +347,7 @@ export function RoomView({ roomId, user, rt, conn, unread }: { roomId: string; u
     try {
       const content: Record<string, unknown> = o.thread ? { body: o.body, thread_root: o.thread } : { body: o.body };
       if (o.mentions && o.mentions.length > 0) content.mentions = o.mentions;
+      if (o.attachments && o.attachments.length > 0) content.attachments = o.attachments;
       const ack = await rt.send(roomId, content, o.txn);
       add(ack.event); // falls der Kanal es noch nicht geliefert hat; doppelte Positionen werden ignoriert
       setOut((cur) => cur.filter((x) => x.txn !== o.txn));
@@ -344,15 +362,67 @@ export function RoomView({ roomId, user, rt, conn, unread }: { roomId: string; u
 
   async function submit(thread?: string) {
     const body = thread ? replyText : text;
-    if (!body.trim()) return;
+    const refs = thread ? [] : readyRefs(files);
+    if (thread ? !body.trim() : !canSendNow(body, files)) return;
     if (thread) setReplyText("");
-    else setText("");
+    else {
+      setText("");
+      setFiles([]);
+    }
     // Namen mit @ im Text zu Kennungen auflösen. Die Abfrage bleibt auf die Leser dieses Raums beschränkt.
     const mentions = body.includes("@") ? await resolveMentions(body, picked.current, async (q) => (await api.users(q, roomId)).users) : [];
     picked.current = new Map();
-    const o: Outgoing = { txn: newTxn(), body, thread, mentions, state: "sending" };
+    const o: Outgoing = { txn: newTxn(), body, thread, mentions, attachments: refs, state: "sending" };
     setOut((cur) => [...cur, o]);
     void deliver(o);
+  }
+
+  // Laufende Uploads (zum Abbrechen), je lokaler Kennung.
+  const uploads = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const m = uploads.current;
+    return () => {
+      m.forEach((c) => c.abort()); // Raum gewechselt: nichts weiter hochladen
+      m.clear();
+    };
+  }, [roomId]);
+  useEffect(() => {
+    setFiles([]);
+  }, [roomId]);
+
+  /** Nimmt gewählte, hineingezogene oder eingefügte Dateien an und lädt sie sofort hoch. */
+  function addFiles(list: FileList | File[]) {
+    const picked = Array.from(list);
+    let count = files.length;
+    const problems: string[] = [];
+    for (const f of picked) {
+      const why = checkFile(f, count);
+      if (why) {
+        problems.push(why);
+        continue;
+      }
+      count++;
+      const lid = newTxn();
+      const ctl = new AbortController();
+      uploads.current.set(lid, ctl);
+      setFiles((cur) => [...cur, { localId: lid, name: f.name, size: f.size, progress: 0, state: "uploading" }]);
+      uploadFile(roomId, f, (p) => setFiles((cur) => cur.map((x) => (x.localId === lid ? { ...x, progress: p } : x))), ctl.signal)
+        .then((r) => setFiles((cur) => cur.map((x) => (x.localId === lid ? { ...x, state: "ready", progress: 1, ref: r } : x))))
+        .catch((e) => {
+          if (e instanceof ApiError && e.code === "aborted") return;
+          setFiles((cur) => cur.map((x) => (x.localId === lid ? { ...x, state: "failed", error: errorText(e) } : x)));
+        })
+        .finally(() => uploads.current.delete(lid));
+    }
+    setError(problems.length > 0 ? problems.join(" ") : null);
+  }
+
+  /** Nimmt eine Datei wieder weg; eine schon hochgeladene wird auch auf dem Server entfernt. */
+  function dropFile(lid: string) {
+    const f = files.find((x) => x.localId === lid);
+    uploads.current.get(lid)?.abort();
+    setFiles((cur) => cur.filter((x) => x.localId !== lid));
+    if (f?.ref) void api.deleteAttachment(f.ref.id).catch(() => undefined); // sonst räumt der Server nach einer Stunde auf
   }
 
   function retry(o: Outgoing) {
@@ -397,7 +467,9 @@ export function RoomView({ roomId, user, rt, conn, unread }: { roomId: string; u
       <header className="room-head">
         <h1>{room.kind === "dm" ? (room.peer?.display_name ?? room.name) : room.name}</h1>
         {room.kind === "dm" ? (
-          <span className="badge">Direktnachricht{room.peer ? " · " + room.peer.id : ""}</span>
+          <span className="badge">
+            {room.peer && <Dot online={isOnline(online, room.peer.username)} />} Direktnachricht{room.peer ? " · " + room.peer.id : ""}
+          </span>
         ) : (
           <span className="badge">{room.visibility === "private" ? "privat" : "offen"}</span>
         )}
@@ -440,7 +512,7 @@ export function RoomView({ roomId, user, rt, conn, unread }: { roomId: string; u
             <div ref={bottom} />
           </div>
           {canSend ? (
-            <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} />
+            <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} files={files} onFiles={addFiles} onDropFile={dropFile} />
           ) : (
             <p className="hint">{ended ? "" : "In diesem Raum darfst du nicht schreiben."}</p>
           )}
@@ -486,7 +558,13 @@ function Composer(props: {
   /** Raum, dessen Leser vorgeschlagen werden */
   roomId: string;
   onPick: (p: Peer) => void;
+  /** Nur im Hauptfeld: Dateien, die bereitliegen, und die Funktionen dazu. Ohne sie gibt es keine Dateiauswahl. */
+  files?: readonly Pending[];
+  onFiles?: (list: File[]) => void;
+  onDropFile?: (lid: string) => void;
 }) {
+  const [over, setOver] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const [caret, setCaret] = useState(0);
   const [hits, setHits] = useState<Peer[]>([]);
   const [sel, setSel] = useState(0);
@@ -530,12 +608,65 @@ function Composer(props: {
   return (
     <form
       aria-label={props.label}
-      className="composer"
+      className={"composer" + (over ? " dragover" : "")}
       onSubmit={(event) => {
         event.preventDefault();
         props.onSend();
       }}
+      onDragOver={(event) => {
+        if (props.onFiles && event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          setOver(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(event) => {
+        setOver(false);
+        if (props.onFiles && event.dataTransfer.files.length > 0) {
+          event.preventDefault();
+          props.onFiles(Array.from(event.dataTransfer.files));
+        }
+      }}
     >
+      {props.files && props.files.length > 0 && (
+        <ul className="pending" aria-label="Dateien für diese Nachricht">
+          {props.files.map((f) => (
+            <li key={f.localId} className={f.state}>
+              <span className="file-name">{f.name}</span> <span className="sub">{formatSize(f.size)}</span>{" "}
+              {f.state === "uploading" && <progress max={1} value={f.progress} aria-label={`${f.name} wird hochgeladen`} />}
+              {f.state === "ready" && <span className="sub">bereit</span>}
+              {f.state === "failed" && (
+                <span className="field-error" role="alert">
+                  {f.error}
+                </span>
+              )}{" "}
+              <button type="button" className="linklike" onClick={() => props.onDropFile?.(f.localId)} aria-label={`${f.name} entfernen`}>
+                Entfernen
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {props.onFiles && (
+        <>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            aria-label="Dateien auswählen"
+            onChange={(event) => {
+              if (event.target.files) props.onFiles?.(Array.from(event.target.files));
+              event.target.value = ""; // dieselbe Datei lässt sich danach noch einmal wählen
+            }}
+          />
+          <button type="button" className="icon-btn" onClick={() => picker.current?.click()} aria-label="Datei anhängen" title="Datei anhängen (oder hineinziehen, oder einfügen)">
+            +
+          </button>
+        </>
+      )}
       <label htmlFor={props.boxId} className="sr-only">
         {props.boxLabel}
       </label>
@@ -574,6 +705,13 @@ function Composer(props: {
             setCaret(event.target.selectionStart ?? event.target.value.length);
           }}
           onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+          onPaste={(event) => {
+            const fs = Array.from(event.clipboardData.files);
+            if (props.onFiles && fs.length > 0) {
+              event.preventDefault(); // eingefügte Bilder und Dateien werden Anhänge
+              props.onFiles(fs);
+            }
+          }}
           onKeyDown={(event) => {
             if (open) {
               if (event.code === "ArrowDown") {
@@ -604,7 +742,7 @@ function Composer(props: {
           }}
         />
       </div>
-      <Button type="submit" kind="primary" disabled={!props.value.trim()}>
+      <Button type="submit" kind="primary" disabled={props.files ? !canSendNow(props.value, props.files) : !props.value.trim()}>
         Senden
       </Button>
     </form>
@@ -617,6 +755,12 @@ function OutgoingView({ o, retry }: { o: Outgoing; retry: (o: Outgoing) => void 
       <div className="body">
         <span className="txt">{o.body}</span>
       </div>
+      {o.attachments && o.attachments.length > 0 && (
+        <p className="sub">
+          {o.attachments.length === 1 ? "1 Datei: " : `${o.attachments.length} Dateien: `}
+          {o.attachments.map((a) => a.name).join(", ")}
+        </p>
+      )}
       <p className="hint">
         {o.state === "sending" ? (
           "Wird gesendet …"
@@ -695,7 +839,10 @@ function MessageView(props: {
           </div>
         </form>
       ) : (
-        <Rich body={msg.body} mentions={msg.mentions} me={me} />
+        <>
+          {msg.body.trim() !== "" && <Rich body={msg.body} mentions={msg.mentions} me={me} />}
+          <Attachments items={msg.attachments} />
+        </>
       )}
       {err && (
         <p className="error-box" role="alert">

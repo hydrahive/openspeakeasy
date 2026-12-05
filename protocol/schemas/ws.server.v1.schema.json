@@ -207,6 +207,27 @@
         "type",
         "rooms"
       ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "presence"
+        },
+        "online": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{2,31}$"
+          },
+          "description": "Benutzernamen der Konten, die gerade online sind (mindestens eine offene Verbindung), sortiert. Immer die vollständige Liste."
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "online"
+      ]
     }
   ],
   "unevaluatedProperties": false

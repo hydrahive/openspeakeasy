@@ -19,5 +19,7 @@ Jede wichtige Entscheidung bekommt eine kurze Seite mit Datum, Begründung und F
 | [0005](0005-loeschen-bearbeiten-threads.md) | Löschen entfernt den Inhalt, Bearbeiten, Threads | 2026-12-05 |
 | [0006](0006-direktnachrichten-ungelesen-erwaehnungen.md) | Direktnachrichten, Ungelesen-Zähler, Erwähnungen | 2026-12-05 |
 | [0007](0007-adresse-aus-der-anfrage.md) | Adresse aus der Anfrage (Host-Modus) | 2026-12-05 |
+| [0008](0008-anwesenheit.md) | Anwesenheit (online / offline) | 2026-12-05 |
+| [0009](0009-anhaenge.md) | Anhänge | 2026-12-05 |
 
 Neue Entscheidung: Datei `NNNN-kurztitel.md` anlegen und hier eintragen.

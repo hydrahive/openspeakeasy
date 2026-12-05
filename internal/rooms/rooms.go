@@ -19,11 +19,13 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
+	"shipit-connect/internal/blobs"
 	"shipit-connect/internal/db"
 	"shipit-connect/internal/events"
 	"shipit-connect/internal/ids"
@@ -100,7 +102,19 @@ type Service struct {
 	pub    ed25519.PublicKey
 	priv   ed25519.PrivateKey
 	hub    *Hub
+	blobs  blobs.Store // Speicher für Anhänge (ADR 0009); leer = Anhänge aus
+	clock  func() time.Time
 }
+
+func (s *Service) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
+}
+
+// SetClock ersetzt die Uhr (für Tests der Link-Frist).
+func (s *Service) SetClock(f func() time.Time) { s.clock = f }
 
 // New lädt den Signaturschlüssel des Servers oder erzeugt ihn beim ersten Start.
 func New(ctx context.Context, d *db.DB, serverName string) (*Service, error) {
@@ -222,6 +236,7 @@ type parsed struct {
 	threadRoot string   // nur bei einer Antwort im Faden
 	target     string   // nur bei Bearbeiten und Löschen
 	mentions   []string // Kennungen @name:server der Erwähnten (nur bei Nachrichten)
+	attach     []AttachmentRef
 }
 
 func strictDecode(raw json.RawMessage, v any) error {
@@ -283,14 +298,24 @@ func checkContent(typ string, raw json.RawMessage) (parsed, error) {
 	switch typ {
 	case TypeMessage:
 		var m struct {
-			Body       *string  `json:"body"`
-			ThreadRoot *string  `json:"thread_root"`
-			Mentions   []string `json:"mentions"`
+			Body       *string         `json:"body"`
+			ThreadRoot *string         `json:"thread_root"`
+			Mentions   []string        `json:"mentions"`
+			Attach     []AttachmentRef `json:"attachments"`
 		}
 		if err := strictDecode(raw, &m); err != nil {
-			return p, ErrInput{"content", "invalid_content", "Eine Nachricht braucht das Feld body (Text) und darf nur body, thread_root und mentions enthalten."}
+			return p, ErrInput{"content", "invalid_content", "Eine Nachricht braucht das Feld body (Text) und darf nur body, thread_root, mentions und attachments enthalten."}
 		}
-		if err := checkBody(m.Body); err != nil {
+		if err := checkAttachmentRefs(m.Attach); err != nil {
+			return p, err
+		}
+		p.attach = m.Attach
+		// Mit Anhang darf der Text leer sein (nur eine Datei senden); ohne Anhang nicht.
+		if len(m.Attach) > 0 && m.Body != nil && strings.TrimSpace(*m.Body) == "" {
+			if len(*m.Body) > MaxBodyBytes {
+				return p, ErrInput{"content", "body_too_long", "Die Nachricht ist zu lang."}
+			}
+		} else if err := checkBody(m.Body); err != nil {
 			return p, err
 		}
 		if err := checkMentions(*m.Body, m.Mentions); err != nil {
@@ -531,6 +556,7 @@ func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content
 		return Appended{}, err
 	}
 	var out Appended
+	var dropped []string
 	err = pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
 		r, member, err := s.roomLookup(ctx, tx, roomID, a.UserID, true)
 		if err != nil {
@@ -577,6 +603,11 @@ func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content
 		if err != nil {
 			return err
 		}
+		if typ == TypeMessage && len(p.attach) > 0 {
+			if err := s.linkAttachments(ctx, tx, r, a, ev.Seq, p.attach); err != nil {
+				return err
+			}
+		}
 		if typ == TypeMessage && len(p.mentions) > 0 {
 			if err := s.recordMentions(ctx, tx, r, a, ev.Seq, p.mentions); err != nil {
 				return err
@@ -587,6 +618,12 @@ func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content
 			if _, err := tx.Exec(ctx, `DELETE FROM event_mentions WHERE room_pk = $1 AND seq = (SELECT seq FROM events WHERE room_pk = $1 AND event_id = $2)`, r.pk, p.target); err != nil {
 				return err
 			}
+			// Die Anhänge der Nachricht verschwinden mit ihr; die Dateien löscht Send nach dem Festschreiben (ADR 0009).
+			ids, err := s.dropAttachmentsOf(ctx, tx, r, p.target)
+			if err != nil {
+				return err
+			}
+			dropped = ids
 			// Den Inhalt der Nachricht und aller ihrer Bearbeitungen wirklich entfernen (ADR 0005). Kennung,
 			// Signatur, Hash und Kette bleiben; die Datenbank erzwingt, dass ein geschwärztes Ereignis leer ist.
 			if _, err := tx.Exec(ctx, `UPDATE events SET content = '{}', content_salt = ''
@@ -599,6 +636,11 @@ func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content
 	})
 	if err != nil {
 		return Appended{}, err
+	}
+	for _, id := range dropped {
+		if s.blobs != nil {
+			_ = s.blobs.Delete(id) // bleibt eine Datei übrig, räumt CleanupOrphans sie später weg
+		}
 	}
 	if !out.Duplicate {
 		s.hub.Notify()

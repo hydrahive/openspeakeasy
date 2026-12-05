@@ -603,3 +603,40 @@ func TestMentionsAreInsideTheSignedContent(t *testing.T) {
 		t.Fatalf("Inhalt: %s (%v)", evs[1].Content, err)
 	}
 }
+
+func TestMembersListAndDisabledAccountsAreSkipped(t *testing.T) {
+	f := newFixture(t)
+	chef := f.user(accounts.RoleOwner, "chef")
+	anna := f.user(accounts.RoleMember, "anna")
+	f.user(accounts.RoleMember, "bob")
+	ctx := context.Background()
+	room := f.room(chef, rights.VisCommunity)
+	names := func(ms []Member) []string {
+		var o []string
+		for _, m := range ms {
+			o = append(o, m.Username)
+		}
+		return o
+	}
+	ms, err := f.svc.Members(ctx, anna, room.RoomID)
+	if err != nil || len(ms) != 3 || ms[0].Username != "chef" || !ms[0].Owner || ms[1].Owner {
+		t.Fatalf("Mitglieder: %v %v", names(ms), err)
+	}
+	if _, err := f.db.Pool.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE username = 'bob'`); err != nil {
+		t.Fatal(err)
+	}
+	ms, _ = f.svc.Members(ctx, anna, room.RoomID)
+	if len(ms) != 2 {
+		t.Errorf("abgeschaltetes Konto in der Liste: %v", names(ms))
+	}
+	// Eingetragene eines privaten Raums, deren Konto abgeschaltet wurde, fehlen ebenso
+	priv, _ := f.svc.CreateRoom(ctx, chef, "Intern", rights.VisPrivate)
+	f.svc.AddMember(ctx, chef, priv.RoomID, "anna")
+	ms, _ = f.svc.Members(ctx, chef, priv.RoomID)
+	if len(ms) != 2 || ms[1].Username != "anna" {
+		t.Errorf("privat: %v", names(ms))
+	}
+	if _, err := f.svc.Members(ctx, f.user(accounts.RoleMember, "cleo"), priv.RoomID); code(err) != "forbidden:not_member" {
+		t.Errorf("Nicht-Mitglied: %v", err)
+	}
+}

@@ -16,6 +16,10 @@ const (
 	MessageEdit   = "message.edit"
 	MessageDelete = "message.delete"
 
+	// Anhänge (ADR 0009): Hochladen gehört zum Schreiben, Abrufen zum Lesen eines Raums.
+	AttachmentUpload = "attachment.upload"
+	AttachmentRead   = "attachment.read"
+
 	// Direktnachrichten und Kontenliste (ADR 0006). Jedes Konto darf beides.
 	DMCreate = "dm.create" // eine Direktnachricht mit einem anderen Konto beginnen
 	UserList = "user.list" // die Konten dieses Servers sehen (für Direktnachrichten und Erwähnungen)
@@ -101,6 +105,10 @@ func Can(s Subject, a string, r Resource) Decision {
 			return deny("not_author")
 		}
 		return allow()
+	case AttachmentUpload:
+		return Can(s, RoomSend, r)
+	case AttachmentRead:
+		return Can(s, RoomRead, r)
 	case RoomRead, RoomSend:
 		if !r.Exists {
 			return deny("no_such_room")
@@ -122,5 +130,5 @@ func Can(s Subject, a string, r Resource) Decision {
 
 // Actions listet alle bekannten Aktionen (für Tests und die Handbuchseite).
 func Actions() []string {
-	return []string{RoomCreate, RoomManage, RoomRead, RoomSend, MessageEdit, MessageDelete, DMCreate, UserList}
+	return []string{RoomCreate, RoomManage, RoomRead, RoomSend, MessageEdit, MessageDelete, DMCreate, UserList, AttachmentUpload, AttachmentRead}
 }

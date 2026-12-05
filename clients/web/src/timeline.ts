@@ -7,6 +7,7 @@
 // stets mit im Bestand, denn sie kommen nach ihr.
 
 import type { WireEvent } from "./api";
+import { attachmentsOf, type AttachmentRef } from "./attachments";
 
 export const TYPE_MESSAGE = "chat.message.v1";
 export const TYPE_EDIT = "chat.edit.v1";
@@ -24,6 +25,8 @@ export interface Message {
   threadRoot: string;
   /** Benutzernamen (Kleinbuchstaben) der Personen, die der Verfasser erwähnt hat. Eine Bearbeitung ändert das nicht. */
   mentions: string[];
+  /** Angehängte Dateien. Eine Bearbeitung ändert sie nicht; mit der Nachricht verschwinden sie. */
+  attachments: AttachmentRef[];
   /** Nur bei Ursprungsnachrichten: Zahl der nicht gelöschten Antworten. */
   replyCount: number;
   /** Gelöschte Nachricht, die nirgends mehr gezeigt wird (reserviert). */
@@ -74,6 +77,7 @@ export function derive(events: readonly WireEvent[]): View {
       deleted: gone,
       threadRoot: e.thread_root,
       mentions: gone ? [] : mentionsOf(e),
+      attachments: gone ? [] : attachmentsOf(e.content),
       replyCount: 0,
       hidden: false,
     };

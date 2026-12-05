@@ -102,6 +102,17 @@
         "v",
         "type"
       ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "watch_presence"
+        }
+      },
+      "required": [
+        "v",
+        "type"
+      ]
     }
   ],
   "unevaluatedProperties": false

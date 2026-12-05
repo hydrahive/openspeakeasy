@@ -49,6 +49,8 @@ func TestRoomRoutesDenyNonMembersEverywhere(t *testing.T) {
 		"PUT /api/v1/rooms/{room}/members/{username}":    {"PUT", "/api/v1/rooms/{room}/members/{username}", nil},
 		"DELETE /api/v1/rooms/{room}/members/{username}": {"DELETE", "/api/v1/rooms/{room}/members/{username}", nil},
 		"PUT /api/v1/rooms/{room}/read":                  {"PUT", "/api/v1/rooms/{room}/read", map[string]any{"seq": 1}},
+		"GET /api/v1/rooms/{room}/members":               {"GET", "/api/v1/rooms/{room}/members", nil},
+		"POST /api/v1/rooms/{room}/attachments":          {"POST", "/api/v1/rooms/{room}/attachments?name=a.txt", nil},
 	}
 	// Vollständigkeit: jede Route der Tabelle mit {room} muss hier stehen
 	for _, d := range Docs() {
@@ -68,7 +70,7 @@ func TestRoomRoutesDenyNonMembersEverywhere(t *testing.T) {
 		// Mitglied (anna) ist kein Besitzer: auch bei unbekanntem Raum 403 statt 404, wenn die Rolle fehlt;
 		// bei Lese-/Schreibrouten ist der unbekannte Raum ein 404
 		r := e.do(c.method, fill(c.path, "!gibtsnicht:a.example.org"), c.body, anna)
-		manage := strings.Contains(c.path, "members")
+		manage := strings.Contains(c.path, "members") && c.method != "GET" // nur die Verwaltung ist Besitzern vorbehalten
 		want := 404
 		if manage {
 			want = 403
