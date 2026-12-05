@@ -1,0 +1,57 @@
+---
+titel: Handbuch shipit-connect
+zielgruppe: alle
+stand: aktuell
+geprüft: 2026-12-05
+seit: M1
+---
+
+# Handbuch shipit-connect
+
+shipit-connect ist ein selbst gehosteter Messenger für Coding-Communities: Text, Sprache und später Video, Bildschirmfreigabe, gemeinsamer Editor und Fernhilfe. Jeder Betreiber hostet seinen eigenen Server; langfristig können unabhängige Server Räume teilen.
+
+> **Wo steht das Projekt?** Es ist im Aufbau (Meilenstein M1, Fundament). Heute gibt es: einen startenden Server mit geprüfter Konfiguration, festgeschriebenem Servernamen und drei Schnittstellen. Es gibt **noch keine Clients, keine Konten und keine Nachrichten.** Jede Seite trägt im Kopf ihren Stand; Seiten über Nichtvorhandenes sind als **geplant** gekennzeichnet. Der Gesamtfahrplan steht im [Entwicklungsplan](../plan/entwicklungsplan.md).
+
+## Ich betreibe einen Server
+
+| Seite | Stand |
+|---|---|
+| [Server installieren](server/installation.md) | Entwurf |
+| [Konfigurationsreferenz](server/konfigurationsreferenz.md) | erzeugt aus dem Code |
+| [Server betreiben](server/betrieb.md) | aktuell |
+| [Schnittstellen des Servers](server/schnittstellen.md) | erzeugt aus dem Code |
+
+## Ich benutze einen Client
+
+| Client | Seite | Stand |
+|---|---|---|
+| Browser (Desktop) | [Web-Client](clients/web.md) | geplant (M1) |
+| Windows, Linux, macOS | [Desktop-Client](clients/desktop.md) | geplant (M6) |
+| Android, iPhone | [Mobile Clients](clients/mobil.md) | geplant (M9) |
+| Hilfe für fremde Rechner | [Fernhilfe-Helfer](clients/fernhilfe-helfer.md) | geplant (M6) |
+
+## Aufgaben (Schritt für Schritt)
+
+Hier entstehen Anleitungen, sobald die Funktionen existieren, zum Beispiel „Jemandem bei einem Fehler helfen“ oder „Eine Fernhilfesitzung beenden“. Siehe [Anleitungen](anleitungen/README.md).
+
+## Wie das System gedacht ist
+
+| Seite | Stand |
+|---|---|
+| [Kennungen und Begriffe](konzepte/kennungen.md) | aktuell |
+| [Protokoll und Schnittstellen im Überblick](konzepte/protokoll.md) | Entwurf |
+
+## Für Mitwirkende
+
+- [Wie das Handbuch gepflegt wird](../entwicklung/handbuch-pflege.md)
+- [Adressregel: keine festen Adressen im Code](../entwicklung/adressregel.md)
+- [Mitmachen](../../CONTRIBUTING.md)
+
+## So liest du den Stand einer Seite
+
+| Stand | Bedeutung |
+|---|---|
+| **aktuell** | gegen die laufende Software geprüft, Prüfdatum im Kopf der Seite |
+| **erzeugt** | entsteht automatisch aus dem Code und kann nicht abweichen |
+| **geplant** | beschreibt eine Funktion, die es noch nicht gibt |
+| **Entwurf** | unvollständig oder ungeprüft |

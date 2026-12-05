@@ -1,0 +1,180 @@
+package config
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+
+	"shipit-connect/internal/servername"
+)
+
+// Config sind die geprüften Betreiber-Einstellungen.
+type Config struct {
+	ServerName        string
+	PublicBaseURL     string // ohne abschließenden Schrägstrich
+	DataDir           string
+	Listen            string
+	AllowInsecureHTTP bool
+	LogLevel          string
+}
+
+// ConfigFileEnv nennt die Umgebungsvariable, die auf eine optionale Konfigurationsdatei zeigt.
+const ConfigFileEnv = "SHIPIT_CONFIG_FILE"
+
+// Load liest zuerst die optionale Konfigurationsdatei (Zeilen `SCHLÜSSEL=Wert`), dann die
+// Umgebungsvariablen. Umgebungsvariablen haben Vorrang. environ hat das Format von os.Environ()
+// ("NAME=Wert") und ist für Tests austauschbar. Unbekannte SHIPIT_*-Namen (Tippfehler) werden gemeldet.
+func Load(environ []string) (*Config, error) {
+	envMap := map[string]string{}
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			envMap[k] = v
+		}
+	}
+	getenv := func(k string) string { return envMap[k] }
+	values := map[string]string{}
+	if path := getenv(ConfigFileEnv); path != "" {
+		fileVals, err := readEnvFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("Konfigurationsdatei %s: %w", path, err)
+		}
+		for k, v := range fileVals {
+			values[k] = v
+		}
+	}
+	known := map[string]bool{}
+	for _, f := range Fields {
+		known[f.Env] = true
+	}
+	for k, v := range envMap {
+		if strings.HasPrefix(k, "SHIPIT_") && v != "" {
+			values[k] = v
+		}
+	}
+
+	var problems []string
+	for k := range values {
+		if strings.HasPrefix(k, "SHIPIT_") && !known[k] && k != ConfigFileEnv {
+			problems = append(problems, fmt.Sprintf("unbekannte Einstellung %s (Tippfehler? siehe Konfigurationsreferenz im Handbuch)", k))
+		}
+	}
+	get := func(f Field) string {
+		if v, ok := values[f.Env]; ok && v != "" {
+			return v
+		}
+		return f.Default
+	}
+	for _, f := range Fields {
+		if f.Required && get(f) == "" {
+			problems = append(problems, fmt.Sprintf("Pflichtwert %s fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)", f.Env))
+		}
+	}
+	if len(problems) > 0 {
+		return nil, errors.New(strings.Join(problems, "\n"))
+	}
+
+	c := &Config{}
+	for _, f := range Fields {
+		v := get(f)
+		switch f.Env {
+		case "SHIPIT_SERVER_NAME":
+			c.ServerName = v
+		case "SHIPIT_PUBLIC_BASE_URL":
+			c.PublicBaseURL = v
+		case "SHIPIT_DATA_DIR":
+			c.DataDir = v
+		case "SHIPIT_LISTEN":
+			c.Listen = v
+		case "SHIPIT_ALLOW_INSECURE_HTTP":
+			switch strings.ToLower(v) {
+			case "true", "1", "yes":
+				c.AllowInsecureHTTP = true
+			case "false", "0", "no":
+			default:
+				problems = append(problems, fmt.Sprintf("%s: erwartet true oder false, war %q", f.Env, v))
+			}
+		case "SHIPIT_LOG_LEVEL":
+			c.LogLevel = strings.ToLower(v)
+		}
+	}
+	if err := servername.Validate(c.ServerName); err != nil {
+		problems = append(problems, fmt.Sprintf("SHIPIT_SERVER_NAME %q: %v", c.ServerName, err))
+	}
+	if u, err := normalizeBaseURL(c.PublicBaseURL, c.AllowInsecureHTTP); err != nil {
+		problems = append(problems, fmt.Sprintf("SHIPIT_PUBLIC_BASE_URL %q: %v", c.PublicBaseURL, err))
+	} else {
+		c.PublicBaseURL = u
+	}
+	switch c.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		problems = append(problems, fmt.Sprintf("SHIPIT_LOG_LEVEL: erwartet debug, info, warn oder error, war %q", c.LogLevel))
+	}
+	if len(problems) > 0 {
+		return nil, errors.New(strings.Join(problems, "\n"))
+	}
+	return c, nil
+}
+
+func normalizeBaseURL(raw string, allowHTTP bool) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !allowHTTP {
+			return "", errors.New("http ist nur mit SHIPIT_ALLOW_INSECURE_HTTP=true erlaubt")
+		}
+	default:
+		return "", errors.New("Schema muss https sein")
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return "", errors.New("Host fehlt")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return "", errors.New("nur Schema, Host und optional Port erlaubt (kein Pfad, keine Anfrage, keine Benutzerangabe)")
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+func readEnvFile(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	out := map[string]string{}
+	sc := bufio.NewScanner(f)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, fmt.Errorf("Zeile %d: erwartet SCHLÜSSEL=Wert", n)
+		}
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && (v[0] == '"' && v[len(v)-1] == '"' || v[0] == '\'' && v[len(v)-1] == '\'') {
+			v = v[1 : len(v)-1]
+		}
+		out[strings.TrimSpace(k)] = v
+	}
+	return out, sc.Err()
+}
+
+// Redacted liefert eine Beschreibung der Konfiguration ohne Geheimnisse (für das Startprotokoll).
+func (c *Config) Redacted() map[string]string {
+	return map[string]string{
+		"server_name":     c.ServerName,
+		"public_base_url": c.PublicBaseURL,
+		"data_dir":        c.DataDir,
+		"listen":          c.Listen,
+		"log_level":       c.LogLevel,
+	}
+}

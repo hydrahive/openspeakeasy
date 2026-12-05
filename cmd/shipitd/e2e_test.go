@@ -1,0 +1,157 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// bauen baut die echte Programmdatei einmal pro Testlauf.
+func bauen(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "shipitd")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Bauen fehlgeschlagen: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func freierPort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return fmt.Sprint(l.Addr().(*net.TCPAddr).Port)
+}
+
+// umgebung liefert eine saubere Umgebung ohne geerbte SHIPIT_*-Werte.
+func umgebung(extra ...string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "SHIPIT_") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, extra...)
+}
+
+func starte(t *testing.T, bin string, env []string) (*exec.Cmd, *bytes.Buffer) {
+	t.Helper()
+	cmd := exec.Command(bin)
+	cmd.Env = env
+	var log bytes.Buffer
+	cmd.Stderr = &log
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+	return cmd, &log
+}
+
+func warteBis(t *testing.T, url string) map[string]any {
+	t.Helper()
+	var letzterFehler error
+	for i := 0; i < 100; i++ {
+		resp, err := http.Get(url)
+		if err == nil {
+			defer resp.Body.Close()
+			b, _ := io.ReadAll(resp.Body)
+			var m map[string]any
+			if err := json.Unmarshal(b, &m); err != nil {
+				t.Fatalf("keine JSON-Antwort von %s: %s", url, b)
+			}
+			return m
+		}
+		letzterFehler = err
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("Server unter %s nicht erreichbar: %v", url, letzterFehler)
+	return nil
+}
+
+// T17: Dieselbe Programmdatei läuft als zwei getrennte Server mit zwei Konfigurationen.
+func TestT17_ZweiServerEinBuild(t *testing.T) {
+	bin := bauen(t)
+	type inst struct{ name, port, dir string }
+	var is []inst
+	for _, n := range []string{"alpha.example.org", "beta.example.org"} {
+		is = append(is, inst{n, freierPort(t), t.TempDir()})
+	}
+	for _, i := range is {
+		starte(t, bin, umgebung(
+			"SHIPIT_SERVER_NAME="+i.name,
+			"SHIPIT_PUBLIC_BASE_URL=https://"+i.name,
+			"SHIPIT_DATA_DIR="+i.dir,
+			"SHIPIT_LISTEN=127.0.0.1:"+i.port,
+		))
+	}
+	for _, i := range is {
+		m := warteBis(t, "http://127.0.0.1:"+i.port+"/.well-known/shipit/server")
+		if m["server_name"] != i.name || m["base_url"] != "https://"+i.name {
+			t.Errorf("Instanz %s liefert falsche Identität: %v", i.name, m)
+		}
+		id, err := os.ReadFile(filepath.Join(i.dir, "identity.json"))
+		if err != nil || !strings.Contains(string(id), i.name) {
+			t.Errorf("Instanz %s: identity.json fehlt oder falsch: %v %s", i.name, err, id)
+		}
+	}
+	if a, _ := os.ReadFile(filepath.Join(is[0].dir, "identity.json")); strings.Contains(string(a), is[1].name) {
+		t.Error("Instanz A darf nichts von Instanz B kennen")
+	}
+}
+
+// T18: Pflichtwerte, Tippfehler und festgeschriebener Servername.
+func TestT18_Pflichtwerte(t *testing.T) {
+	bin := bauen(t)
+	dir := t.TempDir()
+	voll := []string{"SHIPIT_SERVER_NAME=a.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR=" + dir}
+
+	for i, fehlt := range []string{"SHIPIT_SERVER_NAME", "SHIPIT_PUBLIC_BASE_URL", "SHIPIT_DATA_DIR"} {
+		var env []string
+		for _, kv := range voll {
+			if !strings.HasPrefix(kv, fehlt+"=") {
+				env = append(env, kv)
+			}
+		}
+		cmd := exec.Command(bin, "-check-config")
+		cmd.Env = umgebung(env...)
+		out, err := cmd.CombinedOutput()
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 2 || !strings.Contains(string(out), fehlt) {
+			t.Errorf("Fall %d: ohne %s muss mit Code 2 abbrechen und den Namen nennen: err=%v out=%s", i, fehlt, err, out)
+		}
+	}
+
+	cmd := exec.Command(bin, "-check-config")
+	cmd.Env = umgebung(append(voll, "SHIPIT_SERVER_NAMEE=tippfehler")...)
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "SHIPIT_SERVER_NAMEE") {
+		t.Errorf("Tippfehler muss gemeldet werden: %v %s", err, out)
+	}
+
+	// Erster Start schreibt den Namen fest; zweiter Start mit anderem Namen wird verweigert.
+	port := freierPort(t)
+	cmd1, _ := starte(t, bin, umgebung(append(voll, "SHIPIT_LISTEN=127.0.0.1:"+port)...))
+	warteBis(t, "http://127.0.0.1:"+port+"/healthz")
+	_ = cmd1.Process.Kill()
+	_, _ = cmd1.Process.Wait()
+
+	cmd2 := exec.Command(bin)
+	cmd2.Env = umgebung("SHIPIT_SERVER_NAME=andere.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR="+dir, "SHIPIT_LISTEN=127.0.0.1:"+freierPort(t))
+	out, err := cmd2.CombinedOutput()
+	ee, ok := err.(*exec.ExitError)
+	if !ok || ee.ExitCode() != 2 || !strings.Contains(string(out), "weicht vom gespeicherten Namen ab") {
+		t.Errorf("Namenswechsel muss mit Code 2 verweigert werden: err=%v out=%s", err, out)
+	}
+}

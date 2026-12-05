@@ -1,0 +1,5 @@
+#!/bin/sh
+# Schnelle Prüfungen vor jedem Commit. Einrichten: make hooks
+set -e
+go run ./tools/check-addresses
+go run ./tools/gen-config-docs -verify

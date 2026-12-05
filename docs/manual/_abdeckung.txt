@@ -1,0 +1,23 @@
+# Abdeckungsregeln: Wer den Code links ändert, ändert die Handbuchseite rechts mit
+# oder schreibt in die Commit-Nachricht eine Zeile `Docs-Ausnahme: <Begründung, mindestens 10 Zeichen>`.
+# Geprüft von tools/docs-check (Git-Hook beim Commit, CI bei jedem Push). Regeln: docs/entwicklung/handbuch-pflege.md
+# Format:  Codepfad | Handbuchseite       (Pfadmuster, `/**` = alles darunter)
+
+# Server
+internal/config/**       | docs/manual/server/konfigurationsreferenz.md
+internal/servername/**   | docs/manual/server/konfigurationsreferenz.md
+internal/httpapi/**      | docs/manual/server/schnittstellen.md
+internal/ids/**          | docs/manual/konzepte/kennungen.md
+cmd/shipitd/**           | docs/manual/server/betrieb.md
+deploy/**                | docs/manual/server/installation.md
+protocol/**              | docs/manual/konzepte/protokoll.md
+
+# Clients: jede Client-Anleitung hängt an ihrem Quellordner
+clients/web/**           | docs/manual/clients/web.md
+clients/desktop/**       | docs/manual/clients/desktop.md
+clients/mobile/**        | docs/manual/clients/mobil.md
+clients/helper/**        | docs/manual/clients/fernhilfe-helfer.md
+
+# Werkzeuge und Regeln
+tools/check-addresses/** | docs/entwicklung/adressregel.md
+tools/docs-check/**      | docs/entwicklung/handbuch-pflege.md

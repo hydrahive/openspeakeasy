@@ -1,0 +1,25 @@
+# Betreiber-Konfiguration und Geheimnisse: niemals committen (Adressregel, docs/entwicklung/adressregel.md)
+.env
+.env.*
+!.env.example
+!deploy/.env.example
+secrets/
+keys/
+data/
+# Schlüssel- und Zertifikatsdateien
+*.pem
+*.key
+*.p12
+# Build und Werkzeuge
+/bin/
+/dist/
+node_modules/
+*.test
+coverage.out
+# Arbeitsbereich des Agenten (Scratch, Referenzklone, Logs): nicht Teil des Projekts
+/_work/
+# Editor/OS
+.DS_Store
+*.swp
+.idea/
+.vscode/

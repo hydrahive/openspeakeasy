@@ -1,0 +1,19 @@
+name: check
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Alles prüfen (Format, vet, Tests, Adressregel, erzeugte Dokumentation, Handbuch)
+        run: make check
+      - name: Handbuch-Abdeckung (Codeänderung braucht Handbuchänderung)
+        if: github.event_name == 'pull_request'
+        run: go run ./tools/docs-check -abdeckung -von origin/${{ github.base_ref }} -bis HEAD

@@ -1,0 +1,19 @@
+---
+titel: Architekturentscheidungen
+zielgruppe: Entwickler
+stand: aktuell
+geprüft: 2026-12-05
+seit: M1
+---
+
+# Architekturentscheidungen (ADR)
+
+Jede wichtige Entscheidung bekommt eine kurze Seite mit Datum, Begründung und Folgen. Geändert wird nie die alte Seite, sondern eine neue Entscheidung ersetzt sie (die alte bekommt den Vermerk „ersetzt durch …“).
+
+| Nr. | Entscheidung | Datum |
+|---|---|---|
+| [0001](0001-keine-festen-adressen.md) | Keine festen Adressen im Code | 2026-12-05 |
+| [0002](0002-sprache-datenbank-lizenz.md) | Go, PostgreSQL, AGPL-3.0-or-later | 2026-12-05 |
+| [0003](0003-heimserver-pro-raum.md) | Ein maßgeblicher Heimserver pro Raum | 2026-12-05 |
+
+Neue Entscheidung: Datei `NNNN-kurztitel.md` anlegen und hier eintragen.

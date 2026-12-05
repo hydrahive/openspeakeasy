@@ -1,0 +1,4 @@
+#!/bin/sh
+# Prüft vor dem Commit, ob Codeänderungen ihre Handbuchseite mitändern (docs/entwicklung/handbuch-pflege.md).
+# Einrichten: make hooks
+exec go run ./tools/docs-check -abdeckung -msg "$1"

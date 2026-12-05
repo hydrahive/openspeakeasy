@@ -1,0 +1,21 @@
+# Ausnahmen von der Adressregel (Plan 5.8, Entscheidung O13).
+# Format:  Pfadmuster | Wert | Begründung      ("*" als Wert = alles in den passenden Dateien)
+# Jede Zeile braucht eine Begründung. Eine Ausnahme, die auf nichts mehr wirkt, lässt die Prüfung scheitern.
+# Neue Ausnahmen nur mit Review. Anwendungscode bekommt hier keine Betreiberadressen.
+
+# Der Prüfer selbst muss die reservierten Dokumentationsbereiche (RFC 5737, RFC 3849) kennen.
+tools/check-addresses/scan.go | 192.0.2.0    | Reservierter Dokumentationsbereich nach RFC 5737; Prüfer muss ihn erkennen
+tools/check-addresses/scan.go | 198.51.100.0 | Reservierter Dokumentationsbereich nach RFC 5737; Prüfer muss ihn erkennen
+tools/check-addresses/scan.go | 203.0.113.0  | Reservierter Dokumentationsbereich nach RFC 5737; Prüfer muss ihn erkennen
+tools/check-addresses/scan.go | ::1           | Loopback-Kennung des Prüfers selbst (Erkennung von IPv6-Loopback)
+tools/check-addresses/scan.go | 2001:db8::   | Reservierter Dokumentationsbereich nach RFC 3849; Prüfer muss ihn erkennen
+
+# Unveränderte Standard-Lizenztexte enthalten Verweise auf die Webseiten der Lizenzgeber.
+LICENSE | * | Unveränderter Lizenztext (GNU AGPL 3), enthält Verweise des Lizenzgebers
+LICENSES/** | * | Unveränderte Standard-Lizenztexte, enthalten Verweise der Lizenzgeber
+
+# Quellenangabe im Plan: öffentliche Spezifikation, kein Betreiberserver.
+docs/plan/entwicklungsplan.md | w3c.github.io | Quellenangabe der gelesenen Screen-Capture-Spezifikation
+
+# Die Gegenproben des Prüfers müssen absichtlich feste Adressen und echt aussehende Domains enthalten.
+tools/check-addresses/scan_test.go | * | Gegenproben (Test T16) brauchen absichtlich verbotene Beispielwerte

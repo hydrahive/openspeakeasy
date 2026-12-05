@@ -1,0 +1,307 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Kategorie bestimmt, was in einer Datei erlaubt ist.
+type kategorie int
+
+const (
+	code   kategorie = iota // Anwendungscode, Betriebsdateien, Client-Quellen: strengste Regeln
+	test                    // Tests: reservierte Beispielwerte und Loopback erlaubt
+	docs                    // Dokumentation: reservierte Beispielwerte erlaubt
+	devcfg                  // Entwicklungskonfiguration: wie Tests
+)
+
+func kategorieVon(rel string) kategorie {
+	p := filepath.ToSlash(rel)
+	base := filepath.Base(p)
+	switch {
+	case strings.HasPrefix(p, "docs/"), strings.HasSuffix(p, ".md"), p == "LICENSE", strings.HasPrefix(p, "LICENSES/"):
+		return docs
+	case strings.HasSuffix(p, "_test.go"), strings.Contains(p, "/testdata/"), strings.HasPrefix(p, "testdata/"),
+		strings.Contains(p, "/tests/"), strings.Contains(base, ".test."), strings.Contains(base, ".spec."):
+		return test
+	case strings.HasPrefix(p, "deploy/dev/"), strings.Contains(base, ".dev."):
+		return devcfg
+	}
+	return code
+}
+
+// Treffer ist ein gefundener Verstoß.
+type Treffer struct {
+	Datei string
+	Zeile int
+	Wert  string
+	Grund string
+}
+
+func (t Treffer) String() string {
+	return fmt.Sprintf("%s:%d: %q: %s", t.Datei, t.Zeile, t.Wert, t.Grund)
+}
+
+var (
+	urlRE    = regexp.MustCompile("(?i)\\b[a-z][a-z0-9+.-]*://([^/\\s\"'<>)\\]\\\\|,;`]+)")
+	ipv4RE   = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	v6candRE = regexp.MustCompile(`[0-9A-Fa-f:.]{3,}`)
+	// Die Endung muss komplett klein oder komplett groß sein: So sind Go-Aufrufe wie log.Info oder
+	// d.Name keine Domains, echte Namen (chat.example.org, CHAT.EXAMPLE.ORG) aber schon.
+	domainRE = regexp.MustCompile(`\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+(?:(?:` + tlds + `)|(?:` + strings.ToUpper(tlds) + `))\b`)
+)
+
+// tlds: häufige öffentliche Endungen. Bewusst eine Liste statt „alles mit Punkt“,
+// damit Dateinamen und Bezeichner (config.go, internal.Version) keine Fehlalarme sind.
+const tlds = `com|org|net|edu|gov|info|biz|io|dev|app|cloud|chat|online|site|xyz|tech|ai|co|me|tv|eu|de|at|ch|nl|fr|es|it|uk|us|ca|ru|cn|jp|se|no|dk|fi|cz|be|pt|ie|gg`
+
+// reservierte Namensräume (RFC 2606 / RFC 6761): können nie echten Betreibern gehören.
+func reservierterName(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, d := range []string{"example.org", "example.com", "example.net"} {
+		if h == d || strings.HasSuffix(h, "."+d) {
+			return true
+		}
+	}
+	for _, t := range []string{"example", "invalid", "test"} {
+		if h == t || strings.HasSuffix(h, "."+t) {
+			return true
+		}
+	}
+	return false
+}
+
+func istLoopbackName(h string) bool {
+	return strings.EqualFold(h, "localhost") || strings.HasSuffix(strings.ToLower(h), ".localhost")
+}
+
+var docV4 = []netip.Prefix{
+	netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
+}
+var docV6 = netip.MustParsePrefix("2001:db8::/32")
+
+// ipErlaubt entscheidet über ein IP-Literal je nach Dateikategorie.
+func ipErlaubt(a netip.Addr, k kategorie) (bool, string) {
+	if k == code {
+		return false, "IP-Adresse im Anwendungscode (Adressen gehören in die Konfiguration, siehe docs/entwicklung/adressregel.md)"
+	}
+	if a.IsLoopback() || a.IsUnspecified() {
+		if k != code {
+			return true, ""
+		}
+		return false, "Loopback nur in Tests, Dokumentation und Entwicklungskonfiguration erlaubt"
+	}
+	for _, p := range docV4 {
+		if p.Contains(a) {
+			return true, ""
+		}
+	}
+	if docV6.Contains(a) {
+		return true, ""
+	}
+	return false, "IP-Adresse außerhalb der Dokumentationsbereiche (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32)"
+}
+
+func platzhalter(h string) bool {
+	return strings.ContainsAny(h, "$<>{}%*") || h == ""
+}
+
+// scanZeile liefert alle Verstöße einer Zeile.
+func scanZeile(rel string, n int, line string, k kategorie) []Treffer {
+	var out []Treffer
+	gesehen := map[string]bool{}
+	add := func(wert, grund string) {
+		if !gesehen[wert] {
+			gesehen[wert] = true
+			out = append(out, Treffer{rel, n, wert, grund})
+		}
+	}
+	// 1. URLs mit Host
+	for _, m := range urlRE.FindAllStringSubmatch(line, -1) {
+		host := m[1]
+		if i := strings.LastIndex(host, "@"); i >= 0 {
+			host = host[i+1:]
+		}
+		host = strings.Trim(host, "[]")
+		if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host[:i], ":") {
+			host = host[:i]
+		}
+		if platzhalter(host) {
+			continue
+		}
+		if a, err := netip.ParseAddr(host); err == nil {
+			if ok, g := ipErlaubt(a, k); !ok {
+				add(m[0], g)
+			}
+			continue
+		}
+		if istLoopbackName(host) {
+			if k == code {
+				add(m[0], "localhost nur in Tests, Dokumentation und Entwicklungskonfiguration erlaubt")
+			}
+			continue
+		}
+		if !reservierterName(host) {
+			add(m[0], "URL mit festem Host (nur reservierte Namen wie example.org oder *.invalid erlaubt)")
+		}
+	}
+	// 2. IPv4-Literale
+	for _, s := range ipv4RE.FindAllString(line, -1) {
+		if a, err := netip.ParseAddr(s); err == nil {
+			if ok, g := ipErlaubt(a, k); !ok {
+				add(s, g)
+			}
+		}
+	}
+	// 3. IPv6-Literale (nur eindeutige Formen: mindestens drei Doppelpunkte, oder „::“ mit Zeichen
+	// auf beiden Seiten, oder ::1; sonst wären Wörter wie „::ca“ Fehlalarme)
+	for _, s := range v6candRE.FindAllString(line, -1) {
+		c := strings.Trim(s, ".")
+		if strings.Count(c, ":") < 2 {
+			continue
+		}
+		a, err := netip.ParseAddr(c)
+		if err != nil || !a.Is6() {
+			continue
+		}
+		i := strings.Index(c, "::")
+		// Grenze: Sehr kurze Formen wie a::b gelten nicht als Adresse (Fehlalarm-Schutz).
+		eindeutig := strings.Count(c, ":") >= 3 || c == "::1" || (i >= 4 && i+2 < len(c))
+		if !eindeutig {
+			continue
+		}
+		if ok, g := ipErlaubt(a, k); !ok {
+			add(c, g)
+		}
+	}
+	// 4. Domainnamen ohne URL-Schema
+	for _, s := range domainRE.FindAllString(line, -1) {
+		if reservierterName(s) {
+			continue
+		}
+		if istLoopbackName(s) {
+			continue
+		}
+		if _, err := netip.ParseAddr(s); err == nil {
+			continue
+		}
+		add(s, "Domainname (nur reservierte Namen wie example.org oder *.invalid erlaubt)")
+	}
+	return out
+}
+
+// Ausnahme ist ein einzeln begründeter Eintrag der Ausnahmeliste.
+type Ausnahme struct {
+	Glob    string
+	Wert    string // "*" = alles in den passenden Dateien
+	Grund   string
+	benutzt bool
+	zeile   int
+}
+
+func (a *Ausnahme) passt(rel, wert string) bool {
+	ok, _ := filepath.Match(a.Glob, filepath.ToSlash(rel))
+	if !ok && strings.HasSuffix(a.Glob, "/**") {
+		ok = strings.HasPrefix(filepath.ToSlash(rel), strings.TrimSuffix(a.Glob, "**"))
+	}
+	if !ok {
+		return false
+	}
+	return a.Wert == "*" || strings.EqualFold(a.Wert, wert) || strings.HasPrefix(strings.ToLower(wert), strings.ToLower(a.Wert)+"/") ||
+		strings.EqualFold(strings.TrimRight(urlHost(wert), "/"), a.Wert)
+}
+
+func urlHost(w string) string {
+	if m := urlRE.FindStringSubmatch(w); m != nil {
+		return m[1]
+	}
+	return w
+}
+
+// LadeAusnahmen liest Zeilen `Pfadmuster | Wert | Begründung`. Eine Begründung ist Pflicht.
+func LadeAusnahmen(path string) ([]*Ausnahme, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	var out []*Ausnahme
+	sc := bufio.NewScanner(f)
+	for n := 1; sc.Scan(); n++ {
+		l := strings.TrimSpace(sc.Text())
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		p := strings.SplitN(l, "|", 3)
+		if len(p) != 3 || strings.TrimSpace(p[0]) == "" || strings.TrimSpace(p[1]) == "" || strings.TrimSpace(p[2]) == "" {
+			return nil, fmt.Errorf("%s:%d: erwartet `Pfadmuster | Wert | Begründung` (Begründung ist Pflicht)", path, n)
+		}
+		out = append(out, &Ausnahme{Glob: strings.TrimSpace(p[0]), Wert: strings.TrimSpace(p[1]), Grund: strings.TrimSpace(p[2]), zeile: n})
+	}
+	return out, sc.Err()
+}
+
+// Pruefen durchsucht die Dateien (relative Pfade zu root) und liefert Verstöße sowie
+// Ausnahmen, die nichts mehr bewirken (veraltet).
+func Pruefen(root string, dateien []string, ausn []*Ausnahme) (verstoesse []Treffer, veraltet []*Ausnahme, err error) {
+	for _, rel := range dateien {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			return nil, nil, err
+		}
+		if istBinaer(raw) {
+			continue
+		}
+		k := kategorieVon(rel)
+		sc := bufio.NewScanner(strings.NewReader(string(raw)))
+		sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
+		for n := 1; sc.Scan(); n++ {
+			for _, t := range scanZeile(rel, n, sc.Text(), k) {
+				erlaubt := false
+				for _, a := range ausn {
+					if a.passt(rel, t.Wert) {
+						a.benutzt = true
+						erlaubt = true
+					}
+				}
+				if !erlaubt {
+					verstoesse = append(verstoesse, t)
+				}
+			}
+		}
+	}
+	for _, a := range ausn {
+		if !a.benutzt {
+			veraltet = append(veraltet, a)
+		}
+	}
+	sort.Slice(verstoesse, func(i, j int) bool {
+		if verstoesse[i].Datei != verstoesse[j].Datei {
+			return verstoesse[i].Datei < verstoesse[j].Datei
+		}
+		return verstoesse[i].Zeile < verstoesse[j].Zeile
+	})
+	return verstoesse, veraltet, nil
+}
+
+func istBinaer(b []byte) bool {
+	n := len(b)
+	if n > 8000 {
+		n = 8000
+	}
+	for _, c := range b[:n] {
+		if c == 0 {
+			return true
+		}
+	}
+	return false
+}
