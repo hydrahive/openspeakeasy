@@ -313,11 +313,18 @@ func footer(o Optionen) string {
 // veraltete erzeugte Seiten. Fremde Dateien (ohne Marker) werden nie überschrieben oder gelöscht,
 // außer bei ueberschreibeFremde. Rückgabe: geschrieben, gelöscht.
 func Schreiben(dir string, files map[string]string, ueberschreibeFremde bool) (geschrieben, geloescht []string, err error) {
-	for name, inhalt := range files {
-		p := filepath.Join(dir, name)
-		alt, e := os.ReadFile(p)
+	// Erst alles prüfen, dann schreiben: Ein Abbruch wegen einer fremden Datei darf nichts verändert haben. Die
+	// Namen werden sortiert, damit Reihenfolge und Fehlermeldung nicht vom Zufall der Map abhängen.
+	namen := make([]string, 0, len(files))
+	for name := range files {
+		namen = append(namen, name)
+	}
+	sort.Strings(namen)
+	var zuSchreiben []string
+	for _, name := range namen {
+		alt, e := os.ReadFile(filepath.Join(dir, name))
 		if e == nil {
-			if string(alt) == inhalt {
+			if string(alt) == files[name] {
 				continue
 			}
 			if !strings.Contains(strings.SplitN(string(alt), "\n", 2)[0], "wiki-sync:") && !ueberschreibeFremde {
@@ -326,7 +333,10 @@ func Schreiben(dir string, files map[string]string, ueberschreibeFremde bool) (g
 		} else if !os.IsNotExist(e) {
 			return nil, nil, e
 		}
-		if err := os.WriteFile(p, []byte(inhalt), 0o644); err != nil {
+		zuSchreiben = append(zuSchreiben, name)
+	}
+	for _, name := range zuSchreiben {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(files[name]), 0o644); err != nil {
 			return nil, nil, err
 		}
 		geschrieben = append(geschrieben, name)
