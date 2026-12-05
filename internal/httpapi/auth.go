@@ -29,26 +29,26 @@ const (
 	ctxSession
 )
 
-func (s *Server) cookieName() string {
-	if s.cfg.AllowInsecureHTTP && strings.HasPrefix(s.cfg.PublicBaseURL, "http://") {
+func (s *Server) cookieName(r *http.Request) string {
+	if s.cfg.AllowInsecureHTTP && !s.secure(r) {
 		return cookiePlain
 	}
 	return cookieSecure
 }
 
-func (s *Server) setSessionCookie(w http.ResponseWriter, token string) {
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
-		Name: s.cookieName(), Value: token, Path: "/", HttpOnly: true,
-		Secure:   strings.HasPrefix(s.cfg.PublicBaseURL, "https://"),
+		Name: s.cookieName(r), Value: token, Path: "/", HttpOnly: true,
+		Secure:   s.secure(r),
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   s.cfg.SessionDays * 24 * 3600,
 	})
 }
 
-func (s *Server) clearSessionCookie(w http.ResponseWriter) {
+func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
-		Name: s.cookieName(), Value: "", Path: "/", HttpOnly: true,
-		Secure:   strings.HasPrefix(s.cfg.PublicBaseURL, "https://"),
+		Name: s.cookieName(r), Value: "", Path: "/", HttpOnly: true,
+		Secure:   s.secure(r),
 		SameSite: http.SameSiteStrictMode, MaxAge: -1,
 	})
 }
@@ -84,7 +84,7 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 		// Browser senden Origin bei jedem POST; fehlt es, darf auch kein Cookie im Spiel sein.
 		return r.Header.Get("Cookie") == ""
 	}
-	return o == s.cfg.PublicBaseURL
+	return o == s.baseURL(r)
 }
 
 // API-Fehler: stabile Kennung für Clients plus lesbarer deutscher Text.
@@ -158,11 +158,14 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 // Ist ownerOnly gesetzt, ist die Rolle „Besitzer“ nötig.
 func (s *Server) auth(ownerOnly bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.transportAllowed(w, r) {
+			return
+		}
 		if !s.sameOrigin(r) {
 			writeErr(w, http.StatusForbidden, "bad_origin", "Anfrage von einer fremden Herkunft abgelehnt.")
 			return
 		}
-		c, err := r.Cookie(s.cookieName())
+		c, err := r.Cookie(s.cookieName(r))
 		if err != nil {
 			writeErr(w, http.StatusUnauthorized, "unauthenticated", "Bitte melde dich an.")
 			return
@@ -170,7 +173,7 @@ func (s *Server) auth(ownerOnly bool, h http.HandlerFunc) http.HandlerFunc {
 		u, se, err := s.accounts.Authenticate(r.Context(), c.Value)
 		if err != nil {
 			if errors.Is(err, accounts.ErrNotFound) {
-				s.clearSessionCookie(w)
+				s.clearSessionCookie(w, r)
 				writeErr(w, http.StatusUnauthorized, "unauthenticated", "Bitte melde dich an.")
 				return
 			}
@@ -195,6 +198,9 @@ func sessionFrom(r *http.Request) accounts.Session {
 // public schützt Routen ohne Anmeldung, die etwas ändern, per Origin-Prüfung.
 func (s *Server) public(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.transportAllowed(w, r) {
+			return
+		}
 		if !s.sameOrigin(r) {
 			writeErr(w, http.StatusForbidden, "bad_origin", "Anfrage von einer fremden Herkunft abgelehnt.")
 			return
@@ -241,8 +247,17 @@ func inviteView(i accounts.Invite) inviteJSON {
 
 // inviteLink baut den Einladungslink aus der konfigurierten öffentlichen Adresse. Das Token steht
 // im Fragment (#): Es wird vom Browser nie an den Server oder in Protokolle gesendet.
-func (s *Server) inviteLink(token string) string {
-	return s.cfg.PublicBaseURL + "/#/einladung/" + url.PathEscape(token)
+func (s *Server) inviteLink(r *http.Request, token string) string {
+	return s.baseURL(r) + "/#/einladung/" + url.PathEscape(token)
+}
+
+// transportAllowed antwortet mit 400, wenn die Anfrage unter einer unzulässigen Adresse eingeht (siehe base.go).
+func (s *Server) transportAllowed(w http.ResponseWriter, r *http.Request) bool {
+	if ok, code, msg := s.transportOK(r); !ok {
+		writeErr(w, http.StatusBadRequest, code, msg)
+		return false
+	}
+	return true
 }
 
 func deviceName(r *http.Request, given string) string {
@@ -274,7 +289,7 @@ func (s *Server) routesAuth() []Route {
 					s.handleServiceErr(w, r, err)
 					return
 				}
-				s.setSessionCookie(w, tok)
+				s.setSessionCookie(w, r, tok)
 				writeJSON(w, http.StatusCreated, map[string]any{"user": s.userView(u)})
 			}),
 		},
@@ -295,7 +310,7 @@ func (s *Server) routesAuth() []Route {
 					s.handleServiceErr(w, r, err)
 					return
 				}
-				s.setSessionCookie(w, tok)
+				s.setSessionCookie(w, r, tok)
 				writeJSON(w, http.StatusOK, map[string]any{"user": s.userView(u)})
 			}),
 		},
@@ -307,7 +322,7 @@ func (s *Server) routesAuth() []Route {
 					s.handleServiceErr(w, r, err)
 					return
 				}
-				s.clearSessionCookie(w)
+				s.clearSessionCookie(w, r)
 				w.WriteHeader(http.StatusNoContent)
 			}),
 		},
@@ -349,7 +364,7 @@ func (s *Server) routesAuth() []Route {
 					return
 				}
 				if id == sessionFrom(r).ID {
-					s.clearSessionCookie(w)
+					s.clearSessionCookie(w, r)
 				}
 				w.WriteHeader(http.StatusNoContent)
 			}),
@@ -410,7 +425,7 @@ func (s *Server) routesAuth() []Route {
 					s.handleServiceErr(w, r, err)
 					return
 				}
-				writeJSON(w, http.StatusCreated, map[string]any{"invite": inviteView(inv), "link": s.inviteLink(tok)})
+				writeJSON(w, http.StatusCreated, map[string]any{"invite": inviteView(inv), "link": s.inviteLink(r, tok)})
 			}),
 		},
 		{

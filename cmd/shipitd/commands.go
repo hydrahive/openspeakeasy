@@ -40,7 +40,14 @@ func runCommand(ctx context.Context, args []string, cfg *config.Config, acc *acc
 		}
 		fmt.Printf("Einladung %d erstellt (%s, %d× verwendbar, gültig bis %s).\n", inv.ID, inv.Role, inv.MaxUses, inv.ExpiresAt.Local().Format("02.01.2006 15:04"))
 		fmt.Println("Link (wird nur jetzt angezeigt, gespeichert wird nur ein Hash):")
-		fmt.Println(cfg.PublicBaseURL + "/#/einladung/" + tok)
+		if cfg.PublicBaseURL != "" {
+			fmt.Println(cfg.PublicBaseURL + "/#/einladung/" + tok)
+		} else {
+			// Ohne feste Adresse kennt der Server seine Adresse nur aus Anfragen. Der Teil ab „#“ genügt:
+			// Vorn steht die Adresse, unter der du den Server im Browser aufrufst.
+			fmt.Println("<Adresse des Servers>/#/einladung/" + tok)
+			fmt.Println("(SHIPIT_PUBLIC_BASE_URL ist nicht gesetzt: Ersetze <Adresse des Servers> durch die Adresse, unter der du den Server im Browser öffnest, mit https davor.)")
+		}
 		return 0
 	case "reset-password":
 		if len(args) != 2 {

@@ -35,13 +35,16 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:      "SHIPIT_PUBLIC_BASE_URL",
-		Required: true,
-		Example:  "https://chat.example.org",
-		Summary:  "Adresse, unter der Clients diesen Server erreichen.",
-		Details: "Nur Schema, Host und optional Port, ohne Pfad. Daraus entstehen Einladungslinks und die erlaubten Herkünfte " +
-			"für Browser-Anfragen. Muss `https` sein, außer `SHIPIT_ALLOW_INSECURE_HTTP=true` ist gesetzt. " +
-			"Darf sich ändern (anders als der Servername), z. B. beim Umzug auf eine andere Domain.",
+		Env:     "SHIPIT_PUBLIC_BASE_URL",
+		Default: "",
+		Example: "https://chat.example.org",
+		Summary: "Feste Adresse, unter der Clients diesen Server erreichen (optional).",
+		Details: "**Leer lassen**, wenn der Server unter wechselnden Adressen erreichbar sein soll (Heimnetz, IP-Adresse, mehrere Namen): " +
+			"Dann gilt die Adresse, unter der der Browser den Server aufgerufen hat (`Host` der Anfrage), und das Schema ergibt sich aus der " +
+			"Verbindung (hinter einem Proxy aus `X-Forwarded-Proto`, wenn `SHIPIT_TRUSTED_PROXY_HEADER` gesetzt ist). Die Prüfung gegen fremde Webseiten " +
+			"bleibt: `Origin` muss zu dieser Adresse passen. **Setzen** für einen öffentlichen Server mit fester Domain: Dann ist nur genau diese " +
+			"Adresse erlaubt, und Einladungslinks auf der Kommandozeile (`shipitd invite`) tragen sie. Nur Schema, Host und optional Port, ohne Pfad. " +
+			"Muss `https` sein, außer `SHIPIT_ALLOW_INSECURE_HTTP=true` ist gesetzt. Darf sich ändern (anders als der Servername).",
 		Since: "M1",
 	},
 	{

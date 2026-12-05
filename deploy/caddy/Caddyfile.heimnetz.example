@@ -1,0 +1,23 @@
+# Reverse-Proxy-Vorlage für ein Heimnetz OHNE eigene Domain (Caddy 2). Der Server läuft im Host-Modus
+# (SHIPIT_PUBLIC_BASE_URL nicht gesetzt, SHIPIT_TRUSTED_PROXY_HEADER=X-Forwarded-For). Siehe
+# docs/manual/server/installation.md und ADR 0007.
+#
+# Caddy nimmt jede Adresse an, unter der der Rechner erreichbar ist (IP, Name im Heimnetz), und stellt das
+# Zertifikat beim ersten Aufruf aus einer eigenen Stelle aus. Der Browser warnt, bis du deren Wurzelzertifikat
+# importierst (liegt im Datenverzeichnis von Caddy, pki/authorities/local/root.crt).
+#
+# ACHTUNG: Nur für ein Netz, dem du vertraust. `ask` lässt Caddy nur Zertifikate ausstellen, wenn der Server
+# selbst antwortet; das schützt nicht davor, dass jeder im Netz beliebige Namen anfragt.
+{
+	local_certs
+	on_demand_tls {
+		ask http://<shipitd-adresse>/healthz
+	}
+}
+https:// {
+	tls internal {
+		on_demand
+	}
+	encode zstd gzip
+	reverse_proxy <shipitd-adresse>
+}

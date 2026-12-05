@@ -135,3 +135,30 @@ func TestSecretsNotInRedacted(t *testing.T) {
 		t.Errorf("Fehlermeldung darf das Passwort nicht enthalten: %v", err)
 	}
 }
+
+// Ohne SHIPIT_PUBLIC_BASE_URL startet der Server im Host-Modus (ADR 0007): kein Pflichtwert, keine Adresse im Code.
+func TestPublicBaseURLIsOptionalAndEmptyMeansHostMode(t *testing.T) {
+	m := valid()
+	delete(m, "SHIPIT_PUBLIC_BASE_URL")
+	c, err := Load(env(m))
+	if err != nil {
+		t.Fatalf("ohne Basisadresse muss der Server starten: %v", err)
+	}
+	if c.PublicBaseURL != "" {
+		t.Errorf("Host-Modus heißt leere Basisadresse, war %q", c.PublicBaseURL)
+	}
+	// Ein gesetzter, aber falscher Wert wird weiter abgelehnt (kein stilles Zurückfallen in den Host-Modus)
+	for name, v := range map[string]string{"Pfad": "https://chat.example.org/x", "Schema": "ftp://chat.example.org", "http ohne Freigabe": "http://chat.example.org", "ohne Host": "https://"} {
+		m := valid()
+		m["SHIPIT_PUBLIC_BASE_URL"] = v
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%s: %q muss abgelehnt werden", name, v)
+		}
+	}
+	// Ein leerer Wert zählt wie nicht gesetzt
+	m = valid()
+	m["SHIPIT_PUBLIC_BASE_URL"] = ""
+	if c, err := Load(env(m)); err != nil || c.PublicBaseURL != "" {
+		t.Errorf("leerer Wert: %v %+v", err, c)
+	}
+}

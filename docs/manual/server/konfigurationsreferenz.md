@@ -18,7 +18,7 @@ Konfiguration prüfen, ohne zu starten: `shipitd -check-config`.
 | Einstellung | Pflicht | Standard | Seit |
 |---|---|---|---|
 | [`SHIPIT_SERVER_NAME`](#shipit_server_name) | **ja** | – | M1 |
-| [`SHIPIT_PUBLIC_BASE_URL`](#shipit_public_base_url) | **ja** | – | M1 |
+| [`SHIPIT_PUBLIC_BASE_URL`](#shipit_public_base_url) | nein | – | M1 |
 | [`SHIPIT_DATA_DIR`](#shipit_data_dir) | **ja** | – | M1 |
 | [`SHIPIT_DATABASE_URL`](#shipit_database_url) | **ja** | – | M1 |
 | [`SHIPIT_SESSION_DAYS`](#shipit_session_days) | nein | `30` | M1 |
@@ -39,11 +39,11 @@ Steckt in jeder Kennung (`@anna:chat.example.org`). Wird beim ersten Start in `i
 
 ## shipit_public_base_url
 
-**`SHIPIT_PUBLIC_BASE_URL`** – Adresse, unter der Clients diesen Server erreichen.
+**`SHIPIT_PUBLIC_BASE_URL`** – Feste Adresse, unter der Clients diesen Server erreichen (optional).
 
-Nur Schema, Host und optional Port, ohne Pfad. Daraus entstehen Einladungslinks und die erlaubten Herkünfte für Browser-Anfragen. Muss `https` sein, außer `SHIPIT_ALLOW_INSECURE_HTTP=true` ist gesetzt. Darf sich ändern (anders als der Servername), z. B. beim Umzug auf eine andere Domain.
+**Leer lassen**, wenn der Server unter wechselnden Adressen erreichbar sein soll (Heimnetz, IP-Adresse, mehrere Namen): Dann gilt die Adresse, unter der der Browser den Server aufgerufen hat (`Host` der Anfrage), und das Schema ergibt sich aus der Verbindung (hinter einem Proxy aus `X-Forwarded-Proto`, wenn `SHIPIT_TRUSTED_PROXY_HEADER` gesetzt ist). Die Prüfung gegen fremde Webseiten bleibt: `Origin` muss zu dieser Adresse passen. **Setzen** für einen öffentlichen Server mit fester Domain: Dann ist nur genau diese Adresse erlaubt, und Einladungslinks auf der Kommandozeile (`shipitd invite`) tragen sie. Nur Schema, Host und optional Port, ohne Pfad. Muss `https` sein, außer `SHIPIT_ALLOW_INSECURE_HTTP=true` ist gesetzt. Darf sich ändern (anders als der Servername).
 
-- Pflichtwert, kein Standard.
+- Standard: ``
 - Beispiel: `SHIPIT_PUBLIC_BASE_URL=https://chat.example.org`
 - Eingeführt in: M1
 

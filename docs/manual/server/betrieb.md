@@ -37,9 +37,8 @@ Das Beenden mit `SIGTERM` oder `Strg+C` ist sauber: laufende Anfragen werden bis
 ```text
 Konfiguration ungültig:
 Pflichtwert SHIPIT_SERVER_NAME fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
-Pflichtwert SHIPIT_PUBLIC_BASE_URL fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
-Pflichtwert SHIPIT_DATA_DIR fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
 Pflichtwert SHIPIT_DATABASE_URL fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
+Pflichtwert SHIPIT_DATA_DIR fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
 ```
 
 `-check-config` prüft nur die Einstellungen. Es baut **keine** Verbindung zur Datenbank auf; ob sie erreichbar ist, zeigt erst der Start.
@@ -117,7 +116,7 @@ servername weicht vom gespeicherten Namen ab: gespeichert "chat.example.org", ko
 
 Der Server startet dann nicht (Exit-Code `2`). **Grund:** Der Servername steckt in jeder Kennung (`@anna:chat.example.org`). Ändert er sich, sind alle Kennungen ungültig.
 
-- Du kannst **die erreichbare Adresse** ändern (`SHIPIT_PUBLIC_BASE_URL`), ohne dass etwas bricht. Name und Adresse sind absichtlich getrennt.
+- **Die erreichbare Adresse** ist keine Pflicht: Ohne `SHIPIT_PUBLIC_BASE_URL` gilt die Adresse, unter der der Browser den Server aufruft ([ADR 0007](../../adr/0007-adresse-aus-der-anfrage.md)). Mit gesetztem Wert gilt genau diese und du kannst sie jederzeit ändern. Name und Adresse sind absichtlich getrennt.
 - Den **Servernamen** zu ändern ist **nicht vorgesehen**. Wähle ihn zu Beginn mit Bedacht. Ein Umzug auf einen neuen Namen wird erst mit der Kontoumzug-Funktion (Meilenstein M9) möglich.
 - `identity.json` gehört in die Datensicherung. Fehlt die Datei, schreibt der Server beim nächsten Start den *konfigurierten* Namen neu fest. Stelle deshalb bei einer Wiederherstellung sicher, dass der Name zur wiederhergestellten Datenbank passt.
 
@@ -162,5 +161,7 @@ Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht,
 | Nutzer meldet „zu viele Fehlversuche“ | Sperre nach 10 Fehlversuchen in 10 Minuten | Warten (die Meldung nennt die Minuten). Hinter einem Proxy ohne `SHIPIT_TRUSTED_PROXY_HEADER` teilen sich **alle** Nutzer eine Adresse und sperren sich gegenseitig |
 | Einladungslink verloren | Der Link wird nur einmal angezeigt | Neue Einladung erstellen |
 | Besitzer ausgesperrt | Passwort vergessen | `shipitd reset-password NAME` |
-| Browser meldet bei der Echtzeit-Verbindung 403 | `Origin` passt nicht zu `SHIPIT_PUBLIC_BASE_URL` (falsche Adresse, Proxy verändert die Kopfzeile, http statt https) | Öffentliche Adresse und Proxy prüfen |
+| Browser meldet bei der Echtzeit-Verbindung 403 | `Origin` passt nicht zur Adresse des Servers (bei gesetztem `SHIPIT_PUBLIC_BASE_URL` diese; sonst Schema und Host der Anfrage): falsche Adresse, Proxy verändert `Host` oder `Origin`, http statt https | Adresse und Proxy prüfen; ohne feste Adresse muss der Proxy `Host` unverändert weiterreichen |
+| Anmeldung scheitert mit `insecure_transport` (400) | Der Server ist ohne feste Adresse über `http` aufgerufen worden | Über `https` aufrufen; hinter einem Proxy `SHIPIT_TRUSTED_PROXY_HEADER` setzen, damit `X-Forwarded-Proto` gilt |
+| Anmeldung scheitert mit `bad_host` (400) | Die Host-Zeile der Anfrage ist keine gültige Adresse | Den Proxy prüfen, der den Host verändert |
 | Die Echtzeit-Verbindung eines Nutzers wird mit 429 abgelehnt, Nachrichten kommen nicht live an | mehr als 20 gleichzeitige Echtzeit-Verbindungen für dieses Konto (jeder offene Tab und jedes Gerät zählt eine) | Nicht benötigte Tabs und Geräte schließen |

@@ -76,11 +76,11 @@ func (s *Server) routes() []Route {
 		},
 		{
 			Method: "GET", Path: "/config", Auth: "keine", Since: "M1",
-			Summary: "Client-Konfiguration: Servername, öffentliche Adresse und Versionen. Hier holt jeder Client alles, was nicht im Build steht (keine Geheimnisse).",
+			Summary: "Client-Konfiguration: Servername, öffentliche Adresse und Versionen. Hier holt jeder Client alles, was nicht im Build steht (keine Geheimnisse). Ohne feste Adresse in der Konfiguration (Host-Modus) ist `public_base_url` die Adresse, unter der diese Anfrage eingegangen ist.",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusOK, map[string]any{
 					"server_name":     s.cfg.ServerName,
-					"public_base_url": s.cfg.PublicBaseURL,
+					"public_base_url": s.baseURL(r),
 					"api_version":     buildinfo.APIVersion,
 					"server_version":  buildinfo.Version,
 				})
@@ -92,7 +92,7 @@ func (s *Server) routes() []Route {
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				doc := map[string]string{
 					"server_name": s.cfg.ServerName,
-					"base_url":    s.cfg.PublicBaseURL,
+					"base_url":    s.baseURL(r),
 					"api_version": buildinfo.APIVersion,
 				}
 				if s.rooms != nil {
@@ -146,7 +146,7 @@ func (s *Server) secureHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(self), display-capture=(self), geolocation=()")
-		if strings.HasPrefix(s.cfg.PublicBaseURL, "https://") {
+		if s.secure(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		// Programmschnittstellen nie zwischenspeichern; die Oberfläche setzt ihre eigenen Regeln.

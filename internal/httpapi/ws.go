@@ -108,7 +108,7 @@ func (c *wsConns) count(user int64) int {
 // passen. Programme ohne Origin (Bots, Desktop-Client) tragen kein Browser-Cookie und werden nicht ausgesperrt.
 func (s *Server) wsOriginOK(r *http.Request) bool {
 	o := r.Header.Get("Origin")
-	return o == "" || o == s.cfg.PublicBaseURL
+	return o == "" || o == s.baseURL(r)
 }
 
 type subscription struct {
@@ -170,7 +170,7 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	defer s.wsc.release(a.UserID)
 
 	opts := &websocket.AcceptOptions{}
-	if u, err := url.Parse(s.cfg.PublicBaseURL); err == nil && u.Host != "" {
+	if u, err := url.Parse(s.baseURL(r)); err == nil && u.Host != "" {
 		opts.OriginPatterns = []string{u.Host}
 	}
 	c, err := websocket.Accept(w, r, opts)
@@ -180,7 +180,7 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	defer c.CloseNow()
 	c.SetReadLimit(wsReadLimit)
 
-	ck, _ := r.Cookie(s.cookieName())
+	ck, _ := r.Cookie(s.cookieName(r))
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	conn := &wsConn{s: s, c: c, actor: a, token: ck.Value, ctx: ctx, cancel: cancel, subs: map[string]*subscription{}}

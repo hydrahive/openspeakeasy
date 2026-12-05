@@ -16,7 +16,7 @@ import (
 // Config sind die geprüften Betreiber-Einstellungen.
 type Config struct {
 	ServerName        string
-	PublicBaseURL     string // ohne abschließenden Schrägstrich
+	PublicBaseURL     string // ohne abschließenden Schrägstrich; leer = Adresse aus der Anfrage (Host-Modus)
 	DataDir           string
 	Listen            string
 	AllowInsecureHTTP bool
@@ -121,10 +121,12 @@ func Load(environ []string) (*Config, error) {
 	if err := servername.Validate(c.ServerName); err != nil {
 		problems = append(problems, fmt.Sprintf("SHIPIT_SERVER_NAME %q: %v", c.ServerName, err))
 	}
-	if u, err := normalizeBaseURL(c.PublicBaseURL, c.AllowInsecureHTTP); err != nil {
-		problems = append(problems, fmt.Sprintf("SHIPIT_PUBLIC_BASE_URL %q: %v", c.PublicBaseURL, err))
-	} else {
-		c.PublicBaseURL = u
+	if c.PublicBaseURL != "" {
+		if u, err := normalizeBaseURL(c.PublicBaseURL, c.AllowInsecureHTTP); err != nil {
+			problems = append(problems, fmt.Sprintf("SHIPIT_PUBLIC_BASE_URL %q: %v", c.PublicBaseURL, err))
+		} else {
+			c.PublicBaseURL = u
+		}
 	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":

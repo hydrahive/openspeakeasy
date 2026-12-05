@@ -32,6 +32,12 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, func(*config.Config) {})
+}
+
+// newEnvWith baut die Testumgebung und lässt die Konfiguration vorher anpassen.
+func newEnvWith(t *testing.T, mod func(*config.Config)) *env {
+	t.Helper()
 	d := dbtest.New(t)
 	acc, err := accounts.New(d, accounts.Options{Params: password.Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 32, SaltLen: 16}})
 	if err != nil {
@@ -42,6 +48,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{ServerName: "a.example.org", PublicBaseURL: base, SessionDays: 30, DataDir: "/x", Listen: ":0", LogLevel: "info"}
+	mod(cfg)
 	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms})
 	return &env{t, srv.Handler(), acc, rms, srv}
 }

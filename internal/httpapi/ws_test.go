@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	"shipit-connect/internal/accounts"
+	"shipit-connect/internal/config"
 	"shipit-connect/internal/events"
 )
 
@@ -24,7 +25,12 @@ type wsEnv struct {
 
 func newWSEnv(t *testing.T) *wsEnv {
 	t.Helper()
-	e := newEnv(t)
+	return newWSEnvWith(t, func(*config.Config) {})
+}
+
+func newWSEnvWith(t *testing.T, mod func(*config.Config)) *wsEnv {
+	t.Helper()
+	e := newEnvWith(t, mod)
 	ts := httptest.NewServer(e.h)
 	t.Cleanup(ts.Close)
 	return &wsEnv{e, "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws"}

@@ -30,7 +30,7 @@ Das System ist von Anfang an für **mehrere unabhängige Server** gebaut. Wenn s
 **Name und Adresse sind getrennt:**
 
 - Der **Servername** ist die Identität. Er steht in Kennungen und ist nach dem ersten Start fest ([Server betreiben](../server/betrieb.md#der-servername-ist-fest)).
-- Die **öffentliche Adresse** (`SHIPIT_PUBLIC_BASE_URL`) ist, wo Clients den Server erreichen. Sie darf sich ändern.
+- Die **öffentliche Adresse** ist, wo Clients den Server erreichen. Sie darf sich ändern. Wer `SHIPIT_PUBLIC_BASE_URL` nicht setzt, braucht gar keine: Es gilt die Adresse, unter der der Browser den Server aufruft ([ADR 0007](../../adr/0007-adresse-aus-der-anfrage.md)).
 
 ## Keine festen Adressen
 

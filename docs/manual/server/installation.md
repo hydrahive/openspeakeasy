@@ -53,6 +53,18 @@ Diese Schritte entsprechen dem Testserver (Ubuntu 26.04 als Container, PostgreSQ
 6. **Proxy:** `deploy/caddy/Caddyfile.example` nach `/etc/caddy/Caddyfile` kopieren, deine Adresse eintragen und `<shipitd-adresse>` durch den Wert von `SHIPIT_LISTEN` ersetzen, dann `systemctl reload caddy`. Die Vorlage selbst wurde mit eingesetzten Werten geprüft, nicht mit den Platzhaltern.
 7. **Ersten Besitzer anlegen:** als Benutzer `shipit` mit geladener Einstellungsdatei `shipitd invite -role owner` ([Server betreiben](betrieb.md)).
 
+**Ohne eigene Domain (Heimnetz, beliebiges Netz):** Lass `SHIPIT_PUBLIC_BASE_URL` **weg**. Der Server nimmt dann die Adresse, unter der du ihn im Browser aufrufst (IP, Name im Heimnetz, mehrere Namen), und braucht **keine Anpassung an dein Netz**: Ob `192.168.0.x`, `192.168.12.x`, `10.x` oder IPv6, und auch wenn sich die IP ändert, ändert sich nichts an der Einstellung (siehe [ADR 0007](../../adr/0007-adresse-aus-der-anfrage.md)). Setze zusätzlich `SHIPIT_TRUSTED_PROXY_HEADER=X-Forwarded-For`, damit der Server hinter dem Proxy erkennt, dass die Verbindung `https` ist. Als Proxy dient `deploy/caddy/Caddyfile.heimnetz.example`: Er nimmt jede Adresse an und stellt das Zertifikat beim ersten Aufruf selbst aus (eigene Stelle).
+
+Am Testserver geprüft (Ubuntu 26.04, Caddy 2.6.2, Chromium 153): derselbe Server, **ohne Änderung**, über die IP des Rechners und über einen frei erfundenen Namen, der auf sie zeigt: Konto anlegen, Cookie (`__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`), Echtzeit über `wss://`, Löschen live. Einladungen aus der Weboberfläche tragen die Adresse, unter der du gerade eingeloggt bist.
+
+**Grenzen im Heimnetz:**
+- **Zertifikat:** Ohne Domain gibt es kein öffentliches Zertifikat. Der Browser meldet die eigene Stelle von Caddy als unbekannt, bis du deren Wurzelzertifikat (`pki/authorities/local/root.crt` im Datenverzeichnis von Caddy) importierst oder die Warnung bestätigst. Das ist eine Grenze des Heimnetzes, keine der Software.
+- **Der Servername** (`SHIPIT_SERVER_NAME`) bleibt ein Pflichtwert und ein Name, keine IP (Kennungen sind `@name:servername`). Er erscheint in keiner Adresse, die ein Browser aufruft; für ein Heimnetz genügt ein ausgedachter Name. **Er lässt sich nach dem ersten Start nicht mehr ändern.**
+- **Ohne `https` keine Anmeldung:** Über `http` lehnt der Server im Host-Modus ab (`insecure_transport`), sonst ginge das `Secure`-Cookie im Browser verloren. Nur zum Entwickeln gibt es `SHIPIT_ALLOW_INSECURE_HTTP=true`.
+- **Eine Anmeldung gilt für eine Adresse:** Wer denselben Server über zwei Adressen öffnet (die IP-Adresse und einen Namen), meldet sich zweimal an. Konten und Räume sind dieselben.
+- **`shipitd invite` auf der Kommandozeile** kennt die Adresse nicht und zeigt `<Adresse des Servers>/#/einladung/…`: Setze vorn die Adresse ein, unter der du den Server öffnest. Einladungen aus der Weboberfläche haben immer die richtige.
+- **`ask` im Caddyfile** lässt Caddy Zertifikate nur ausstellen, wenn der Server antwortet. Es schützt nicht davor, dass jeder im Netz beliebige Namen anfragt: Nur für ein Netz verwenden, dem du vertraust.
+
 Kontrolle: `https://<deine-adresse>/healthz` antwortet mit `{"status":"ok"}`, und `/.well-known/shipit/server` nennt deinen Servernamen. Was der Testlauf hinter dem Proxy ergeben hat, steht unter [Hinter einem Reverse-Proxy](betrieb.md#hinter-einem-reverse-proxy).
 
 ## Was noch fehlt

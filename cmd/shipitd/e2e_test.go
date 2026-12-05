@@ -121,7 +121,7 @@ func TestT18_Pflichtwerte(t *testing.T) {
 	dir := t.TempDir()
 	voll := []string{"SHIPIT_SERVER_NAME=a.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR=" + dir, "SHIPIT_DATABASE_URL=" + dbtest.NewSchema(t)}
 
-	for i, fehlt := range []string{"SHIPIT_SERVER_NAME", "SHIPIT_PUBLIC_BASE_URL", "SHIPIT_DATA_DIR", "SHIPIT_DATABASE_URL"} {
+	for i, fehlt := range []string{"SHIPIT_SERVER_NAME", "SHIPIT_DATA_DIR", "SHIPIT_DATABASE_URL"} {
 		var env []string
 		for _, kv := range voll {
 			if !strings.HasPrefix(kv, fehlt+"=") {
@@ -135,6 +135,25 @@ func TestT18_Pflichtwerte(t *testing.T) {
 		if !ok || ee.ExitCode() != 2 || !strings.Contains(string(out), fehlt) {
 			t.Errorf("Fall %d: ohne %s muss mit Code 2 abbrechen und den Namen nennen: err=%v out=%s", i, fehlt, err, out)
 		}
+	}
+
+	// Die feste Adresse ist kein Pflichtwert mehr (ADR 0007): Ohne sie startet der Server im Host-Modus. Ein
+	// gesetzter, aber falscher Wert bricht weiter ab.
+	var ohneAdresse []string
+	for _, kv := range voll {
+		if !strings.HasPrefix(kv, "SHIPIT_PUBLIC_BASE_URL=") {
+			ohneAdresse = append(ohneAdresse, kv)
+		}
+	}
+	cmd0 := exec.Command(bin, "-check-config")
+	cmd0.Env = umgebung(ohneAdresse...)
+	if out, err := cmd0.CombinedOutput(); err != nil {
+		t.Errorf("ohne SHIPIT_PUBLIC_BASE_URL muss der Server starten (Host-Modus): %v %s", err, out)
+	}
+	cmd0 = exec.Command(bin, "-check-config")
+	cmd0.Env = umgebung(append(ohneAdresse, "SHIPIT_PUBLIC_BASE_URL=https://a.example.org/pfad")...)
+	if out, err := cmd0.CombinedOutput(); err == nil || !strings.Contains(string(out), "SHIPIT_PUBLIC_BASE_URL") {
+		t.Errorf("falsche Basisadresse muss abbrechen: %v %s", err, out)
 	}
 
 	cmd := exec.Command(bin, "-check-config")
