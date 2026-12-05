@@ -69,6 +69,11 @@ test.describe.serial("Gespräch mit Ton im echten Browser", () => {
     await expect(bar(a)).toContainText("Verbunden", { timeout: 15_000 });
     await expect(bar(b)).toContainText("Verbunden", { timeout: 15_000 });
 
+    // T14: Der Hinweis „nicht Ende-zu-Ende verschlüsselt“ steht auch während des Gesprächs sichtbar auf beiden Seiten.
+    for (const p of [a, b]) {
+      await expect(p.getByRole("contentinfo").getByText(/Nicht Ende-zu-Ende verschlüsselt/)).toBeVisible();
+    }
+
     console.log(`Aufbau: „Verbunden“ nach ${((Date.now() - tAnnahme) / 1000).toFixed(2)} s nach „Annehmen“ (Plan T10: unter 3 s)`);
 
     // Es fließen wirklich Audiodaten, und zwar immer mehr.
