@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -403,5 +404,91 @@ func TestDatabaseNeverAllowsMoreUsesThanAllowed(t *testing.T) {
 	invite(t, s, 1, time.Hour)
 	if _, err := s.db.Pool.Exec(ctx, "UPDATE invites SET uses = uses + 2"); err == nil {
 		t.Fatal("die CHECK-Bedingung uses <= max_uses muss greifen")
+	}
+}
+
+// Prüfbericht B1: Die Sperre darf sich nicht mit gleichzeitigen Anfragen umgehen lassen. Früher zählte die Sperre
+// nur lesend und trug den Fehlversuch erst nach der (teuren) Passwortprüfung ein: Alle gleichzeitigen Anfragen sahen
+// noch null Fehlversuche, und ein Angreifer konnte in einem Fenster beliebig viele Passwörter probieren.
+func TestLoginThrottleHoldsUnderParallelAttempts(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	if _, _, err := reg(s, invite(t, s, 1, time.Hour), "anna"); err != nil {
+		t.Fatal(err)
+	}
+	const n = 60
+	var wg sync.WaitGroup
+	var geprueft, gesperrt atomic.Int32
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, err := s.Login(ctx, "anna", "falsch-falsch-falsch", "d", "u", "198.51.100.50")
+			var th ErrThrottled
+			switch {
+			case errors.As(err, &th):
+				gesperrt.Add(1)
+			case errors.Is(err, ErrInvalidCredentials):
+				geprueft.Add(1)
+			default:
+				t.Errorf("unerwartet: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if geprueft.Load() > ThrottleMax {
+		t.Errorf("%d Passwörter wurden geprüft, erlaubt sind höchstens %d (gesperrt: %d)", geprueft.Load(), ThrottleMax, gesperrt.Load())
+	}
+	if geprueft.Load()+gesperrt.Load() != n {
+		t.Errorf("Summe stimmt nicht: %d + %d", geprueft.Load(), gesperrt.Load())
+	}
+	// Eine erfolgreiche Anmeldung nimmt ihren Platz in der Zählung wieder zurück: Wer 9 Fehlversuche hatte und sich
+	// dann richtig anmeldet, verbraucht nichts. (Eigene Adresse, damit die Sperre oben nicht stört.)
+	ip := "198.51.100.51"
+	for i := 0; i < ThrottleMax-1; i++ {
+		_, _, _ = s.Login(ctx, "berta-gibtsnicht", "falsch-falsch-falsch", "d", "u", ip)
+	}
+	if _, _, err := reg(s, invite(t, s, 1, time.Hour), "carla"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, _, err := s.Login(ctx, "carla", pw, "d", "u", ip); err != nil {
+			t.Fatalf("erfolgreiche Anmeldung %d gesperrt: %v", i, err)
+		}
+	}
+}
+
+// Prüfbericht B2: Wer ein Sitzungs-Cookie erbeutet hat, darf das aktuelle Passwort nicht ungebremst raten können.
+func TestChangePasswordCountsWrongAttempts(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	u, _, err := reg(s, invite(t, s, 1, time.Hour), "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var th ErrThrottled
+	var in ErrInput
+	for i := 0; i < ThrottleMax; i++ {
+		if err := s.ChangePassword(ctx, u.ID, "falsch-falsch-falsch", "neues geheimes passwort 42", 0); !errors.As(err, &in) {
+			t.Fatalf("Versuch %d: %v", i, err)
+		}
+	}
+	if err := s.ChangePassword(ctx, u.ID, pw, "neues geheimes passwort 42", 0); !errors.As(err, &th) {
+		t.Fatalf("nach %d Fehlversuchen muss gesperrt sein, auch mit richtigem Passwort: %v", ThrottleMax, err)
+	}
+	// Die Sperre gilt für dieses Konto, nicht für andere.
+	u2, _, err := reg(s, invite(t, s, 1, time.Hour), "berta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChangePassword(ctx, u2.ID, pw, "anderes geheimes passwort 43", 0); err != nil {
+		t.Fatalf("anderes Konto darf nicht gesperrt sein: %v", err)
+	}
+	// Nach Ablauf des Fensters geht es wieder.
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE login_failures SET at = now() - interval '11 minutes'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChangePassword(ctx, u.ID, pw, "neues geheimes passwort 42", 0); err != nil {
+		t.Fatalf("nach Ablauf: %v", err)
 	}
 }

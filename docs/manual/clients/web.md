@@ -42,7 +42,7 @@ Kennt der Server das Token gar nicht (Tippfehler im Link, Link abgeschnitten), m
 
 Öffne die Adresse des Servers, gib Benutzername und Passwort ein und wähle **Anmelden**. Bei falschem Passwort **und** bei unbekanntem Benutzernamen erscheint dieselbe Meldung („Benutzername oder Passwort falsch.“). Das ist Absicht: Niemand soll herausfinden können, welche Konten es gibt.
 
-Nach **10 Fehlversuchen innerhalb von 10 Minuten** (je Benutzername und je Adresse) sperrt der Server die Anmeldung zeitweise und nennt, wie lange du warten musst.
+Nach **10 Fehlversuchen innerhalb von 10 Minuten** (je Benutzername und je Adresse) sperrt der Server die Anmeldung zeitweise und nennt, wie lange du warten musst. Dasselbe gilt für ein falsch eingegebenes **aktuelles Passwort** beim Ändern des Passworts.
 
 ## Bedienung
 

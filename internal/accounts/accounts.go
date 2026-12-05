@@ -242,32 +242,58 @@ func (s *Service) verify(ctx context.Context, pw, hash string) (bool, error) {
 
 // ---- Sperre ----
 
-func (s *Service) throttleCheck(ctx context.Context, kind, username, ip string) error {
+// throttleReserve prüft die Sperre UND merkt den Versuch im selben Schritt vor. Das Vormerken passiert vor der teuren
+// Passwortprüfung: Würde erst danach gezählt, sähen alle gleichzeitig eintreffenden Anfragen noch null Fehlversuche,
+// und ein Angreifer könnte in einem Fenster beliebig viele Passwörter probieren (Prüfbericht B1). Eine kurze
+// Datenbanksperre je Art macht „zählen und eintragen“ unteilbar. Wer sich richtig ausweist, gibt seinen Platz mit
+// throttleRelease zurück; ein Fehlversuch behält ihn. Gesperrte Anfragen tragen nichts ein.
+// Grenze: Melden sich mehrere Personen hinter derselben Adresse gleichzeitig an und stehen schon 9 Fehlversuche in der
+// Zählung, kann auch eine richtige Anmeldung für einen Augenblick gesperrt werden.
+func (s *Service) throttleReserve(ctx context.Context, kind, username, ip string) (int64, error) {
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('shipit.throttle.' || $1))", kind); err != nil {
+		return 0, err
+	}
 	var n int
 	var oldest *time.Time
-	err := s.db.Pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT count(*), min(at) FROM login_failures
 		WHERE kind = $1 AND at > now() - make_interval(secs => $4) AND (ip = $2 OR ($3 <> '' AND username = $3))`,
 		kind, ip, username, ThrottleWindow.Seconds()).Scan(&n, &oldest)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if n >= ThrottleMax && oldest != nil {
 		var wait time.Duration
-		if err := s.db.Pool.QueryRow(ctx, `SELECT make_interval(secs => $1) - (now() - $2::timestamptz)`, ThrottleWindow.Seconds(), *oldest).Scan(&wait); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT make_interval(secs => $1) - (now() - $2::timestamptz)`, ThrottleWindow.Seconds(), *oldest).Scan(&wait); err != nil {
 			wait = ThrottleWindow
 		}
 		if wait <= 0 {
 			wait = time.Second
 		}
-		return ErrThrottled{RetryAfter: wait}
+		return 0, ErrThrottled{RetryAfter: wait}
 	}
-	return nil
+	var id int64
+	if err := tx.QueryRow(ctx, "INSERT INTO login_failures (kind, username, ip) VALUES ($1, $2, $3) RETURNING id", kind, cut(username, 64), cut(ip, 64)).Scan(&id); err != nil {
+		return 0, err
+	}
+	_, _ = tx.Exec(ctx, "DELETE FROM login_failures WHERE at < now() - interval '1 day'")
+	return id, tx.Commit(ctx)
 }
 
-func (s *Service) recordFailure(ctx context.Context, kind, username, ip string) {
-	_, _ = s.db.Pool.Exec(ctx, "INSERT INTO login_failures (kind, username, ip) VALUES ($1, $2, $3)", kind, cut(username, 64), cut(ip, 64))
-	_, _ = s.db.Pool.Exec(ctx, "DELETE FROM login_failures WHERE at < now() - interval '1 day'")
+// throttleRelease gibt einen vorgemerkten Versuch zurück (richtig ausgewiesen oder kein Rateversuch).
+func (s *Service) throttleRelease(id int64) {
+	if id == 0 {
+		return
+	}
+	// Eigener Zeitrahmen: Auch wenn die Anfrage inzwischen abgebrochen wurde, soll der Platz zurückkommen.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = s.db.Pool.Exec(ctx, "DELETE FROM login_failures WHERE id = $1", id)
 }
 
 // ---- Einladungen ----
@@ -349,16 +375,19 @@ func (s *Service) Register(ctx context.Context, inviteToken, username, displayNa
 	if err := password.Check(pw, username); err != nil {
 		return User{}, "", ErrInput{"password", err.Error()}
 	}
-	if err := s.throttleCheck(ctx, "register", "", ip); err != nil {
+	slot, err := s.throttleReserve(ctx, "register", "", ip)
+	if err != nil {
 		return User{}, "", err
 	}
-	// Vorabprüfung ohne Sperre, damit ungültige Einladungen keinen teuren Hash auslösen
+	// Vorabprüfung ohne Sperre, damit ungültige Einladungen keinen teuren Hash auslösen. Nur ein unbekanntes Token
+	// zählt als Rateversuch; abgelaufen, verbraucht oder zurückgezogen gibt den Platz zurück.
 	if err := s.inviteUsable(ctx, s.db.Pool, HashToken(inviteToken), false); err != nil {
-		if errors.Is(err, ErrInvalidInvite) {
-			s.recordFailure(ctx, "register", "", ip)
+		if !errors.Is(err, ErrInvalidInvite) {
+			s.throttleRelease(slot)
 		}
 		return User{}, "", err
 	}
+	s.throttleRelease(slot)
 	hash, err := s.hash(ctx, pw)
 	if err != nil {
 		return User{}, "", err
@@ -452,17 +481,19 @@ func (s *Service) newSession(ctx context.Context, q interface {
 // Login prüft die Zugangsdaten und legt eine Sitzung an.
 func (s *Service) Login(ctx context.Context, username, pw, device, ua, ip string) (User, string, error) {
 	username = NormalizeUsername(username)
-	if err := s.throttleCheck(ctx, "login", username, ip); err != nil {
+	slot, err := s.throttleReserve(ctx, "login", username, ip)
+	if err != nil {
 		return User{}, "", err
 	}
 	var u User
 	var hash string
 	var disabled bool
-	err := s.db.Pool.QueryRow(ctx, `
+	err = s.db.Pool.QueryRow(ctx, `
 		SELECT id, username, display_name, role, created_at, password_hash, disabled_at IS NOT NULL
 		FROM users WHERE username = $1`, username).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &hash, &disabled)
 	known := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		s.throttleRelease(slot)
 		return User{}, "", err
 	}
 	if !known {
@@ -470,12 +501,13 @@ func (s *Service) Login(ctx context.Context, username, pw, device, ua, ip string
 	}
 	ok, verr := s.verify(ctx, pw, hash)
 	if verr != nil && known {
+		s.throttleRelease(slot) // Rechenfehler, kein Rateversuch
 		return User{}, "", verr
 	}
 	if !known || !ok {
-		s.recordFailure(ctx, "login", username, ip)
-		return User{}, "", ErrInvalidCredentials
+		return User{}, "", ErrInvalidCredentials // der vorgemerkte Platz bleibt als Fehlversuch stehen
 	}
+	s.throttleRelease(slot)
 	if disabled {
 		return User{}, "", ErrDisabled
 	}
@@ -557,13 +589,21 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, current, nex
 	if err := password.Check(next, username); err != nil {
 		return ErrInput{"new_password", err.Error()}
 	}
+	// Auch hier wird gezählt (Prüfbericht B2): Wer ein Sitzungs-Cookie erbeutet hat, soll das aktuelle Passwort nicht
+	// ungebremst raten können. Gezählt wird je Konto; die „Adresse“ der Zählung ist die Kennung des Kontos.
+	slot, err := s.throttleReserve(ctx, "password", username, fmt.Sprintf("konto-%d", userID))
+	if err != nil {
+		return err
+	}
 	ok, err := s.verify(ctx, current, hash)
 	if err != nil {
+		s.throttleRelease(slot)
 		return err
 	}
 	if !ok {
 		return ErrInput{"current_password", "Das aktuelle Passwort ist falsch."}
 	}
+	s.throttleRelease(slot)
 	nh, err := s.hash(ctx, next)
 	if err != nil {
 		return err

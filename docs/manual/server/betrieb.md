@@ -87,11 +87,13 @@ Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. 
 |---|---|
 | Passwörter nur als Argon2id-Hash (64 MiB, 3 Durchläufe, 4 Threads) | Aus der Datenbank lässt sich kein Passwort lesen |
 | Anmelde- und Einladungscodes nur als SHA-256-Hash | Ein Datenbankabzug enthält keine nutzbaren Codes |
-| Sperre nach 10 Fehlversuchen in 10 Minuten, je Benutzername **und** je Adresse | Erschwert Raten; dieselbe Meldung für unbekannte Benutzer und falsche Passwörter |
+| Sperre nach 10 Fehlversuchen in 10 Minuten, je Benutzername **und** je Adresse; ebenso für falsche „aktuelle Passwörter“ bei der Passwortänderung (je Konto) | Erschwert Raten; dieselbe Meldung für unbekannte Benutzer und falsche Passwörter. **Auch bei gleichzeitigen Anfragen** (siehe unten) |
 | Bei unbekanntem Benutzer rechnet der Server mit einem Platzhalter-Hash (gleicher Rechenaufwand wie bei falschem Passwort) | Soll verhindern, dass sich Konten über die Antwortzeit erraten lassen. Der Aufwand ist gleich, **gemessen** wurde die Antwortzeit bisher nicht |
 | Cookie `__Host-…`, `HttpOnly`, `SameSite=Strict`, `Secure` bei `https` | Kein Zugriff durch Skripte, kein Mitsenden an fremde Seiten |
 | Prüfung des `Origin` bei ändernden Anfragen | Schutz vor Anfragen fremder Webseiten (CSRF) |
 | Zeitangaben aus der Datenbankuhr | Ablauf und Sperrfenster hängen nicht an der Serveruhr |
+
+**Sperre bei gleichzeitigen Anfragen (belegt, Prüfbericht B1/B2):** Der Server merkt jeden Versuch **vor** der Passwortprüfung vor und gibt den Platz bei richtiger Anmeldung zurück. Früher wurde erst nach der Prüfung gezählt: Dann sahen 60 gleichzeitige Anfragen alle noch null Fehlversuche, und alle 60 Passwörter wurden geprüft statt höchstens 10 (vom unabhängigen Prüfer gemessen). Jetzt scheitert dieser Test (`TestLoginThrottleHoldsUnderParallelAttempts`), wenn die Sperre fehlt, ebenso `TestChangePasswordCountsWrongAttempts` für die Passwortänderung. **Grenze:** Hinter derselben Adresse (zum Beispiel ein Büronetz) kann eine **richtige** Anmeldung für einen Augenblick gesperrt sein, wenn dort gerade gleichzeitig falsche Versuche laufen. **Bekannt und nicht geändert (Entscheidung offen):** Wer den Benutzernamen kennt, kann das Konto mit 10 falschen Anmeldungen je 10 Minuten aussperren (die Sperre je Name gilt von jeder Adresse aus).
 
 **Adresse für die Sperre hinter einem Reverse-Proxy:** Ohne Einstellung zählt der Server die Adresse der Verbindung. Hinter einem Proxy wäre das immer der Proxy; setze dann `SHIPIT_TRUSTED_PROXY_HEADER` ([Konfigurationsreferenz](konfigurationsreferenz.md)), und zwar **nur**, wenn ausschließlich dein Proxy den Server erreichen kann.
 
