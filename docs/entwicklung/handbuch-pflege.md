@@ -108,6 +108,17 @@ Der Code liegt auf GitHub (`hydrahive/shipit-connect`, Zweig `main`). Bei jedem 
 - Commits tragen als Autor eine **GitHub-noreply-Adresse**, keine interne oder private Adresse. Vor dem ersten Push in ein öffentliches Repository wird die Historie nach internen Namen durchsucht.
 - Mitwirkende stellen `git config user.name` und `git config user.email` auf ihre noreply-Adresse (GitHub: Einstellungen, E-Mail-Adressen, „Keep my email address private“).
 
+## Das Wiki ist eine Spiegelung
+
+Das GitHub-Wiki des Repositories wird **automatisch aus `docs/` erzeugt** (`tools/wiki-sync`, Workflow `wiki.yml`). Es läuft nach jedem erfolgreichen Prüflauf auf `main`.
+
+- **Quelle ist immer das Repository.** Änderungen direkt im Wiki werden beim nächsten Lauf überschrieben. Jede erzeugte Seite sagt das im Kopf und nennt ihre Quelldatei.
+- **Gespiegelt werden** `docs/manual/`, `docs/entwicklung/` und `docs/adr/`. Nicht gespiegelt werden der Entwicklungsplan, Vorlagen und die Abdeckungsliste; Links darauf zeigen ins Repository.
+- **Seitennamen** entstehen aus Ordner und Titel (`Server-betreiben`, `Clients-Web-Client-Desktopbrowser`). Wer einen Titel ändert, ändert den Seitennamen und damit die Adresse der Wiki-Seite. Zwei Seiten mit gleichem Namen lassen den Lauf scheitern.
+- **Freie Wiki-Seiten** ohne Marker in der ersten Zeile bleiben unberührt: Das Werkzeug überschreibt oder löscht nur Seiten, die es selbst erzeugt hat. Eine Ausnahme ist die erste Standardseite `Home`, die beim ersten Lauf ersetzt wird.
+- **Lokal ausprobieren:** `go run ./tools/wiki-sync -out <geklontes-wiki> -repo-url <adresse-des-repos> -dry-run`. Die Adresse des Repositories steht nie im Code (Adressregel), sie kommt als Parameter oder aus der Umgebung des Workflows.
+- **Voraussetzung auf GitHub:** Das Wiki muss eingeschaltet und mindestens eine Seite angelegt sein. Der Workflow braucht Schreibrecht (`permissions: contents: write`).
+
 ## Grenzen dieser Prüfung
 
 `docs-check` erkennt **nicht**, ob ein Text inhaltlich richtig ist. Es erkennt fehlende Seiten, tote Links, alte Prüfdaten und Code ohne Handbuchänderung. Ob der Inhalt stimmt, sichert nur die Regel: *Handbuchseiten werden gegen die laufende Software geprüft und mit Datum versehen.* Das Review fragt bei jeder Änderung: „Wurde das ausgeführt?“

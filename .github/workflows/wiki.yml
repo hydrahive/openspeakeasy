@@ -1,0 +1,50 @@
+name: wiki
+# Spiegelt das Handbuch (docs/) ins Wiki, nachdem der Prüflauf auf main grün war.
+# Quelle bleibt das Repository; Änderungen im Wiki werden überschrieben (docs/entwicklung/handbuch-pflege.md).
+on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # nötig, um in das Wiki-Repository zu schreiben
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Wiki klonen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone "https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.wiki.git" "$RUNNER_TEMP/wiki"
+      - name: Handbuch ins Wiki spiegeln
+        run: |
+          go run ./tools/wiki-sync -out "$RUNNER_TEMP/wiki" \
+            -repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            -commit "$(git rev-parse --short HEAD)" \
+            -overwrite-foreign
+      - name: Änderungen ins Wiki schreiben
+        working-directory: ${{ runner.temp }}/wiki
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki ist aktuell, nichts zu tun."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="${GITHUB_ACTOR_ID}+${GITHUB_ACTOR}@users.noreply.${GITHUB_SERVER_URL#https://}" \
+            commit -m "Wiki aus Repository erzeugt (${GITHUB_SHA::7})"
+          git push

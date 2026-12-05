@@ -37,6 +37,8 @@ make build     Server bauen: bin/shipitd
 | `docs/plan/` | Entwicklungsplan mit Begründungen und Roadmap |
 | `docs/adr/` | Einzelne Entscheidungen mit Datum |
 
+Das GitHub-Wiki ist eine automatisch erzeugte Spiegelung von `docs/` ([Pflege](docs/entwicklung/handbuch-pflege.md)); bearbeitet wird nur im Repository.
+
 ## Lizenz
 
 [AGPL-3.0-or-later](LICENSE). Abhängigkeiten und ihre Lizenzen: [THIRD_PARTY.md](THIRD_PARTY.md).

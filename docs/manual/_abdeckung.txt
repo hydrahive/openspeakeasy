@@ -21,3 +21,5 @@ clients/helper/**        | docs/manual/clients/fernhilfe-helfer.md
 # Werkzeuge und Regeln
 tools/check-addresses/** | docs/entwicklung/adressregel.md
 tools/docs-check/**      | docs/entwicklung/handbuch-pflege.md
+tools/wiki-sync/**       | docs/entwicklung/handbuch-pflege.md
+.github/workflows/wiki.yml | docs/entwicklung/handbuch-pflege.md
