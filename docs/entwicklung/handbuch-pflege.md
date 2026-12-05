@@ -101,6 +101,13 @@ Der gleiche Aufbau macht die Anleitungen vergleichbar: Wer die Web-Anleitung ken
 - **Neue Meldung oder neue Einstellung:** erscheint automatisch in den erzeugten Seiten. Zusätzlich gehört eine Zeile in „Fehlerbehebung“ der betroffenen Anleitung, wenn Nutzer die Meldung sehen können.
 - **Jeder Meilenstein** endet mit einem Eintrag in [`CHANGELOG.md`](../../CHANGELOG.md) und einer Durchsicht der Spalte „Änderungen“ jeder betroffenen Client-Anleitung.
 
+## Veröffentlichung und Autorenangabe
+
+Der Code liegt auf GitHub (`hydrahive/shipit-connect`, Zweig `main`). Bei jedem Push läuft derselbe Prüflauf wie lokal (`.github/workflows/check.yml`, ruft `make check` auf). Bei Pull Requests prüft er zusätzlich die Abdeckungsregel für alle Commits des Pull Requests.
+
+- Commits tragen als Autor eine **GitHub-noreply-Adresse**, keine interne oder private Adresse. Vor dem ersten Push in ein öffentliches Repository wird die Historie nach internen Namen durchsucht.
+- Mitwirkende stellen `git config user.name` und `git config user.email` auf ihre noreply-Adresse (GitHub: Einstellungen, E-Mail-Adressen, „Keep my email address private“).
+
 ## Grenzen dieser Prüfung
 
 `docs-check` erkennt **nicht**, ob ein Text inhaltlich richtig ist. Es erkennt fehlende Seiten, tote Links, alte Prüfdaten und Code ohne Handbuchänderung. Ob der Inhalt stimmt, sichert nur die Regel: *Handbuchseiten werden gegen die laufende Software geprüft und mit Datum versehen.* Das Review fragt bei jeder Änderung: „Wurde das ausgeführt?“
