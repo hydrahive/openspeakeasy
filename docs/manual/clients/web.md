@@ -36,7 +36,7 @@ Ein Konto bekommst du nur mit einem **Einladungslink**. Er sieht so aus: `https:
 
 Der Code verschwindet danach aus der Adresszeile des Browsers, damit er nicht im Verlauf oder in einer Bildschirmfreigabe stehen bleibt.
 
-Ist die Einladung abgelaufen, schon verbraucht oder zurückgezogen, erscheint „abgelaufen, schon verbraucht oder zurückgezogen“; es wird dann kein Konto angelegt. Ist der Benutzername vergeben, zeigt das Feld einen Fehler und **die Einladung bleibt gültig**: Wähle einen anderen Namen.
+Kennt der Server das Token gar nicht (Tippfehler im Link, Link abgeschnitten), meldet er „Ohne gültige Einladung ist keine Registrierung möglich“ (Status 403); es wird kein Konto angelegt. Ist die Einladung abgelaufen, schon verbraucht oder zurückgezogen, erscheint „abgelaufen, schon verbraucht oder zurückgezogen“; es wird dann kein Konto angelegt. Ist der Benutzername vergeben, zeigt das Feld einen Fehler und **die Einladung bleibt gültig**: Wähle einen anderen Namen.
 
 ### Anmelden
 
@@ -135,6 +135,7 @@ Der Web-Client hat in dieser Version **keine Einstellungsseite**. Das **Mikrofon
 | „Benutzername oder Passwort falsch.“ | Eingabe stimmt nicht (oder das Konto gibt es nicht) | Eingabe prüfen; Groß-/Kleinschreibung beim Passwort zählt |
 | „zu viele Fehlversuche, bitte in N Minuten erneut versuchen“ | 10 Fehlversuche in 10 Minuten | Warten; danach richtig eingeben |
 | „abgelaufen, schon verbraucht oder zurückgezogen“ | Einladung nicht mehr nutzbar | Neue Einladung beim Besitzer anfragen |
+| „Ohne gültige Einladung ist keine Registrierung möglich“ | Der Server kennt das Token nicht | Den Link vollständig kopieren oder eine neue Einladung anfragen |
 | „Dieser Benutzername ist schon vergeben.“ | Name existiert | Anderen Namen wählen; die Einladung bleibt gültig |
 | Nach dem Öffnen des Links erscheint die Anmeldeseite statt „Konto anlegen“ | Der Teil ab `#` fehlt; ohne ihn öffnet der Server seine Startseite (laut Quelltext die Anmeldeseite, nicht eigens getestet) | Den ganzen Link inklusive `#/einladung/…` verwenden |
 | „Die Datei ist mit … zu groß“ | Datei über 25 MB | Kleinere Datei oder Archiv teilen |

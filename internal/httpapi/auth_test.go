@@ -13,6 +13,7 @@ import (
 	"shipit-connect/internal/accounts"
 	"shipit-connect/internal/blobs"
 	"shipit-connect/internal/config"
+	"shipit-connect/internal/db"
 	"shipit-connect/internal/db/dbtest"
 	"shipit-connect/internal/password"
 	"shipit-connect/internal/rooms"
@@ -29,6 +30,7 @@ type env struct {
 	acc   *accounts.Service
 	rooms *rooms.Service
 	srv   *Server
+	db    *db.DB
 }
 
 func newEnv(t *testing.T) *env {
@@ -56,7 +58,7 @@ func newEnvWith(t *testing.T, mod func(*config.Config)) *env {
 	cfg := &config.Config{ServerName: "a.example.org", PublicBaseURL: base, SessionDays: 30, DataDir: "/x", Listen: ":0", LogLevel: "info"}
 	mod(cfg)
 	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms})
-	return &env{t, srv.Handler(), acc, rms, srv}
+	return &env{t, srv.Handler(), acc, rms, srv, d}
 }
 
 type resp struct{ *httptest.ResponseRecorder }
@@ -330,6 +332,74 @@ func TestSessionsOwnershipOverHTTP(t *testing.T) {
 func itoa(i int) string {
 	b, _ := json.Marshal(i)
 	return string(b)
+}
+
+// T1 (Plan 8.5): Registrierung nur mit Einladung. Ohne oder mit unbekanntem Token 403, mit abgelaufenem, verbrauchtem
+// und zurückgezogenem 410, mit gültigem 201, und der Zähler der Einladung steigt nur bei Erfolg.
+func TestT1_RegistrationOnlyWithInvite(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	reg := func(tok, name string) resp {
+		return e.do("POST", "/api/v1/register", map[string]any{"invite": tok, "username": name, "display_name": name, "password": pw}, nil)
+	}
+	newInvite := func(uses int) (string, int) {
+		r := e.do("POST", "/api/v1/invites", map[string]any{"max_uses": uses, "days": 3}, owner)
+		if r.Code != 201 {
+			t.Fatalf("Einladung anlegen: %d %s", r.Code, r.Body)
+		}
+		link := r.json()["link"].(string)
+		return link[strings.LastIndex(link, "/")+1:], int(r.json()["invite"].(map[string]any)["id"].(float64))
+	}
+	usesOf := func(id int) int {
+		var n int
+		if err := e.db.Pool.QueryRow(context.Background(), "SELECT uses FROM invites WHERE id = $1", id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Ohne Token und mit unbekanntem Token: 403, kein Konto.
+	for name, tok := range map[string]string{"leer": "", "unbekannt": "gibt-es-nicht"} {
+		if r := reg(tok, "u"+name); r.Code != 403 || r.errCode() != "invite_invalid" {
+			t.Errorf("%s: %d %s (erwartet 403 invite_invalid)", name, r.Code, r.Body)
+		}
+	}
+	// Gültig: 201, der Zähler steigt von 0 auf 1; die einmalig nutzbare Einladung ist danach verbraucht (410).
+	tok, id := newInvite(1)
+	if usesOf(id) != 0 {
+		t.Fatal("neue Einladung muss Zähler 0 haben")
+	}
+	if r := reg(tok, "anna"); r.Code != 201 {
+		t.Fatalf("gültig: %d %s", r.Code, r.Body)
+	}
+	if usesOf(id) != 1 {
+		t.Fatalf("Zähler nach Erfolg: %d", usesOf(id))
+	}
+	if r := reg(tok, "berta"); r.Code != 410 || r.errCode() != "invite_unusable" {
+		t.Fatalf("verbraucht: %d %s (erwartet 410)", r.Code, r.Body)
+	}
+	if usesOf(id) != 1 {
+		t.Fatalf("Zähler darf nach Abweisung nicht steigen: %d", usesOf(id))
+	}
+	// Abgelaufen: 410.
+	tok2, id2 := newInvite(1)
+	if _, err := e.db.Pool.Exec(context.Background(), "UPDATE invites SET expires_at = now() - interval '1 second' WHERE id = $1", id2); err != nil {
+		t.Fatal(err)
+	}
+	if r := reg(tok2, "carla"); r.Code != 410 {
+		t.Fatalf("abgelaufen: %d %s (erwartet 410)", r.Code, r.Body)
+	}
+	if usesOf(id2) != 0 {
+		t.Fatal("Zähler einer abgelaufenen Einladung darf nicht steigen")
+	}
+	// Zurückgezogen: 410.
+	tok3, id3 := newInvite(1)
+	if r := e.do("DELETE", "/api/v1/invites/"+itoa(id3), nil, owner); r.Code != 204 {
+		t.Fatal(r.Code)
+	}
+	if r := reg(tok3, "dora"); r.Code != 410 {
+		t.Fatalf("zurückgezogen: %d %s (erwartet 410)", r.Code, r.Body)
+	}
 }
 
 func TestInviteStatusOverHTTPAndRevoke(t *testing.T) {

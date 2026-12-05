@@ -16,7 +16,7 @@ Alle Antworten sind JSON und werden nicht zwischengespeichert. Diese Liste entst
 | GET | `/healthz` | keine | M1 | Lebenszeichen für Reverse-Proxy und Überwachung. Verrät keine Konfiguration. |
 | GET | `/config` | keine | M1 | Client-Konfiguration: Servername, öffentliche Adresse und Versionen. Hier holt jeder Client alles, was nicht im Build steht (keine Geheimnisse). Ohne feste Adresse in der Konfiguration (Host-Modus) ist `public_base_url` die Adresse, unter der diese Anfrage eingegangen ist. |
 | GET | `/.well-known/shipit/server` | keine | M1 | Erkennungsdokument: Clients und später andere Server erfahren hier, wer hinter einem Servernamen steckt, wo er erreichbar ist und mit welchem Schlüssel (`signing_key`, Ed25519) seine Ereignisse signiert sind. |
-| POST | `/api/v1/register` | keine (Einladung nötig) | M1 | Legt mit einer Einladung ein Konto an und meldet das Gerät an (setzt das Sitzungs-Cookie). |
+| POST | `/api/v1/register` | keine (Einladung nötig) | M1 | Legt mit einer Einladung ein Konto an und meldet das Gerät an (setzt das Sitzungs-Cookie). Ohne oder mit unbekannter Einladung antwortet der Server mit 403, mit abgelaufener, verbrauchter oder zurückgezogener mit 410. |
 | POST | `/api/v1/login` | keine | M1 | Meldet mit Benutzername und Passwort an (setzt das Sitzungs-Cookie). Nach 10 Fehlversuchen in 10 Minuten je Benutzername und je Adresse Sperre (HTTP 429, Kopfzeile Retry-After). |
 | POST | `/api/v1/logout` | Sitzung | M1 | Beendet die aktuelle Sitzung sofort und löscht das Cookie. |
 | GET | `/api/v1/me` | Sitzung | M1 | Liefert das angemeldete Konto. Der Client nutzt das beim Start, um zu erfahren, ob eine Anmeldung besteht. |

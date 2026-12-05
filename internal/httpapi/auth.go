@@ -118,7 +118,7 @@ func (s *Server) handleServiceErr(w http.ResponseWriter, r *http.Request, err er
 	case errors.Is(err, accounts.ErrDisabled):
 		writeErr(w, http.StatusForbidden, "account_disabled", "Dieses Konto ist deaktiviert. Bitte wende dich an den Betreiber.")
 	case errors.Is(err, accounts.ErrInvalidInvite):
-		writeErr(w, http.StatusBadRequest, "invite_invalid", "Diese Einladung kennt der Server nicht. Prüfe den Link.")
+		writeErr(w, http.StatusForbidden, "invite_invalid", "Ohne gültige Einladung ist keine Registrierung möglich. Diese Einladung kennt der Server nicht, prüfe den Link.")
 	case errors.Is(err, accounts.ErrInviteUnusable):
 		writeErr(w, http.StatusGone, "invite_unusable", "Diese Einladung ist abgelaufen, schon verbraucht oder zurückgezogen. Bitte um eine neue.")
 	case errors.Is(err, accounts.ErrUsernameTaken):
@@ -271,7 +271,7 @@ func (s *Server) routesAuth() []Route {
 	return []Route{
 		{
 			Method: "POST", Path: "/api/v1/register", Auth: "keine (Einladung nötig)", Since: "M1",
-			Summary: "Legt mit einer Einladung ein Konto an und meldet das Gerät an (setzt das Sitzungs-Cookie).",
+			Summary: "Legt mit einer Einladung ein Konto an und meldet das Gerät an (setzt das Sitzungs-Cookie). Ohne oder mit unbekannter Einladung antwortet der Server mit 403, mit abgelaufener, verbrauchter oder zurückgezogener mit 410.",
 			handler: s.public(func(w http.ResponseWriter, r *http.Request) {
 				var in struct {
 					Invite      string `json:"invite"`
