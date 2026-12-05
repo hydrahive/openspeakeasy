@@ -8,7 +8,7 @@ seit: M1
 
 # Server betreiben
 
-> **Umfang heute (M1, Scheibe 1):** Der Server startet, prüft seine Konfiguration, schreibt seinen Namen fest, verwaltet **Konten, Anmeldungen, Einladungen, Räume und Textnachrichten** in einer PostgreSQL-Datenbank, stellt Nachrichten über einen Echtzeit-Kanal (WebSocket) zu und liefert den [Web-Client](../clients/web.md) aus (siehe [Schnittstellen](schnittstellen.md)). Anhänge, Anwesenheit und Anrufe sind noch **nicht** gebaut. Die Abschnitte unten beschreiben ausschließlich, was es heute gibt.
+> **Umfang heute (M1):** Der Server startet, prüft seine Konfiguration, schreibt seinen Namen fest, verwaltet **Konten, Anmeldungen, Einladungen, Räume und Textnachrichten** in einer PostgreSQL-Datenbank, stellt Nachrichten über einen Echtzeit-Kanal (WebSocket) zu und liefert den [Web-Client](../clients/web.md) aus (siehe [Schnittstellen](schnittstellen.md)). Dazu kommen **Anhänge, Anwesenheit und private Sprachgespräche** mit einem eigenen Medienserver (siehe „Medienserver und Anrufe“). Die Abschnitte unten beschreiben ausschließlich, was es heute gibt.
 
 ## Starten und beenden
 
@@ -128,6 +128,23 @@ Der Server startet dann nicht (Exit-Code `2`). **Grund:** Der Servername steckt 
 - **Keine Virenprüfung.** Der Server prüft Dateien nicht auf Schadsoftware.
 - **Anwesenheit** liegt nur im Arbeitsspeicher des Prozesses. Ein Neustart vergisst sie; die Clients holen sie beim Wiederverbinden neu. Mehrere Server-Prozesse hinter einem Verteiler werden nicht unterstützt (jeder kennt nur seine Verbindungen).
 
+## Medienserver und Anrufe
+
+Der Server enthält einen **eigenen Medienserver** für private Sprachgespräche ([ADR 0010](../../adr/0010-medienserver.md)). Er läuft im selben Prozess, braucht keinen zusätzlichen Dienst und keine zusätzliche Software.
+
+- **Port freigeben:** Der Medienserver belegt **einen Port für UDP und für TCP** (`SHIPIT_MEDIA_PORT`, Standard 7881). In der Firewall des Servers müssen **beide Protokolle** auf diesem Port von außen erreichbar sein. Er läuft **nicht** hinter Caddy: Der Reverse-Proxy leitet nur das Web (HTTPS und WebSocket), der Medienport wird direkt erreicht.
+- **Hinter NAT** (zum Beispiel ein Anbieter mit privater und öffentlicher Adresse): Trage die öffentliche Adresse in `SHIPIT_MEDIA_PUBLIC_IPS` ein. Ohne die Einstellung meldet der Server die Adressen seiner Netzwerkschnittstellen; Clients außerhalb des Netzes erreichen ihn dann nicht.
+- **Start:** Ist der Port belegt, bricht der Server mit einer klaren Meldung ab (`Medienserver`, mit Port). Beim Start steht „Medienserver bereit“ mit dem Port im Protokoll. Befehle wie `shipitd invite` starten den Medienserver nicht und stören ihn nicht.
+- **Protokoll:** Bei jedem Gespräch schreibt der Server je Teilnehmer die gewählte Route (`Medienroute`, zum Beispiel `host/udp`). So siehst du, ob ein Gespräch direkt über UDP oder über TCP läuft.
+- **Nur im Arbeitsspeicher:** Laufende Anrufe und Medien-Sitzungen überleben keinen Neustart. Mehrere Server-Prozesse hinter einem Verteiler werden nicht unterstützt.
+- **Daten:** Der Server speichert keinen Ton und keine Aufzeichnung. Die Gespräche sind **nicht** Ende-zu-Ende verschlüsselt; der Server ist die Gegenstelle der Browser und könnte technisch mithören.
+
+**Nicht geprüft und noch nicht möglich:**
+
+- Gespräche **aus getrennten Netzen**, durch Firewalls und NAT. Geprüft ist bisher nur: zwei Browser auf demselben Rechner, Ton fließt über den Medienserver, Auflegen räumt alles auf.
+- **Relay hinter strengen Firewalls:** Ein Netz, das ausgehend nur Port 443 erlaubt, erreicht den Medienport nicht, das Gespräch scheitert dort. Ob ein Relay gebaut wird, ist nicht entschieden. Der Plan sah dafür LiveKit mit TURN auf 443 vor; diese Zusage ist **nicht** erfüllt.
+- Verhalten bei vielen gleichzeitigen Gesprächen und der tatsächliche Bedarf an Rechenzeit und Bandbreite: nicht gemessen.
+
 ## Dateien und Rechte
 
 | Pfad | Inhalt | Rechte |
@@ -174,3 +191,7 @@ Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht,
 | Anmeldung scheitert mit `insecure_transport` (400) | Der Server ist ohne feste Adresse über `http` aufgerufen worden | Über `https` aufrufen; hinter einem Proxy `SHIPIT_TRUSTED_PROXY_HEADER` setzen, damit `X-Forwarded-Proto` gilt |
 | Anmeldung scheitert mit `bad_host` (400) | Die Host-Zeile der Anfrage ist keine gültige Adresse | Den Proxy prüfen, der den Host verändert |
 | Die Echtzeit-Verbindung eines Nutzers wird mit 429 abgelehnt, Nachrichten kommen nicht live an | mehr als 20 gleichzeitige Echtzeit-Verbindungen für dieses Konto (jeder offene Tab und jedes Gerät zählt eine) | Nicht benötigte Tabs und Geräte schließen |
+| Beim Start: `Medienserver … address already in use` (Exit-Code `2`) | Der Medienport ist schon belegt (UDP oder TCP) | Einen anderen Port in `SHIPIT_MEDIA_PORT` setzen oder das andere Programm beenden |
+| Nutzer sehen „Medienverbindung fehlgeschlagen.“ | Der Medienport ist von ihrem Netz aus nicht erreichbar (Firewall, fehlende Freigabe für UDP **und** TCP) oder `SHIPIT_MEDIA_PUBLIC_IPS` fehlt hinter NAT | Port für UDP und TCP freigeben; hinter NAT die öffentliche Adresse eintragen |
+| Nutzer sehen „Medienserver nicht verfügbar.“ | Der Medienserver läuft nicht oder ist nicht angebunden | Beim Start nach „Medienserver bereit“ im Protokoll suchen |
+| Gespräche klappen im Heimnetz, aber nicht von unterwegs | Das mobile Netz oder ein Firmennetz sperrt den Medienport; ein Relay über 443 gibt es nicht | Anderes Netz versuchen; der Plan-Punkt „TURN über 443“ ist offen |

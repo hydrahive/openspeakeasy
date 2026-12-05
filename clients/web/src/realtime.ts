@@ -8,6 +8,8 @@
 
 import type { WireEvent } from "./api";
 import type { UnreadRoom } from "./unread";
+import type { Call, CallMessage, CallReason } from "./calls";
+import type { MediaSignal } from "./media";
 
 export type ConnState = "connecting" | "online" | "offline";
 
@@ -66,13 +68,22 @@ export function defaultUrl(): string {
   return (location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host + "/api/v1/ws";
 }
 
+/** Antwort (ack) auf eine Anruf-Anfrage; `call` ist nur bei call_start/call_accept gesetzt. */
+export interface CallAck {
+  call?: Call;
+}
+
 export class Realtime {
   private ws: WebSocket | null = null;
   private subs = new Map<string, Sub>();
   private pending = new Map<string, PendingSend>();
+  private callPending = new Map<string, { resolve(v: CallAck): void; reject(e: RealtimeError): void }>();
+  private mediaJoinPending = new Map<string, { resolve(v: { sessionId: string; token: string; expiresAt: number }): void; reject(e: RealtimeError): void }>();
   private stateCbs = new Set<(s: ConnState) => void>();
   private unreadCbs = new Set<(rooms: UnreadRoom[]) => void>();
   private presenceCbs = new Set<(online: string[]) => void>();
+  private callCbs = new Set<(m: CallMessage) => void>();
+  private mediaSignalCbs = new Set<(sig: MediaSignal) => void>();
   private state: ConnState = "offline";
   private ready = false;
   private closed = false;
@@ -183,6 +194,87 @@ export class Realtime {
     };
   }
 
+  /**
+   * Meldet Anruf-Ereignisse (`call_ring`, `call_state`): Klingeln, Annahme/Ablehnung, Ende, auch die
+   * sofortige Lieferung eines laufenden/klingelnden Anrufs an einen neu geöffneten Tab. Braucht keine
+   * eigene Anforderung wie watch_unread/watch_presence: Der Server liefert von sich aus.
+   */
+  watchCalls(cb: (m: CallMessage) => void): () => void {
+    this.callCbs.add(cb);
+    this.start();
+    return () => {
+      this.callCbs.delete(cb);
+    };
+  }
+
+  /** Meldet eingehende `media_signal` (Angebot/Antwort/Kandidat) des Servers. */
+  watchMediaSignal(cb: (sig: MediaSignal) => void): () => void {
+    this.mediaSignalCbs.add(cb);
+    return () => {
+      this.mediaSignalCbs.delete(cb);
+    };
+  }
+
+  private callRequest(type: string, body: Record<string, unknown>): Promise<CallAck> {
+    if (this.closed) return Promise.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
+    this.start();
+    return new Promise<CallAck>((resolve, reject) => {
+      const id = this.nextId("c");
+      this.callPending.set(id, { resolve, reject });
+      if (!this.raw({ type, id, ...body })) {
+        // Verbindung noch nicht bereit: einmalig bei "ready" erneut versuchen (Anrufe sind nicht
+        // dauerhaft angelegt wie send() mit txn_id — ein verzögertes Senden reicht hier).
+        const off = this.onState((s) => {
+          if (s === "online") {
+            off();
+            this.raw({ type, id, ...body });
+          }
+        });
+      }
+    });
+  }
+
+  /** `call_start`: Anruf an `username` beginnen. */
+  startCall(username: string): Promise<CallAck> {
+    return this.callRequest("call_start", { username });
+  }
+
+  /** `call_accept`: eingehenden Anruf annehmen. */
+  acceptCall(callId: string): Promise<CallAck> {
+    return this.callRequest("call_accept", { call_id: callId });
+  }
+
+  /** `call_decline`: eingehenden Anruf ablehnen. */
+  declineCall(callId: string): Promise<CallAck> {
+    return this.callRequest("call_decline", { call_id: callId });
+  }
+
+  /** `call_hangup`: laufenden oder klingelnden Anruf beenden. */
+  hangupCall(callId: string): Promise<CallAck> {
+    return this.callRequest("call_hangup", { call_id: callId });
+  }
+
+  /** `call_mute`: eigenen Stumm-Zustand melden (zusätzlich zu `track.enabled = false` lokal). */
+  setCallMuted(callId: string, muted: boolean): Promise<CallAck> {
+    return this.callRequest("call_mute", { call_id: callId, muted });
+  }
+
+  /** `media_join`: Fähigkeits-Token für den Medienserver anfordern. */
+  joinMedia(callId: string): Promise<{ sessionId: string; token: string; expiresAt: number }> {
+    if (this.closed) return Promise.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
+    this.start();
+    return new Promise((resolve, reject) => {
+      const id = this.nextId("mj");
+      this.mediaJoinPending.set(id, { resolve, reject });
+      this.raw({ type: "media_join", id, call_id: callId });
+    });
+  }
+
+  /** `media_signal`: Signalisierung (Angebot/Antwort/Kandidat) an den Server senden. */
+  sendMediaSignal(sig: MediaSignal): void {
+    this.raw({ type: "media_signal", kind: sig.kind, sdp: sig.sdp, candidate: sig.candidate });
+  }
+
   /** Sendet eine Nachricht. Das Versprechen wird mit der Bestätigung erfüllt, auch nach einem Wiederverbinden. */
   send(room: string, content: Record<string, unknown>, txn: string, eventType = "chat.message.v1"): Promise<Ack> {
     if (this.closed) return Promise.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
@@ -215,6 +307,10 @@ export class Realtime {
     ws?.close();
     for (const p of this.pending.values()) p.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
     this.pending.clear();
+    for (const p of this.callPending.values()) p.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
+    this.callPending.clear();
+    for (const p of this.mediaJoinPending.values()) p.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
+    this.mediaJoinPending.clear();
   }
 
   private onMessage(data: string) {
@@ -280,7 +376,36 @@ export class Realtime {
         if (p) {
           this.pending.delete(id);
           p.resolve({ seq: Number(m.seq), duplicate: m.duplicate === true, event: m.event as WireEvent });
+          return;
         }
+        const cp = this.callPending.get(id);
+        if (cp) {
+          this.callPending.delete(id);
+          cp.resolve({ call: m.call as Call | undefined });
+        }
+        return;
+      }
+      case "call_ring":
+      case "call_state": {
+        const call = m.call as Call | undefined;
+        if (!call) return;
+        const reason = typeof m.reason === "string" ? (m.reason as CallReason) : undefined;
+        const cm: CallMessage = { type, call, reason };
+        for (const cb of [...this.callCbs]) cb(cm);
+        return;
+      }
+      case "media_token": {
+        const id = typeof m.id === "string" ? m.id : "";
+        const mp = this.mediaJoinPending.get(id);
+        if (mp) {
+          this.mediaJoinPending.delete(id);
+          mp.resolve({ sessionId: String(m.session_id ?? ""), token: String(m.token ?? ""), expiresAt: Number(m.expires_at ?? 0) });
+        }
+        return;
+      }
+      case "media_signal": {
+        const sig: MediaSignal = { kind: m.kind as MediaSignal["kind"], sdp: typeof m.sdp === "string" ? m.sdp : undefined, candidate: typeof m.candidate === "string" ? m.candidate : undefined };
+        for (const cb of [...this.mediaSignalCbs]) cb(sig);
         return;
       }
       case "error": {
@@ -291,7 +416,21 @@ export class Realtime {
         if (p) {
           this.pending.delete(id);
           p.reject(new RealtimeError(code, msg));
-        } else if (id.startsWith("s:")) {
+          return;
+        }
+        const cp = this.callPending.get(id);
+        if (cp) {
+          this.callPending.delete(id);
+          cp.reject(new RealtimeError(code, msg));
+          return;
+        }
+        const mp = this.mediaJoinPending.get(id);
+        if (mp) {
+          this.mediaJoinPending.delete(id);
+          mp.reject(new RealtimeError(code, msg));
+          return;
+        }
+        if (id.startsWith("s:")) {
           const r = id.slice(2);
           const sub = this.subs.get(r);
           this.subs.delete(r);

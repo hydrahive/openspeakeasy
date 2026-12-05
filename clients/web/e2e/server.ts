@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
@@ -56,11 +57,14 @@ export async function start(): Promise<Running> {
     SHIPIT_DATA_DIR: dir,
     SHIPIT_DATABASE_URL: dbURL,
     SHIPIT_LISTEN: `127.0.0.1:${port}`,
+    // Medienserver für Anrufe (ADR 0010): eigener freier Port, Loopback erlaubt (nur für diesen Test).
+    SHIPIT_MEDIA_PORT: String(await freePort()),
+    SHIPIT_MEDIA_ALLOW_LOOPBACK: "true",
   };
   const ownerLink = run(env, ["invite", "-role", "owner", "-uses", "1", "-note", "e2e"]).split("\n").find((l) => l.includes("/#/einladung/"))!.trim();
   const child: ChildProcess = spawn(bin, [], { env, stdio: ["ignore", "ignore", "pipe"], detached: false });
   let log = "";
-  child.stderr?.on("data", (d) => (log += d));
+  child.stderr?.on("data", (d) => { log += d; if (process.env.E2E_SERVER_LOG) appendFileSync(process.env.E2E_SERVER_LOG, d); });
   for (let i = 0; i < 100; i++) {
     try {
       const r = await fetch(`${baseURL}/healthz`);

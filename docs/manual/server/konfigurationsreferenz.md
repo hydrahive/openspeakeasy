@@ -26,6 +26,9 @@ Konfiguration prüfen, ohne zu starten: `shipitd -check-config`.
 | [`SHIPIT_LISTEN`](#shipit_listen) | nein | `:8080` | M1 |
 | [`SHIPIT_ALLOW_INSECURE_HTTP`](#shipit_allow_insecure_http) | nein | `false` | M1 |
 | [`SHIPIT_LOG_LEVEL`](#shipit_log_level) | nein | `info` | M1 |
+| [`SHIPIT_MEDIA_PORT`](#shipit_media_port) | nein | `7881` | M1 |
+| [`SHIPIT_MEDIA_PUBLIC_IPS`](#shipit_media_public_ips) | nein | – | M1 |
+| [`SHIPIT_MEDIA_ALLOW_LOOPBACK`](#shipit_media_allow_loopback) | nein | `false` | M1 |
 
 ## shipit_server_name
 
@@ -116,4 +119,34 @@ Protokolle enthalten nie Passwörter, Token oder Nachrichteninhalte.
 
 - Standard: `info`
 - Beispiel: `SHIPIT_LOG_LEVEL=info`
+- Eingeführt in: M1
+
+## shipit_media_port
+
+**`SHIPIT_MEDIA_PORT`** – Port des Medienservers (SFU, ADR 0010): gilt gleichzeitig für UDP und TCP.
+
+Ein einziger Port genügt für beide Transportarten (Pion-ICE-Mux), damit die Firewall nur eine Regel braucht. UDP ist der übliche Weg; TCP ist der Rückfall für Netze, die UDP sperren (Plan 7.2 E2 Schritt 4). Ein TURN-Relay über TCP/443 ist damit **nicht** eingerichtet (Caddy belegt 443 bereits mit TLS); siehe ADR 0010.
+
+- Standard: `7881`
+- Beispiel: `SHIPIT_MEDIA_PORT=7881`
+- Eingeführt in: M1
+
+## shipit_media_public_ips
+
+**`SHIPIT_MEDIA_PUBLIC_IPS`** – Öffentliche Adresse(n) des Medienservers, kommagetrennt (optional).
+
+Leer (Standard): Der Medienserver ermittelt seine Kandidaten aus den Adressen der Netzwerkschnittstellen (host-Kandidaten). Hinter einer NAT (z. B. Cloud-Anbieter mit privater und öffentlicher Adresse) hier die öffentliche(n) Adresse(n) eintragen (IPv4 und/oder IPv6), damit Clients außerhalb des Netzes den Server erreichen.
+
+- Standard: ``
+- Beispiel: `SHIPIT_MEDIA_PUBLIC_IPS=<öffentliche-IP-deines-Servers>`
+- Eingeführt in: M1
+
+## shipit_media_allow_loopback
+
+**`SHIPIT_MEDIA_ALLOW_LOOPBACK`** – Erlaubt Loopback-Adressen (die Adresse des eigenen Rechners) als ICE-Kandidaten des Medienservers.
+
+Nur für lokale Entwicklung und Tests: Ohne diese Einstellung verwirft der Medienserver Loopback-Kandidaten, weil sie im echten Betrieb nie erreichbar sind und nur zur Verwirrung führen würden. Im Betrieb nie auf `true` setzen.
+
+- Standard: `false`
+- Beispiel: `SHIPIT_MEDIA_ALLOW_LOOPBACK=false`
 - Eingeführt in: M1

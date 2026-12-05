@@ -8,7 +8,15 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   reporter: [["list"]],
-  use: { trace: "off", locale: "de-DE", timezoneId: "Europe/Berlin" },
+  use: {
+    trace: "off",
+    locale: "de-DE",
+    timezoneId: "Europe/Berlin",
+    // Anrufe brauchen ein Mikrofon: Chromium liefert mit diesen Schaltern ein simuliertes Gerät (Testton) und
+    // fragt nicht nach der Freigabe. Gilt nur für die Tests, nicht für den Client.
+    permissions: ["microphone"],
+    launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
+  },
   globalSetup: "./e2e/global-setup.ts",
   globalTeardown: "./e2e/global-teardown.ts",
 });

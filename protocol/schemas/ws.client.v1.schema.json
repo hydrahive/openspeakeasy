@@ -113,6 +113,131 @@
         "v",
         "type"
       ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "call_start"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "username"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "call_accept"
+        },
+        "call_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "call_id"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "call_decline"
+        },
+        "call_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "call_id"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "call_hangup"
+        },
+        "call_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "call_id"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "call_mute"
+        },
+        "call_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "muted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "call_id",
+        "muted"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "media_join"
+        },
+        "call_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "call_id"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "media_signal"
+        },
+        "kind": {
+          "enum": [
+            "offer",
+            "answer",
+            "candidate"
+          ]
+        },
+        "sdp": {
+          "type": "string"
+        },
+        "candidate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "kind"
+      ]
     }
   ],
   "unevaluatedProperties": false

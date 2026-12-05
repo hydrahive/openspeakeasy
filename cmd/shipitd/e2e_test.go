@@ -37,6 +37,27 @@ func freierPort(t *testing.T) string {
 	return fmt.Sprint(l.Addr().(*net.TCPAddr).Port)
 }
 
+// freierMedienPort liefert einen Port, der für UDP UND TCP frei ist (der Medienserver belegt beides). Ein Port,
+// der nur für TCP frei war, kollidierte im vollen Lauf mit einem anderen Test, der gerade UDP auf ihm hielt.
+func freierMedienPort(t *testing.T) string {
+	t.Helper()
+	for i := 0; i < 50; i++ {
+		u, err := net.ListenUDP("udp", &net.UDPAddr{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := u.LocalAddr().(*net.UDPAddr).Port
+		l, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		_ = u.Close()
+		if err == nil {
+			_ = l.Close()
+			return fmt.Sprint(port)
+		}
+	}
+	t.Fatal("kein Port gefunden, der für UDP und TCP frei ist")
+	return ""
+}
+
 // umgebung liefert eine saubere Umgebung ohne geerbte SHIPIT_*-Werte.
 func umgebung(extra ...string) []string {
 	var env []string
@@ -98,6 +119,8 @@ func TestT17_ZweiServerEinBuild(t *testing.T) {
 			"SHIPIT_DATA_DIR="+i.dir,
 			"SHIPIT_DATABASE_URL="+i.dbURL,
 			"SHIPIT_LISTEN=127.0.0.1:"+i.port,
+			// Zwei Server auf einem Rechner brauchen verschiedene Medienports (der Standard ist für beide derselbe).
+			"SHIPIT_MEDIA_PORT="+freierMedienPort(t),
 		))
 	}
 	for _, i := range is {

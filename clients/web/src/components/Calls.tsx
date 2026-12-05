@@ -1,0 +1,357 @@
+// Oberfläche für private 1:1-Gespräche (Scheibe 6, Phase 1): eingehendes Klingeln auf jedem Tab und
+// die Anrufleiste während des Gesprächs. Die Zustandsmaschine steht in calls.ts (ohne DOM), die
+// WebRTC-Logik in media.ts; hier wird beides mit dem Echtzeit-Kanal (realtime.ts) verbunden und
+// angezeigt. Kein Ton, keine Systembenachrichtigung (Projektregel) — alles rein sichtbar.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { IceServer } from "../api";
+import {
+  callErrorText,
+  initialCallState,
+  isMuted,
+  isRingingFor,
+  otherParty,
+  reasonText,
+  reduceCall,
+  type CallReason,
+  type CallViewState,
+} from "../calls";
+import { listInputDevices, MediaCall, microphoneErrorText, MIC_STORAGE_KEY, type InputDevice, type Route } from "../media";
+import { RealtimeError, type Realtime } from "../realtime";
+import { Button } from "./ui";
+
+/** Medienzustand dieses Tabs, getrennt vom Gesprächszustand aus calls.ts (ringing/active/ended). */
+export type MediaStatus = "idle" | "connecting" | "connected" | "reconnecting" | "failed" | "unavailable";
+
+/** Verbindet die Zustandsmaschine (calls.ts) und die WebRTC-Logik (media.ts) mit dem Echtzeit-Kanal. */
+export function useCallSession(rt: Realtime | null, me: string, iceServers: IceServer[]) {
+  const [view, setView] = useState<CallViewState>(initialCallState);
+  const [media, setMedia] = useState<MediaStatus>("idle");
+  const [route, setRoute] = useState<Route>("unbekannt");
+  const [micError, setMicError] = useState<string | null>(null);
+  const session = useRef<{ mc: MediaCall; offSignal: () => void; routeTimer: ReturnType<typeof setInterval> } | null>(null);
+  const names = useRef(new Map<string, string>()); // Benutzername -> Anzeigename, für Fehlertexte und Anzeige
+
+  useEffect(() => {
+    if (!rt) return;
+    return rt.watchCalls((msg) => setView((cur) => reduceCall(cur, msg, me)));
+  }, [rt, me]);
+
+  const closeMedia = useCallback(() => {
+    if (!session.current) return;
+    clearInterval(session.current.routeTimer);
+    session.current.offSignal();
+    session.current.mc.close();
+    session.current = null;
+    // Die Audioelemente des Gesprächs entfernen und freigeben: Sonst bliebe nach dem Auflegen ein Element mit
+    // totem Strom im Dokument (das „emptied“-Ereignis kommt dafür nicht zuverlässig).
+    document.querySelectorAll<HTMLAudioElement>("audio[data-shipit-call]").forEach((el) => {
+      el.srcObject = null;
+      el.remove();
+    });
+    setMedia("idle");
+    setRoute("unbekannt");
+  }, []);
+
+  // Aktiver Anruf: dem Medienserver beitreten und die Verbindung aufbauen. Beendet/kein Anruf: aufräumen.
+  useEffect(() => {
+    if (!rt) return;
+    const call = view.call;
+    if (!call || call.state !== "active") {
+      closeMedia();
+      return;
+    }
+    if (session.current) return; // schon verbunden/im Aufbau
+    let cancelled = false;
+    setMedia("connecting");
+    const ice = iceServers.map((s) => ({ urls: s.urls, username: s.username, credential: s.credential }));
+    (async () => {
+      try {
+        const joined = await rt.joinMedia(call.call_id);
+        void joined; // session_id/token werden vom Server über den Fähigkeits-Token-Pfad geprüft; der Client braucht sie hier nicht weiter
+        if (cancelled) return;
+        const mc = new MediaCall(
+          (sig) => rt.sendMediaSignal(sig),
+          {
+            state: (s) => !cancelled && setMedia(s === "closed" ? "idle" : s),
+            remoteTrack: (stream) => {
+              const el = document.createElement("audio");
+              el.autoplay = true;
+              el.srcObject = stream;
+              el.dataset.shipitCall = call.call_id;
+              document.body.appendChild(el);
+              el.addEventListener("emptied", () => el.remove());
+            },
+            micError: (err) => {
+              if (cancelled) return;
+              setMicError(microphoneErrorText(err));
+              void rt.hangupCall(call.call_id).catch(() => undefined);
+            },
+          },
+          ice,
+        );
+        let saved: string | undefined;
+        try {
+          saved = localStorage.getItem(MIC_STORAGE_KEY) ?? undefined;
+        } catch {
+          /* kein Zugriff (privater Modus): ohne gemerktes Gerät starten */
+        }
+        const offSignal = rt.watchMediaSignal((sig) => void mc.onSignal(sig));
+        const routeTimer = setInterval(() => {
+          void mc.route().then((r) => !cancelled && setRoute(r));
+        }, 2000);
+        session.current = { mc, offSignal, routeTimer };
+        await mc.start(saved);
+      } catch (e) {
+        if (cancelled) return;
+        const code = e instanceof RealtimeError ? e.code : "media_join_failed";
+        setMedia(code === "media_unavailable" ? "unavailable" : "failed");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [rt, view.call?.call_id, view.call?.state, closeMedia, iceServers]);
+
+  useEffect(() => () => closeMedia(), [closeMedia]);
+
+  const nameFor = useCallback((username: string): string => names.current.get(username) ?? username, []);
+  const rememberName = useCallback((username: string, displayName?: string) => {
+    if (displayName) names.current.set(username, displayName);
+  }, []);
+
+  const startCall = useCallback(
+    async (username: string, displayName?: string) => {
+      if (!rt) return;
+      rememberName(username, displayName);
+      try {
+        const ack = await rt.startCall(username);
+        // Der Server meldet dem Anrufer den eigenen Anruf nur in der Bestätigung (nicht als call_state):
+        // Ohne diese Übernahme bliebe die Anrufleiste leer, bis sich der Zustand ändert.
+        if (ack.call) {
+          const call = ack.call;
+          setView((cur) => reduceCall(cur, { type: "call_state", call }, me));
+        }
+      } catch (e) {
+        const code = e instanceof RealtimeError ? e.code : "";
+        throw new Error(callErrorText(code, displayName ?? username));
+      }
+    },
+    [rt, rememberName, me],
+  );
+
+  const accept = useCallback(() => {
+    if (view.call) {
+      void rt
+        ?.acceptCall(view.call.call_id)
+        .then((ack) => {
+          // Auch die Bestätigung der Annahme trägt den aktuellen Anruf (aktiv): sofort anzeigen.
+          if (ack.call) {
+            const call = ack.call;
+            setView((cur) => reduceCall(cur, { type: "call_state", call }, me));
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, [rt, view.call, me]);
+  const decline = useCallback(() => {
+    if (view.call) void rt?.declineCall(view.call.call_id).catch(() => undefined);
+  }, [rt, view.call]);
+  const hangup = useCallback(() => {
+    if (view.call) void rt?.hangupCall(view.call.call_id).catch(() => undefined);
+  }, [rt, view.call]);
+  const toggleMute = useCallback(() => {
+    if (!view.call) return;
+    const next = !isMuted(view.call, me);
+    session.current?.mc.setMuted(next);
+    void rt?.setCallMuted(view.call.call_id, next).catch(() => undefined);
+  }, [rt, view.call, me]);
+  const selectDevice = useCallback((deviceId: string) => {
+    if (deviceId) void session.current?.mc.switchDevice(deviceId);
+  }, []);
+  const dismissEndedReason = useCallback(() => setView((cur) => ({ ...cur, endedReason: null })), []);
+  const dismissMicError = useCallback(() => setMicError(null), []);
+
+  return {
+    view,
+    media,
+    muted: view.call ? isMuted(view.call, me) : false,
+    route,
+    micError,
+    startCall,
+    accept,
+    decline,
+    hangup,
+    toggleMute,
+    selectDevice,
+    dismissEndedReason,
+    dismissMicError,
+    nameFor,
+    rememberName,
+  };
+}
+
+/** Banner „<Name> ruft an“ mit Annehmen/Ablehnen; wird nur gezeigt, solange dieser Tab klingelt. */
+export function IncomingCallBanner(props: { view: CallViewState; me: string; nameFor: (u: string) => string; onAccept: () => void; onDecline: () => void }) {
+  const { view, me } = props;
+  if (!view.call || !isRingingFor(view.call, me)) return null;
+  const caller = otherParty(view.call, me);
+  return (
+    <div className="card call-banner" role="alertdialog" aria-label="Eingehender Anruf">
+      <p>
+        <strong>{props.nameFor(caller)}</strong> ruft an.
+      </p>
+      <div className="row">
+        <Button kind="primary" onClick={props.onAccept}>
+          Annehmen
+        </Button>
+        <Button kind="danger" onClick={props.onDecline}>
+          Ablehnen
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const mediaStatusText: Record<MediaStatus, string> = {
+  idle: "",
+  connecting: "Medienverbindung wird aufgebaut …",
+  connected: "Verbunden",
+  reconnecting: "Verbindung wird wiederhergestellt …",
+  failed: "Medienverbindung fehlgeschlagen.",
+  unavailable: "Medienserver nicht verfügbar.",
+};
+
+/** Dauer seit `started` als mm:ss, aktualisiert sich jede Sekunde selbst. */
+function useDuration(startedMs: number | undefined): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!startedMs) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [startedMs]);
+  if (!startedMs) return "00:00";
+  const s = Math.max(0, Math.floor((now - startedMs) / 1000));
+  const mm = String(Math.floor(s / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
+/** Zeigt den Grund eines gerade beendeten Anrufs oder einen Mikrofon-Fehler, bis der Nutzer bestätigt. */
+export function CallEndedNotice(props: { reason: CallReason | null; micError: string | null; onDismissReason: () => void; onDismissMicError: () => void }) {
+  if (props.micError) {
+    return (
+      <div className="card call-bar ended" role="alert">
+        <p>{props.micError}</p>
+        <Button onClick={props.onDismissMicError}>Verstanden</Button>
+      </div>
+    );
+  }
+  if (!props.reason) return null;
+  return (
+    <div className="card call-bar ended" role="status">
+      <p>{reasonText(props.reason)}</p>
+      <Button onClick={props.onDismissReason}>Verstanden</Button>
+    </div>
+  );
+}
+
+/** Anrufleiste: immer sichtbar während eines laufenden oder klingelnden Gesprächs. */
+export function CallBar(props: {
+  view: CallViewState;
+  me: string;
+  nameFor: (u: string) => string;
+  media: MediaStatus;
+  route: Route;
+  onAccept: () => void;
+  onDecline: () => void;
+  onHangup: () => void;
+  onToggleMute: () => void;
+  muted: boolean;
+  devices: InputDevice[];
+  onSelectDevice: (id: string) => void;
+}) {
+  const { view, me } = props;
+  const duration = useDuration(view.call?.started);
+  if (!view.call) return null;
+  const call = view.call;
+  const other = otherParty(call, me);
+  const iAmCallee = call.callee === me;
+  const otherMuted = isMuted(call, other);
+  const stateText = call.state === "ringing" ? (iAmCallee ? "Klingelt …" : "Ruft an …") : mediaStatusText[props.media] || "Verbunden";
+  return (
+    <div className="card call-bar" role="region" aria-label="Anrufleiste">
+      <span className="call-peer">
+        <strong>{props.nameFor(other)}</strong>
+      </span>
+      <span className="call-state" role="status">
+        {stateText}
+      </span>
+      {call.state === "active" && (
+        <>
+          <span className="call-duration" aria-label="Dauer">
+            {duration}
+          </span>
+          <span className="call-route hint" aria-label="Verbindungsroute">
+            Route: {props.route}
+          </span>
+        </>
+      )}
+      {call.state === "active" && otherMuted && <span className="badge">{props.nameFor(other)} ist stumm</span>}
+      <div className="row call-actions">
+        {call.state === "ringing" && iAmCallee && (
+          <>
+            <Button kind="primary" onClick={props.onAccept}>
+              Annehmen
+            </Button>
+            <Button kind="danger" onClick={props.onDecline}>
+              Ablehnen
+            </Button>
+          </>
+        )}
+        {call.state === "active" && (
+          <>
+            <button type="button" className={"btn" + (props.muted ? " primary" : " plain")} aria-pressed={props.muted} onClick={props.onToggleMute}>
+              {props.muted ? "Stumm aufheben" : "Stummschalten"}
+            </button>
+            <label>
+              <span className="sr-only">Mikrofon</span>
+              <select aria-label="Mikrofon" defaultValue="" onChange={(e) => props.onSelectDevice(e.target.value)}>
+                <option value="">Standardmikrofon</option>
+                {props.devices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+        <Button kind="danger" onClick={props.onHangup}>
+          Auflegen
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Lädt die Liste der Mikrofone (Labels gibt es erst nach einer erteilten Berechtigung). */
+export function useMicDevices(active: boolean): InputDevice[] {
+  const [devices, setDevices] = useState<InputDevice[]>([]);
+  useEffect(() => {
+    if (!active || !navigator.mediaDevices?.enumerateDevices) return;
+    let alive = true;
+    const refresh = () => {
+      navigator.mediaDevices.enumerateDevices().then((list) => {
+        if (alive) setDevices(listInputDevices(list));
+      });
+    };
+    refresh();
+    navigator.mediaDevices.addEventListener("devicechange", refresh);
+    return () => {
+      alive = false;
+      navigator.mediaDevices.removeEventListener("devicechange", refresh);
+    };
+  }, [active]);
+  return devices;
+}

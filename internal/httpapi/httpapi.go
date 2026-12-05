@@ -12,9 +12,11 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"shipit-connect/internal/accounts"
 	"shipit-connect/internal/buildinfo"
+	"shipit-connect/internal/calls"
 	"shipit-connect/internal/config"
 	"shipit-connect/internal/presence"
 	"shipit-connect/internal/rooms"
@@ -39,6 +41,12 @@ type Server struct {
 	presence *presence.Registry
 	log      *slog.Logger
 	ui       fs.FS // Weboberfläche (kann leer sein)
+
+	callConns  *callConns
+	calls      *calls.Manager
+	callsEnv   *callsEnv
+	media      MediaServer // nil: Anrufe sind serverseitig vorhanden, media_join scheitert aber klar (kein Medienserver)
+	mediaParts *mediaParticipants
 }
 
 // Deps sind die Abhängigkeiten des Servers.
@@ -48,6 +56,9 @@ type Deps struct {
 	Rooms    *rooms.Service
 	Log      *slog.Logger
 	UI       fs.FS
+	Media    MediaServer      // optional; nil erlaubt (siehe Server.media)
+	CallsCfg calls.Config     // optional; Nullwert nimmt die Standardfristen (siehe calls.New)
+	Now      func() time.Time // optional, für Tests mit steuerbarer Uhr; nil = time.Now
 }
 
 // NewServer erzeugt den Server. Für die Dokumentation genügt Deps mit leerer Konfiguration.
@@ -60,7 +71,16 @@ func NewServer(d Deps) *Server {
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	return &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, log: l, ui: d.UI, presence: presence.New(presenceGrace)}
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
+	s := &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, log: l, ui: d.UI, presence: presence.New(presenceGrace), media: d.Media}
+	s.callConns = newCallConns()
+	s.mediaParts = newMediaParticipants()
+	s.callsEnv = &callsEnv{log: l, conns: s.callConns, media: d.Media, now: now}
+	s.calls = calls.New(s.callsEnv, d.CallsCfg)
+	return s
 }
 
 type nopWriter struct{}
@@ -85,6 +105,14 @@ func (s *Server) routes() []Route {
 					"public_base_url": s.baseURL(r),
 					"api_version":     buildinfo.APIVersion,
 					"server_version":  buildinfo.Version,
+					// Anrufe (Scheibe 6, Plan 5.1): Der Client braucht nur zu wissen, ob er den
+					// Anruf-Knopf überhaupt zeigen soll (Medienserver gestartet?) und welche
+					// ICE-Server er benutzen soll. In M1 gibt es keinen eigenen STUN/TURN — der
+					// Medienserver ist selbst der einzige Endpunkt —, darum ist die Liste immer leer;
+					// sie steht trotzdem schon im Vertrag, damit ein späterer Milestone sie nur noch
+					// befüllen, nicht neu einführen muss.
+					"calls_enabled": s.media != nil,
+					"ice_servers":   []map[string]any{},
 				})
 			},
 		},

@@ -10,6 +10,7 @@ import { RoomList, RoomView } from "./pages/Rooms";
 import { Realtime, type ConnState } from "./realtime";
 import { titleFor, totals, useUnread } from "./unread";
 import { useOnline } from "./presence";
+import { CallBar, CallEndedNotice, IncomingCallBanner, useCallSession, useMicDevices } from "./components/Calls";
 
 type Auth = { state: "loading" } | { state: "anonymous" } | { state: "user"; user: User } | { state: "error"; message: string };
 
@@ -62,6 +63,17 @@ export function App() {
     document.title = titleFor("shipit-connect", unreadTotal);
   }, [unreadTotal]);
 
+  // Anrufe (Scheibe 6): nur, wenn der Server sie anbietet (calls_enabled). Eine Sitzung je App, über
+  // alle Seiten hinweg gültig — das Klingeln und die Anrufleiste müssen sichtbar bleiben, egal welche
+  // Seite gerade offen ist.
+  const callsEnabled = cfg?.calls_enabled ?? false;
+  const me = auth.state === "user" ? auth.user.username : "";
+  // Stabiles Feld: ein neues leeres Array je Render würde den Medien-Effekt in useCallSession jedes Mal neu
+  // auslösen und die laufende Verbindung ständig abbauen.
+  const iceServers = useMemo(() => cfg?.ice_servers ?? [], [cfg]);
+  const callSession = useCallSession(callsEnabled ? rt : null, me, iceServers);
+  const micDevices = useMicDevices(callSession.media !== "idle");
+
   const signedIn = (u: User) => {
     setAuth({ state: "user", user: u });
     // Nach Anmeldung oder Registrierung den Verlaufseintrag ersetzen: Er kann ein Einladungstoken enthalten,
@@ -104,14 +116,50 @@ export function App() {
           </nav>
         )}
       </header>
+      {user && callsEnabled && (
+        <IncomingCallBanner view={callSession.view} me={me} nameFor={callSession.nameFor} onAccept={callSession.accept} onDecline={callSession.decline} />
+      )}
+      {user && callsEnabled && (
+        <CallBar
+          view={callSession.view}
+          me={me}
+          nameFor={callSession.nameFor}
+          media={callSession.media}
+          route={callSession.route}
+          onAccept={callSession.accept}
+          onDecline={callSession.decline}
+          onHangup={callSession.hangup}
+          onToggleMute={callSession.toggleMute}
+          muted={callSession.muted}
+          devices={micDevices}
+          onSelectDevice={callSession.selectDevice}
+        />
+      )}
+      {user && callsEnabled && (
+        <CallEndedNotice reason={callSession.view.endedReason} micError={callSession.micError} onDismissReason={callSession.dismissEndedReason} onDismissMicError={callSession.dismissMicError} />
+      )}
       <main>
         {!user && route.name === "invite" && <Register token={route.token} serverName={serverName} onDone={signedIn} />}
         {!user && route.name !== "invite" && <Login serverName={serverName} onDone={signedIn} />}
         {user && route.name === "devices" && <Devices onEndedCurrent={signedOut} />}
         {user && route.name === "invites" && (user.role === "owner" ? <Invites /> : <Forbidden />)}
         {user && route.name === "password" && <PasswordPage />}
-        {user && (route.name === "home" || route.name === "login" || route.name === "invite") && <RoomList user={user} unread={unread} online={online} />}
-        {user && rt && route.name === "room" && <RoomView key={route.id} roomId={route.id} user={user} rt={rt} conn={conn} unread={unread} online={online} />}
+        {user && (route.name === "home" || route.name === "login" || route.name === "invite") && (
+          <RoomList user={user} unread={unread} online={online} onCall={callsEnabled ? callSession.startCall : undefined} callBusy={callSession.view.call !== null} />
+        )}
+        {user && rt && route.name === "room" && (
+          <RoomView
+            key={route.id}
+            roomId={route.id}
+            user={user}
+            rt={rt}
+            conn={conn}
+            unread={unread}
+            online={online}
+            onCall={callsEnabled ? callSession.startCall : undefined}
+            callBusy={callSession.view.call !== null}
+          />
+        )}
       </main>
       <footer>
         <span>Serverversion {cfg?.server_version}</span>

@@ -143,6 +143,17 @@ func New(ctx context.Context, d *db.DB, serverName string) (*Service, error) {
 // PublicKey ist der öffentliche Schlüssel, mit dem Ereignisse dieses Servers geprüft werden.
 func (s *Service) PublicKey() ed25519.PublicKey { return s.pub }
 
+// MediaSigningKey leitet aus dem Serverschlüssel einen eigenen Schlüssel für Fähigkeits-Token des
+// Medienservers ab (N5, ADR 0010). Dasselbe Verfahren wie bei den Anhang-Links (attach.go): ein HMAC-
+// Namensraum, keine Wiederverwendung des rohen Signaturschlüssels. Der Medienserver bekommt nur diese
+// rohen Bytes, keinen Datenbankzugriff: Er prüft Token, kennt aber keine Konten (Plan 4.6).
+func (s *Service) MediaSigningKey() []byte {
+	h := sha256.New()
+	h.Write([]byte("shipit-media-token|"))
+	h.Write(s.priv.Seed())
+	return h.Sum(nil)
+}
+
 // Hub liefert den Weckruf für neue Ereignisse.
 func (s *Service) Hub() *Hub { return s.hub }
 

@@ -115,4 +115,33 @@ var Fields = []Field{
 		Details: "Protokolle enthalten nie Passwörter, Token oder Nachrichteninhalte.",
 		Since:   "M1",
 	},
+	{
+		Env:     "SHIPIT_MEDIA_PORT",
+		Default: "7881",
+		Example: "7881",
+		Summary: "Port des Medienservers (SFU, ADR 0010): gilt gleichzeitig für UDP und TCP.",
+		Details: "Ein einziger Port genügt für beide Transportarten (Pion-ICE-Mux), damit die Firewall nur eine Regel braucht. " +
+			"UDP ist der übliche Weg; TCP ist der Rückfall für Netze, die UDP sperren (Plan 7.2 E2 Schritt 4). " +
+			"Ein TURN-Relay über TCP/443 ist damit **nicht** eingerichtet (Caddy belegt 443 bereits mit TLS); siehe ADR 0010.",
+		Since: "M1",
+	},
+	{
+		Env:     "SHIPIT_MEDIA_PUBLIC_IPS",
+		Default: "",
+		Example: "<öffentliche-IP-deines-Servers>",
+		Summary: "Öffentliche Adresse(n) des Medienservers, kommagetrennt (optional).",
+		Details: "Leer (Standard): Der Medienserver ermittelt seine Kandidaten aus den Adressen der Netzwerkschnittstellen " +
+			"(host-Kandidaten). Hinter einer NAT (z. B. Cloud-Anbieter mit privater und öffentlicher Adresse) hier die " +
+			"öffentliche(n) Adresse(n) eintragen (IPv4 und/oder IPv6), damit Clients außerhalb des Netzes den Server erreichen.",
+		Since: "M1",
+	},
+	{
+		Env:     "SHIPIT_MEDIA_ALLOW_LOOPBACK",
+		Default: "false",
+		Example: "false",
+		Summary: "Erlaubt Loopback-Adressen (die Adresse des eigenen Rechners) als ICE-Kandidaten des Medienservers.",
+		Details: "Nur für lokale Entwicklung und Tests: Ohne diese Einstellung verwirft der Medienserver Loopback-Kandidaten, " +
+			"weil sie im echten Betrieb nie erreichbar sind und nur zur Verwirrung führen würden. Im Betrieb nie auf `true` setzen.",
+		Since: "M1",
+	},
 }

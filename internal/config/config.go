@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,6 +25,13 @@ type Config struct {
 	DatabaseURL       string // Geheimnis: nie ausgeben
 	SessionDays       int
 	ProxyHeader       string
+
+	// Medienserver (SFU, ADR 0010). Ein einzelner Port genügt sowohl für UDP als auch für TCP (Pion-Mux),
+	// damit eine Firewall nur eine Regel braucht (Plan 5.7 N6, 7.2 E2 Schritt 4). Ohne öffentliche Adresse
+	// ermittelt der Server die Adressen seiner Netzwerkschnittstellen selbst.
+	MediaPort          int
+	MediaPublicIPs     []string // leer = Adressen der Netzwerkschnittstellen verwenden
+	MediaAllowLoopback bool     // nur für Tests und lokale Entwicklung: Loopback-Kandidaten zulassen
 }
 
 // ConfigFileEnv nennt die Umgebungsvariable, die auf eine optionale Konfigurationsdatei zeigt.
@@ -113,6 +121,29 @@ func Load(environ []string) (*Config, error) {
 			c.SessionDays = n
 		case "SHIPIT_TRUSTED_PROXY_HEADER":
 			c.ProxyHeader = http.CanonicalHeaderKey(strings.TrimSpace(v))
+		case "SHIPIT_MEDIA_PORT":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 65535 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet einen Port von 1 bis 65535, war %q", f.Env, v))
+			}
+			c.MediaPort = n
+		case "SHIPIT_MEDIA_PUBLIC_IPS":
+			c.MediaPublicIPs = nil
+			for _, ip := range strings.Split(v, ",") {
+				ip = strings.TrimSpace(ip)
+				if ip == "" {
+					continue
+				}
+				c.MediaPublicIPs = append(c.MediaPublicIPs, ip)
+			}
+		case "SHIPIT_MEDIA_ALLOW_LOOPBACK":
+			switch strings.ToLower(v) {
+			case "true", "1", "yes":
+				c.MediaAllowLoopback = true
+			case "false", "0", "no", "":
+			default:
+				problems = append(problems, fmt.Sprintf("%s: erwartet true oder false, war %q", f.Env, v))
+			}
 		}
 	}
 	if u, err := url.Parse(c.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
@@ -132,6 +163,11 @@ func Load(environ []string) (*Config, error) {
 	case "debug", "info", "warn", "error":
 	default:
 		problems = append(problems, fmt.Sprintf("SHIPIT_LOG_LEVEL: erwartet debug, info, warn oder error, war %q", c.LogLevel))
+	}
+	for _, ip := range c.MediaPublicIPs {
+		if net.ParseIP(ip) == nil {
+			problems = append(problems, fmt.Sprintf("SHIPIT_MEDIA_PUBLIC_IPS: %q ist keine gültige IP-Adresse", ip))
+		}
 	}
 	if len(problems) > 0 {
 		return nil, errors.New(strings.Join(problems, "\n"))
@@ -191,13 +227,15 @@ func readEnvFile(path string) (map[string]string, error) {
 // Redacted liefert eine Beschreibung der Konfiguration ohne Geheimnisse (für das Startprotokoll).
 func (c *Config) Redacted() map[string]string {
 	return map[string]string{
-		"server_name":     c.ServerName,
-		"public_base_url": c.PublicBaseURL,
-		"data_dir":        c.DataDir,
-		"listen":          c.Listen,
-		"log_level":       c.LogLevel,
-		"database":        "gesetzt",
-		"session_days":    strconv.Itoa(c.SessionDays),
-		"proxy_header":    c.ProxyHeader,
+		"server_name":      c.ServerName,
+		"public_base_url":  c.PublicBaseURL,
+		"data_dir":         c.DataDir,
+		"listen":           c.Listen,
+		"log_level":        c.LogLevel,
+		"database":         "gesetzt",
+		"session_days":     strconv.Itoa(c.SessionDays),
+		"proxy_header":     c.ProxyHeader,
+		"media_port":       strconv.Itoa(c.MediaPort),
+		"media_public_ips": strings.Join(c.MediaPublicIPs, ","),
 	}
 }

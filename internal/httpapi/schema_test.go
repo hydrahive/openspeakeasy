@@ -318,6 +318,23 @@ func TestSchemasRejectBadMessages(t *testing.T) {
 	v.mustFail("txn_id mit Leerzeichen", c, []byte(`{"v":1,"type":"send","room_id":"!a:b.example.org","event_type":"chat.message.v1","content":{},"txn_id":"a b"}`))
 	v.mustFail("id zu lang", c, []byte(`{"v":1,"type":"ping","id":"`+strings.Repeat("a", 65)+`"}`))
 
+	// Anrufe, Client → Server (Scheibe 6)
+	v.mustPass(c, []byte(`{"v":1,"type":"call_start","username":"bob"}`))
+	v.mustFail("call_start ohne username", c, []byte(`{"v":1,"type":"call_start"}`))
+	v.mustFail("call_start mit leerem username", c, []byte(`{"v":1,"type":"call_start","username":""}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"call_accept","call_id":"abc"}`))
+	v.mustFail("call_accept ohne call_id", c, []byte(`{"v":1,"type":"call_accept"}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"call_decline","call_id":"abc"}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"call_hangup","call_id":"abc"}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"call_mute","call_id":"abc","muted":true}`))
+	v.mustFail("call_mute ohne muted", c, []byte(`{"v":1,"type":"call_mute","call_id":"abc"}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"media_join","call_id":"abc"}`))
+	v.mustFail("media_join ohne call_id", c, []byte(`{"v":1,"type":"media_join"}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"media_signal","kind":"offer","sdp":"v=0"}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"media_signal","kind":"candidate","candidate":"{}"}`))
+	v.mustFail("media_signal mit unbekanntem kind", c, []byte(`{"v":1,"type":"media_signal","kind":"hangup"}`))
+	v.mustFail("media_signal ohne kind", c, []byte(`{"v":1,"type":"media_signal","sdp":"v=0"}`))
+
 	// Server → Client
 	s := "ws.server.v1.schema.json"
 	v.mustFail("event ohne Hülle", s, []byte(`{"v":1,"type":"event","room_id":"!a:b.example.org","event":{}}`))
@@ -331,4 +348,18 @@ func TestSchemasRejectBadMessages(t *testing.T) {
 	v.mustFail("unread negativ", s, []byte(`{"v":1,"type":"unread","rooms":[{"room_id":"!a:b.example.org","last_seq":3,"unread":-1,"mentions":0}]}`))
 	v.mustFail("unread ohne mentions", s, []byte(`{"v":1,"type":"unread","rooms":[{"room_id":"!a:b.example.org","last_seq":3,"unread":1}]}`))
 	v.mustFail("unread mit fremdem Feld", s, []byte(`{"v":1,"type":"unread","rooms":[{"room_id":"!a:b.example.org","last_seq":3,"unread":1,"mentions":0,"name":"Geheim"}]}`))
+
+	// Anrufe, Server → Client (Scheibe 6)
+	goodCall := map[string]any{"call_id": "abc", "caller": "anna", "callee": "bob", "state": "ringing", "muted": map[string]any{}, "started": 1}
+	v.mustPass(s, mustJSON(map[string]any{"v": 1, "type": "call_ring", "call": goodCall}))
+	v.mustFail("call_ring ohne call", s, []byte(`{"v":1,"type":"call_ring"}`))
+	v.mustPass(s, mustJSON(map[string]any{"v": 1, "type": "call_state", "call": goodCall, "reason": "declined"}))
+	v.mustPass(s, mustJSON(map[string]any{"v": 1, "type": "call_state", "call": goodCall}))
+	v.mustFail("call_state mit unbekanntem reason", s, mustJSON(map[string]any{"v": 1, "type": "call_state", "call": goodCall, "reason": "busy"}))
+	v.mustFail("call mit unbekanntem state", s, mustJSON(map[string]any{"v": 1, "type": "call_ring", "call": map[string]any{"call_id": "a", "caller": "anna", "callee": "bob", "state": "dialing", "muted": map[string]any{}, "started": 1}}))
+	v.mustFail("call ohne muted", s, mustJSON(map[string]any{"v": 1, "type": "call_ring", "call": map[string]any{"call_id": "a", "caller": "anna", "callee": "bob", "state": "ringing", "started": 1}}))
+	v.mustPass(s, []byte(`{"v":1,"type":"media_token","session_id":"abc","token":"tok","expires_at":1000}`))
+	v.mustFail("media_token ohne token", s, []byte(`{"v":1,"type":"media_token","session_id":"abc","expires_at":1000}`))
+	v.mustPass(s, []byte(`{"v":1,"type":"media_signal","kind":"answer","sdp":"v=0"}`))
+	v.mustFail("media_signal (Server) ohne kind", s, []byte(`{"v":1,"type":"media_signal","sdp":"v=0"}`))
 }

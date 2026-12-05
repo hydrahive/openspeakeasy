@@ -23,6 +23,14 @@ const (
 	// Direktnachrichten und Kontenliste (ADR 0006). Jedes Konto darf beides.
 	DMCreate = "dm.create" // eine Direktnachricht mit einem anderen Konto beginnen
 	UserList = "user.list" // die Konten dieses Servers sehen (für Direktnachrichten und Erwähnungen)
+
+	// Sprachgespräche (ADR 0010, N5/N6). In M1 gibt es nur das private 1:1-Gespräch, keine Rollen-Overrides
+	// dafür. Die drei Aktionen entscheiden gleich (wie DMCreate): Jedes aktive Konto darf ein anderes aktives
+	// Konto anrufen, einen Anruf annehmen und sich mit dem Medienserver verbinden. Wer gesperrt ist oder eine
+	// unbekannte Rolle hat, scheitert schon an der allgemeinen Prüfung oben in Can.
+	CallStart    = "call.start"    // einen Anruf bei einem anderen Konto beginnen
+	CallAnswer   = "call.answer"   // einen eingehenden Anruf annehmen
+	VoiceConnect = "voice.connect" // sich mit dem Medienserver (SFU) einer Sitzung verbinden
 )
 
 // Rollen und Sichtbarkeit (entsprechen den Werten in der Datenbank).
@@ -81,7 +89,7 @@ func Can(s Subject, a string, r Resource) Decision {
 			return allow()
 		}
 		return deny("owner_only")
-	case DMCreate, UserList:
+	case DMCreate, UserList, CallStart, CallAnswer, VoiceConnect:
 		return allow()
 	case RoomManage:
 		// Die Rolle zählt zuerst: Wer nicht Besitzer ist, erfährt nicht, ob der Raum existiert.
@@ -130,5 +138,5 @@ func Can(s Subject, a string, r Resource) Decision {
 
 // Actions listet alle bekannten Aktionen (für Tests und die Handbuchseite).
 func Actions() []string {
-	return []string{RoomCreate, RoomManage, RoomRead, RoomSend, MessageEdit, MessageDelete, DMCreate, UserList, AttachmentUpload, AttachmentRead}
+	return []string{RoomCreate, RoomManage, RoomRead, RoomSend, MessageEdit, MessageDelete, DMCreate, UserList, AttachmentUpload, AttachmentRead, CallStart, CallAnswer, VoiceConnect}
 }

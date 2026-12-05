@@ -23,6 +23,7 @@ import (
 	"shipit-connect/internal/config"
 	"shipit-connect/internal/db"
 	"shipit-connect/internal/httpapi"
+	"shipit-connect/internal/media"
 	"shipit-connect/internal/rooms"
 	"shipit-connect/internal/servername"
 	"shipit-connect/internal/webui"
@@ -94,11 +95,22 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] != "" && os.Args[1][0] != '-' {
 		os.Exit(runCommand(ctx, os.Args[1:], cfg, acc))
 	}
+	// Erst nach der Befehlsverzweigung: Befehle wie `invite` laufen neben dem Server und dürfen den Medienport nicht belegen.
+	// Medienserver (ADR 0010): bindet UDP und TCP auf dem Medienport. Ein belegter Port ist ein klarer Startfehler.
+	msecret := rms.MediaSigningKey()
+	msrv, err := media.New(media.Config{Port: cfg.MediaPort, PublicIPs: cfg.MediaPublicIPs, AllowLoopback: cfg.MediaAllowLoopback, Secret: msecret, Logger: log})
+	if err != nil {
+		log.Error("Medienserver", "fehler", err, "port", cfg.MediaPort)
+		os.Exit(2)
+	}
+	defer msrv.Close()
+	mediaDep := &mediaAdapter{srv: msrv, secret: msecret}
+	log.Info("Medienserver bereit", "port", msrv.Port())
 	log.Info("Start", "version", buildinfo.Version, "commit", buildinfo.Commit, "konfiguration", cfg.Redacted())
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           httpapi.NewServer(httpapi.Deps{Config: cfg, Accounts: acc, Rooms: rms, Log: log, UI: webui.FS()}).Handler(),
+		Handler:           httpapi.NewServer(httpapi.Deps{Config: cfg, Accounts: acc, Rooms: rms, Log: log, UI: webui.FS(), Media: mediaDep}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

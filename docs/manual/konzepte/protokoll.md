@@ -16,8 +16,8 @@ Die Planung legt sechs Nahtstellen fest, die früh feststehen müssen, damit sp�
 | N2 | Ereignis-Hülle | **gebaut** (unten) |
 | N3 | Eine zentrale Rechtefunktion `can(benutzer, aktion, ressource)` | **gebaut** in der Form `rights.Can` (unten) |
 | N4 | Ein Echtzeit-Kanal (WebSocket) mit Fortsetzungsposition | **gebaut** (unten) |
-| N5 | Kurzlebige Fähigkeits-Token (Medien, Editor, Fernhilfe) | geplant (M1, später) |
-| N6 | Medien-Sitzung als einheitlicher Typ | geplant (M1, später) |
+| N5 | Kurzlebige Fähigkeits-Token (Medien, Editor, Fernhilfe) | **gebaut für Medien** (unten); Editor und Fernhilfe geplant |
+| N6 | Medien-Sitzung als einheitlicher Typ | **gebaut** (nur Audio, unten) |
 
 Die Version der Client-Server-Schnittstelle (`api_version`) steht in `GET /config`. Sie ändert sich nur bei inkompatiblen Änderungen. Alle Endpunkte stehen in [Schnittstellen](../server/schnittstellen.md).
 
@@ -153,6 +153,13 @@ Ein WebSocket unter `/api/v1/ws`. Jede Nachricht ist ein JSON-Textrahmen mit `"v
 | `watch_unread` | nichts | Antwort `ack`, dann **einmal der Gesamtstand** aller lesbaren Räume als `unread` (auch mit leerer Liste), danach nur noch Änderungen. Kann jederzeit wiederholt werden und liefert dann wieder den Gesamtstand |
 | `watch_presence` | nichts | Antwort `ack`, dann **sofort die vollständige Liste** der Konten, die online sind, als `presence`, danach bei jeder Änderung wieder die vollständige Liste. Kann wiederholt werden |
 | `send` | `room_id`, `event_type` (`chat.message.v1`, `chat.edit.v1` oder `chat.delete.v1`), `content`, `txn_id` | Antwort `ack` mit `seq`, `event` und `duplicate` |
+| `call_start` | `username`, `id` | Antwort `ack` mit dem Anruf (`call`); der Angerufene bekommt `call_ring` |
+| `call_accept` | `call_id` | Antwort `ack` mit dem Anruf; alle Beteiligten bekommen `call_state` |
+| `call_decline` | `call_id` | Anruf endet mit Grund `declined` |
+| `call_hangup` | `call_id` | Anruf endet (`hangup`, beim Klingeln `cancelled` oder `declined`) |
+| `call_mute` | `call_id`, `muted` | Stummschaltung melden; nur im aktiven Anruf; beide bekommen `call_state` |
+| `media_join` | `call_id` | Nur Teilnehmer eines **aktiven** Anrufs mit dem Recht `voice.connect`. Antwort `media_token` |
+| `media_signal` | `kind` (`offer`, `answer`, `candidate`), `sdp` oder `candidate` | Signalisierung zum Medienserver; `candidate` ist der JSON-Text eines ICE-Kandidaten |
 
 **Nachrichten des Servers:** `ready` (nach dem Aufbau, mit dem angemeldeten Konto), `event`, `synced` (alles bis zur aktuellen Position geliefert), `ack`, `since_ahead` (der Client kennt eine spätere Position als der Server, z. B. nach einer Wiederherstellung aus einer Sicherung; er muss neu laden), `unsubscribed` (z. B. Mitgliedschaft entzogen; mit `reason`), `error` (mit `code` und `message`), `pong` nach `watch_unread` `unread` (`rooms`: je Raum `room_id`, `last_seq`, `unread`, `mentions`) und nach `watch_presence` `presence` (`online`: sortierte Liste der Benutzernamen; Konten ohne offene Verbindung erscheinen nach einer Schonfrist von 3 Sekunden nicht mehr).
 
@@ -165,7 +172,28 @@ Ein WebSocket unter `/api/v1/ws`. Jede Nachricht ist ein JSON-Textrahmen mit `"v
 - **Abgemeldete Sitzungen:** Eine ruhende Verbindung prüft alle 7 Sekunden, ob ihre Sitzung noch gilt und die Leitung noch lebt (Ping; Antwort binnen 4 Sekunden), und wird sonst geschlossen ([ADR 0008](../../adr/0008-anwesenheit.md)).
 - **Grenzen:** 64 KiB je Nachricht des Clients (größere schließen die Verbindung), höchstens 20 gleichzeitige Verbindungen je Konto (die 21. bekommt 429), höchstens 200 Abonnements je Verbindung. Unbekannte Felder, ungültiges JSON, Binärrahmen und eine falsche Version schließen die Verbindung.
 
-**Noch nicht vorhanden:** eine Begrenzung der Sendehäufigkeit und Anrufe. Die Schnittstelle dafür kommt mit den folgenden Scheiben.
+**Noch nicht vorhanden:** eine Begrenzung der Sendehäufigkeit. Anrufe stehen im Abschnitt „Anrufe und Medien“ unten.
+
+## Anrufe und Medien
+
+Ein privates Gespräch zwischen zwei Konten ([ADR 0010](../../adr/0010-medienserver.md)). Anrufe liegen **nur im Arbeitsspeicher** des Servers; ein Neustart beendet sie. Die Nachrichten stehen in der Tabelle oben; die Server-Nachrichten dazu sind `call_ring` (nur beim Angerufenen), `call_state` (an beide und, bei Annahme, an die übrigen Verbindungen des Angerufenen mit Grund `answered_elsewhere`), `media_token` und `media_signal`.
+
+**Der Anruf** (`call`) hat `call_id`, `caller`, `callee`, `state` (`ringing`, `active`, `ended`), `muted` (je Benutzername) und `started` (Millisekunden). Der Grund eines Endes (`reason`) ist `hangup`, `declined`, `timeout`, `gone`, `cancelled` oder `answered_elsewhere`.
+
+**Zusagen** (jede ist durch einen Test belegt):
+
+- **Klingeln auf allen Verbindungen:** Alle offenen Verbindungen des Angerufenen bekommen `call_ring`; ein neu geöffneter Tab bekommt einen laufenden oder klingelnden Anruf sofort.
+- **Annehmen auf einer Verbindung beendet das Klingeln auf den anderen:** Im Browser gemessen **0,02 s** (Grenze im Plan: 1 s, Test T11).
+- **Ein Anruf je Konto.** Gründe für eine Abweisung: `call_busy`, `call_offline`, `call_self`, `forbidden`. Ruft B den A an, während A bei B anklingelt, gilt das als Annehmen.
+- **Fristen:** Klingeln 30 Sekunden (`timeout`); im aktiven Anruf 10 Sekunden ohne Verbindung einer Seite (`gone`).
+- **Fremde erfahren nichts:** Wer nicht an einem Anruf beteiligt ist, bekommt `call_not_found`, auch für fremde Kennungen, die es gibt.
+- **Rechte:** Die Aktionen `call.start`, `call.answer` und `voice.connect` laufen über `rights.Can` und werden beim Annehmen und beim Medienbeitritt geprüft. Ein gesperrtes Konto wird sofort abgewiesen.
+
+**Das Fähigkeits-Token (N5)** für `media_join` enthält Sitzung, Benutzername, Recht zum Senden und zum Empfangen und den Ablauf. Es ist mit HMAC-SHA256 signiert und gilt **5 Minuten**. Der Medienserver prüft nur das Token und kennt keine Konten.
+
+**Medien (N6):** Eine Sitzung gehört zu einem Anruf und hat Teilnehmer. Jeder Audio-Track (nur Opus) geht an alle **anderen** Teilnehmer, die Nutzlast unverändert. Der Server schickt ein eigenes Angebot, wenn sich Tracks ändern; bei einer Kollision gewinnt der Server, der Client nimmt sein Angebot zurück. Ein ICE-Neustart durch den Client wird wie jedes Angebot beantwortet. Die Fehlercodes des Medienteils sind `media_unavailable`, `media_join_failed`, `media_not_joined` und `media_signal_failed`.
+
+**Noch nicht vorhanden:** Video, Gruppen, Bildschirmfreigabe, ein Relay für Netze, die nur Port 443 erlauben, und Ende-zu-Ende-Verschlüsselung der Medien.
 
 ## Direktnachrichten, Lesemarken und Zähler
 

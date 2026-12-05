@@ -31,6 +31,13 @@ func newWSEnv(t *testing.T) *wsEnv {
 func newWSEnvWith(t *testing.T, mod func(*config.Config)) *wsEnv {
 	t.Helper()
 	e := newEnvWith(t, mod)
+	return newWSEnvFromServer(t, e)
+}
+
+// newWSEnvFromServer baut die WebSocket-Testumgebung um eine schon fertig zusammengesetzte *env
+// (für Tests, die eigene Deps brauchen, z. B. calls_test.go mit einer fakeMedia).
+func newWSEnvFromServer(t *testing.T, e *env) *wsEnv {
+	t.Helper()
 	ts := httptest.NewServer(e.h)
 	t.Cleanup(ts.Close)
 	return &wsEnv{e, "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws"}

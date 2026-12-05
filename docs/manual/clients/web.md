@@ -11,7 +11,7 @@ vorlage: client
 
 Der Web-Client läuft im Browser und wird vom Server selbst ausgeliefert. Es gibt keinen zentralen Server: Jeder Betreiber liefert den Client von seiner eigenen Adresse aus, und der Client spricht immer nur mit dem Server, von dem er geladen wurde.
 
-> **Umfang heute (M1, Scheiben 1 bis 5):** Du kannst ein Konto anlegen, dich anmelden, deine Geräte verwalten, dein Passwort ändern, Räume sehen, **Textnachrichten schreiben und in Echtzeit lesen**, eigene Nachrichten bearbeiten und löschen, in Fäden antworten, Code teilen, **Direktnachrichten führen, ungelesene Nachrichten gezählt sehen und Personen erwähnen**, **Dateien anhängen und sehen, wer online ist**, und (als Besitzer) Einladungen erstellen und Räume anlegen. **Anrufe, Bildschirmfreigabe und Editor gibt es noch nicht.** Sie sind weiter unten ausdrücklich als *geplant* gekennzeichnet.
+> **Umfang heute (M1, Scheiben 1 bis 6):** Du kannst ein Konto anlegen, dich anmelden, deine Geräte verwalten, dein Passwort ändern, Räume sehen, **Textnachrichten schreiben und in Echtzeit lesen**, eigene Nachrichten bearbeiten und löschen, in Fäden antworten, Code teilen, **Direktnachrichten führen, ungelesene Nachrichten gezählt sehen und Personen erwähnen**, **Dateien anhängen und sehen, wer online ist**, **ein privates Sprachgespräch mit einer Person führen**, und (als Besitzer) Einladungen erstellen und Räume anlegen. **Kamera, Gruppenanrufe, Bildschirmfreigabe und Editor gibt es noch nicht.** Sie sind weiter unten ausdrücklich als *geplant* gekennzeichnet. Das Sprachgespräch ist bisher nur zwischen zwei Browsern **auf einem Rechner** geprüft, nicht aus getrennten Netzen (siehe [Bekannte Grenzen](#bekannte-grenzen)).
 
 ## Voraussetzungen
 
@@ -71,6 +71,20 @@ Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für B
 - **Anwesenheit:** Bei jeder **Direktnachricht** (in der Liste und über dem Raum) steht ein Punkt: gefüllt grün heißt **online**, ein leerer Ring **offline**; Bildschirmleser lesen „online“ oder „offline“. Online ist, wer mindestens einen Tab oder ein Gerät offen hat. Schließt jemand den Tab hart, steht er bei dir nach wenigen Sekunden auf offline (im Browser-Test **3,3 Sekunden**; der Plan erlaubt höchstens 15). Hat jemand zwei Tabs offen, bleibt er online, bis der letzte zu ist. **Du kannst dich nicht unsichtbar machen.** Eine Mitgliederliste mit Anwesenheit gibt es noch nicht.
 - **Hinweis:** Über jedem Raum steht, dass die Nachrichten **nicht Ende-zu-Ende verschlüsselt** sind und der Betreiber sie technisch lesen kann.
 
+### Ein Sprachgespräch führen
+
+Ein Gespräch gibt es nur **zu zweit** und nur mit jemandem, der gerade online ist.
+
+1. **Anrufen:** Öffne die Direktnachricht mit der Person (oder suche sie über „Konto suchen“) und wähle **Anrufen**. Die Schaltfläche steht auch in der Liste der Direktnachrichten und bei den Suchergebnissen. Sie erscheint nur, wenn dein Server Anrufe anbietet.
+2. **Klingeln:** Bei dir steht in der Anrufleiste **„Ruft an …“**. Bei der angerufenen Person erscheint auf **jedem ihrer offenen Tabs und Geräte** ein Fenster **„Eingehender Anruf“** mit **Annehmen** und **Ablehnen**. Es gibt **keinen Klingelton und keine Systembenachrichtigung**: Wer den Tab nicht ansieht, merkt es nicht.
+3. **Annehmen:** Nimmt die Person auf einem Tab an, verschwindet das Klingeln auf ihren anderen Tabs sofort. Der Browser fragt beim ersten Mal nach dem **Mikrofon**; du musst es erlauben. Danach zeigt die Anrufleiste **„Verbunden“**, die **Dauer** und die **Route** („direkt (UDP)“, „direkt (TCP)“ oder „Relay“).
+4. **Während des Gesprächs:** Die Anrufleiste bleibt oben sichtbar. Sie hat **Stummschalten**, die Auswahl **Mikrofon** und **Auflegen**. Ist die Gegenseite stumm, steht dort „… ist stumm“.
+5. **Beenden:** **Auflegen** beendet das Gespräch für beide. Danach steht kurz ein Hinweis mit dem Grund („Anruf beendet.“, „Anruf abgelehnt.“, „Anruf nicht angenommen.“, „Anruf zurückgenommen.“ oder „Verbindung zur Gegenseite verloren.“), den du mit **Verstanden** schließt.
+
+Was die Zeiten angeht: Nimmt niemand innerhalb von **30 Sekunden** an, endet das Klingeln („nicht angenommen“). Reißt während des Gesprächs bei jemandem die Verbindung ab, wartet der Server **10 Sekunden** und beendet das Gespräch dann.
+
+Ruft dich jemand an, während du selbst gerade bei ihm anklingelst, gilt das als **Annehmen**: Ihr seid sofort verbunden. Du kannst immer nur **ein** Gespräch gleichzeitig führen.
+
 ### Räume anlegen und Mitglieder verwalten (nur Besitzer)
 
 Auf der Startseite legst du mit **Raum anlegen** einen Raum an (Name 1 bis 64 Zeichen, offen oder privat). Wer einen privaten Raum anlegt, ist dessen Mitglied. In einem privaten Raum steht **Mitglieder verwalten**: Benutzername eingeben und **Hinzufügen** oder **Entfernen**. Das wirkt sofort: Ein entfernter Nutzer verliert in seinem offenen Fenster den Zugriff und bekommt nichts Neues mehr. **Ein Besitzer ist nicht automatisch Mitglied privater Räume**, die er nicht selbst angelegt hat; er muss sich eintragen, um dort zu lesen.
@@ -96,11 +110,11 @@ Unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, *
 
 ### Noch nicht gebaut (geplant)
 
-Töne und Systembenachrichtigungen für Neues; privates Sprachgespräch (M1); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
+Töne und Systembenachrichtigungen für Neues (auch kein Klingelton beim Anruf); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
 
 ## Einstellungen
 
-Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautsprecher, Push-to-Talk und Benachrichtigungen kommen mit den Anruf-Funktionen.
+Der Web-Client hat in dieser Version **keine Einstellungsseite**. Das **Mikrofon** wählst du in der Anrufleiste während eines Gesprächs; die Wahl merkt sich der Browser auf diesem Gerät. Lautsprecher-Auswahl, Push-to-Talk und Benachrichtigungen gibt es noch nicht.
 
 ## Berechtigungen und Datenschutz
 
@@ -110,7 +124,9 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 - **Schutz der Seite:** Der Server sendet strenge Sicherheits-Kopfzeilen (u. a. Content-Security-Policy ohne eingebettete Skripte, keine Einbettung in fremde Seiten). Im Browser-Test gab es keine Verstöße.
 - **Dateien:** Eine Datei kann jeder lesen, der den Raum lesen darf, und nur solange er das darf. Der Server prüft das bei **jedem** Abruf neu; wer aus einem privaten Raum entfernt wurde, bekommt auch mit einem schon geholten Link nichts mehr. Dateien liegen **unverschlüsselt** auf dem Server, der Betreiber kann sie lesen. Der Server prüft Dateien **nicht auf Schadsoftware**; öffne heruntergeladene Dateien mit Vorsicht.
 - **Anwesenheit:** Jedes angemeldete Konto sieht, welche Konten dieses Servers online sind.
-- **Berechtigungen des Browsers:** In dieser Version verlangt der Client weder Mikrofon, Kamera noch Bildschirm.
+- **Berechtigungen des Browsers:** Für ein Gespräch verlangt der Client das **Mikrofon**, und zwar erst, wenn ein Gespräch zustande kommt. Kamera und Bildschirm verlangt er nicht.
+- **Gespräche sind nicht Ende-zu-Ende verschlüsselt:** Der Ton läuft über den Medienserver deines Servers (Verschlüsselung zwischen Browser und Server, aber der Betreiber ist die Gegenstelle). Der Betreiber kann technisch mithören. Ende-zu-Ende für Medien kommt später.
+- **Wer dich anrufen kann:** Jedes Konto dieses Servers, das dich findet, kann dich anrufen, solange du online bist. Eine Sperrliste oder „Bitte nicht stören“ gibt es noch nicht.
 
 ## Fehlerbehebung
 
@@ -125,6 +141,16 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 | „Es sind höchstens 10 Dateien pro Nachricht möglich.“ | Zu viele Dateien | In mehreren Nachrichten senden |
 | „Du hast schon 20 Dateien hochgeladen, die noch an keiner Nachricht hängen.“ | Zu viele ungesendete Uploads | Nachricht senden oder Dateien entfernen |
 | „Diese Datei gibt es nicht mehr.“ | Nachricht gelöscht oder Datei aufgeräumt | Beim Absender neu erfragen |
+| „… ist gerade nicht online.“ | Die Person hat keinen offenen Tab oder ist gerade erst weg | Später erneut versuchen oder per Nachricht erreichen |
+| „… ist gerade in einem Gespräch.“ | Die Person spricht schon mit jemandem | Später erneut versuchen |
+| „Ein Anruf an dich selbst ist nicht möglich.“ | Du hast dein eigenes Konto gewählt | Eine andere Person wählen |
+| „Der Zugriff auf das Mikrofon wurde verweigert …“ | Der Browser hat das Mikrofon für diese Seite gesperrt | Im Browser über das Symbol in der Adressleiste erlauben und erneut anrufen; das Gespräch wird beendet |
+| „Es wurde kein Mikrofon gefunden …“ | Kein Eingabegerät angeschlossen | Gerät anschließen und erneut anrufen |
+| „Auf das Mikrofon kann nicht zugegriffen werden …“ | Ein anderes Programm belegt das Mikrofon | Das andere Programm schließen |
+| „Medienserver nicht verfügbar.“ | Der Server hat den Medienserver nicht gestartet | Den Betreiber fragen ([Server betreiben](../server/betrieb.md)) |
+| „Medienverbindung fehlgeschlagen.“ | Der Medienport des Servers ist von deinem Netz aus nicht erreichbar (zum Beispiel durch eine Firewall) | Anderes Netz versuchen; den Betreiber nach der Freigabe des Medienports fragen |
+| „Verbindung wird wiederhergestellt …“ | Dein Netz wechselt oder ruckelt | Warten; der Browser versucht es selbst neu |
+| „Verbindung zur Gegenseite verloren.“ | Eine Seite war länger als 10 Sekunden nicht erreichbar | Erneut anrufen |
 | Du wirst plötzlich abgemeldet | Gerät von dir oder vom Betreiber abgemeldet, Passwort geändert oder Gültigkeit abgelaufen | Neu anmelden |
 | „Kein Zugriff“ | Die Seite ist nur für Besitzer | Einen Besitzer um Hilfe bitten |
 | „Raum nicht verfügbar“ | Den Raum gibt es nicht, oder er ist privat und du bist kein Mitglied | Einen Besitzer bitten, dich einzutragen |
@@ -148,6 +174,9 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 - **Alle Konten sind für alle auffindbar:** Jedes angemeldete Konto kann die Konten des Servers suchen.
 - Die Zähler werden nicht für sehr viele Konten gemessen (siehe [Protokoll](../konzepte/protokoll.md)).
 - Die **Hervorhebung** von Code deckt nur die genannten Sprachen ab und ist bewusst einfach.
+- **Sprachgespräch nur auf einem Rechner geprüft.** Die automatischen Browser-Tests lassen zwei Chromium-Fenster mit simuliertem Mikrofon über denselben Rechner sprechen. Das belegt, dass Ton über den Medienserver fließt und das Auflegen alles aufräumt. **Nicht geprüft** sind: getrennte Netze, Firewalls und NAT, der Wechsel des Netzes während des Gesprächs, die Tonqualität und die Verzögerung in echten Netzen, andere Browser als Chromium, und die Stummschaltung und der Mikrofonwechsel im echten Betrieb.
+- **Kein Relay hinter strengen Firewalls.** Der Medienserver ist selbst die Gegenstelle auf **einem** Port (UDP und TCP). Erlaubt ein Netz ausgehend nur Port 443, kommt kein Gespräch zustande. Ein Relay dafür ist noch nicht entschieden.
+- **Gespräche nur zu zweit**, ohne Video, ohne Halten, ohne Weiterleiten und ohne Liste verpasster Anrufe.
 - Es gibt **keine Passwort-Wiederherstellung per E-Mail**, keine Zwei-Faktor-Anmeldung und keine Anmeldung ohne Einladung.
 - Der Gerätename wird aus der Browserkennung geraten und kann ungenau sein.
 

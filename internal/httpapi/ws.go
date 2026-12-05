@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"shipit-connect/internal/accounts"
+	"shipit-connect/internal/calls"
 	"shipit-connect/internal/events"
 	"shipit-connect/internal/presence"
 	"shipit-connect/internal/rooms"
@@ -48,6 +49,14 @@ type wsIn struct {
 	EventType string          `json:"event_type,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"`
 	TxnID     string          `json:"txn_id,omitempty"`
+
+	// Anrufe (call_*, media_*; Scheibe 6, Plan 5.1/N4/N5).
+	Username  string `json:"username,omitempty"`
+	CallID    string `json:"call_id,omitempty"`
+	Muted     *bool  `json:"muted,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	SDP       string `json:"sdp,omitempty"`
+	Candidate string `json:"candidate,omitempty"`
 }
 
 // wsOut ist eine Nachricht des Servers.
@@ -66,6 +75,15 @@ type wsOut struct {
 	Reason    string        `json:"reason,omitempty"`
 	Rooms     *[]unreadJSON `json:"rooms,omitempty"`
 	Online    *[]string     `json:"online,omitempty"`
+
+	// Anrufe (call_ring, call_state, media_token, media_signal; Scheibe 6).
+	Call      *callJSON `json:"call,omitempty"`
+	Token     string    `json:"token,omitempty"`
+	SessionID string    `json:"session_id,omitempty"`
+	ExpiresAt *int64    `json:"expires_at,omitempty"`
+	Kind      string    `json:"kind,omitempty"`
+	SDP       string    `json:"sdp,omitempty"`
+	Candidate string    `json:"candidate,omitempty"`
 }
 
 // unreadJSON ist der Zähler eines Raums in der Nachricht `unread`.
@@ -149,8 +167,18 @@ type wsConn struct {
 	presWatching bool
 	presLast     []string
 	kick         chan struct{}
+
+	// Anrufe (Scheibe 6): connID ist die eindeutige Kennung dieser Verbindung bei callConns (für
+	// Event.Except, T11). writeMu trennt das Schreiben für Ereignisse (sendCallEvent, aus anderen
+	// Goroutinen über calls.Env.Deliver) von pump/readLoop, die denselben *websocket.Conn benutzen —
+	// websocket.Conn erlaubt nur einen gleichzeitigen Schreiber.
+	connID  uint64
+	writeMu sync.Mutex
 }
 
+// write serialisiert alle Schreibvorgänge dieser Verbindung (writeMu): coder/websocket erlaubt nur
+// einen gleichzeitigen Schreiber, pump/readLoop schreiben aber jetzt nicht mehr allein — calls.Env
+// liefert Anruf-Ereignisse aus fremden Goroutinen über sendCallEvent auf dieselbe Verbindung.
 func (w *wsConn) write(m wsOut) error {
 	m.V = WSVersion
 	b, err := json.Marshal(m)
@@ -159,6 +187,8 @@ func (w *wsConn) write(m wsOut) error {
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, wsWriteTimeout)
 	defer cancel()
+	w.writeMu.Lock()
+	defer w.writeMu.Unlock()
 	return w.c.Write(ctx, websocket.MessageText, b)
 }
 
@@ -166,10 +196,41 @@ func (w *wsConn) fail(id, code, msg string) {
 	_ = w.write(wsOut{Type: "error", ID: id, Code: code, Message: msg})
 }
 
+// callJSON ist die Sicht auf calls.Call, die der Client bekommt.
+type callJSON struct {
+	CallID  string          `json:"call_id"`
+	Caller  string          `json:"caller"`
+	Callee  string          `json:"callee"`
+	State   string          `json:"state"`
+	Muted   map[string]bool `json:"muted"`
+	Started int64           `json:"started"`
+}
+
+func callView(c calls.Call) callJSON {
+	muted := c.Muted
+	if muted == nil {
+		muted = map[string]bool{}
+	}
+	return callJSON{CallID: c.ID, Caller: c.Caller, Callee: c.Callee, State: string(c.State), Muted: muted, Started: c.Started.UnixMilli()}
+}
+
+// sendCallEvent liefert ein calls.Event als call_ring/call_state an diese Verbindung (aufgerufen von
+// callsEnv.Deliver aus einer fremden Goroutine, oder direkt beim Verbindungsaufbau für Current()).
+// Schreibfehler werden absichtlich verschluckt: Eine tote Verbindung räumt sich über readLoop/pump
+// ohnehin selbst ab, calls.Env.Deliver hat keinen Rückgabewert zum Melden eines Fehlers.
+func (w *wsConn) sendCallEvent(ev calls.Event) {
+	cv := callView(ev.Call)
+	typ := "call_state"
+	if ev.Kind == calls.KindRing {
+		typ = "call_ring"
+	}
+	_ = w.write(wsOut{Type: typ, Call: &cv, Reason: string(ev.Reason)})
+}
+
 func (s *Server) routesWS() []Route {
 	return []Route{{
 		Method: "GET", Path: "/api/v1/ws", Auth: "Sitzung (Cookie), Herkunft muss zur öffentlichen Adresse passen", Since: "M1",
-		Summary: "Echtzeit-Kanal (WebSocket, Nachrichten als JSON mit `v: 1`): `subscribe` mit Fortsetzungsposition `since`, `unsubscribe`, `watch_unread` (Zähler anfordern), `watch_presence` (Anwesenheit anfordern), `send` mit `txn_id`, `ping`. Der Server liefert `event`, `synced`, `ack`, `error`, `since_ahead`, `unsubscribed`, `pong` und, nach den Anforderungen, `unread` und `presence`. Höchstens 20 Verbindungen je Konto, 64 KiB je Nachricht des Clients.",
+		Summary: "Echtzeit-Kanal (WebSocket, Nachrichten als JSON mit `v: 1`): `subscribe` mit Fortsetzungsposition `since`, `unsubscribe`, `watch_unread` (Zähler anfordern), `watch_presence` (Anwesenheit anfordern), `send` mit `txn_id`, `ping`. Anrufe (Scheibe 6, nur privat 1:1): `call_start {username}`, `call_accept {call_id}`, `call_decline {call_id}`, `call_hangup {call_id}`, `call_mute {call_id, muted}`, `media_join {call_id}` (liefert `media_token` mit kurzlebigem Fähigkeits-Token), `media_signal {kind, sdp, candidate}` (WebRTC-Signalisierung nach dem Medienbeitritt). Der Server liefert `event`, `synced`, `ack`, `error`, `since_ahead`, `unsubscribed`, `pong`, `call_ring`, `call_state`, `media_token`, `media_signal` und, nach den Anforderungen, `unread` und `presence`. Höchstens 20 Verbindungen je Konto, 64 KiB je Nachricht des Clients.",
 		handler: s.auth(false, s.serveWS),
 	}}
 }
@@ -215,9 +276,49 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	defer unsub()
 	pres, unsubPres := s.presence.Subscribe()
 	defer unsubPres()
+
+	// Anrufe (Scheibe 6): Verbindung bei callConns anmelden (für Deliver/Except), ConnectionBack
+	// melden (eine neue Verbindung könnte die erste nach einem Verbindungsverlust sein), und einen
+	// laufenden/klingelnden Anruf sofort liefern — ein neu geöffneter Tab muss sofort mitklingeln.
+	connID, unregisterCall := s.callConns.register(a, conn)
+	conn.connID = connID
+	// Reihenfolge beim Beenden wichtig (defer ist LIFO): erst sich selbst abmelden, DANACH
+	// connectionClosed aufrufen — sonst zählt callConns.count beim Prüfen „war es die letzte
+	// Verbindung?“ diese Verbindung noch mit.
+	defer s.connectionClosed(a.Username)
+	defer unregisterCall()
+	s.calls.ConnectionBack(a.Username)
+	if cur, ok := s.calls.Current(a.Username); ok {
+		conn.sendCallEvent(calls.Event{To: a.Username, Kind: callEventKindFor(cur, a.Username), Call: cur})
+	}
+
 	go conn.pump(wake, pres)
 
 	conn.readLoop()
+}
+
+// connectionClosed meldet dem Anruf-Verwalter, dass eine Verbindung geschlossen wurde. War es die
+// letzte Verbindung dieses Benutzers, beginnt (falls er in einem aktiven Anruf steckt) die
+// Gone-Frist (calls.Manager.ConnectionLost prüft Env.Online selbst). Zusätzlich wird der
+// Medien-Teilnehmer beendet, wenn es die letzte WebSocket-Verbindung war (Auftrag: „Das
+// Medien-Teilnehmerobjekt wird beim Ende des Anrufs oder beim Schließen der letzten WebSocket des
+// Benutzers beendet“) — die Steuerverbindung und die Medienverbindung sind getrennte Kanäle, aber
+// ohne jede WebSocket-Verbindung kann der Client sowieso nicht mehr signalisieren.
+func (s *Server) connectionClosed(username string) {
+	s.calls.ConnectionLost(username)
+	if s.callConns.count(username) == 0 {
+		s.mediaParts.close(username)
+	}
+}
+
+// callEventKindFor liefert die Ereignisart, mit der Current() beim Verbindungsaufbau gemeldet wird:
+// "ring" beim Klingeln, aber nur für den Angerufenen (ein neuer Tab von ihm muss mitklingeln) — der
+// Anrufer selbst hat ja schon geklingelt, für ihn ist es ein normaler Zustandsstand.
+func callEventKindFor(c calls.Call, username string) string {
+	if c.State == calls.StateRinging && c.Callee == username {
+		return calls.KindRing
+	}
+	return calls.KindState
 }
 
 func (w *wsConn) readLoop() {
@@ -277,6 +378,20 @@ func (w *wsConn) readLoop() {
 			}
 		case "send":
 			w.send(in)
+		case "call_start":
+			w.callStart(in)
+		case "call_accept":
+			w.callAccept(in)
+		case "call_decline":
+			w.callDecline(in)
+		case "call_hangup":
+			w.callHangup(in)
+		case "call_mute":
+			w.callMute(in)
+		case "media_join":
+			w.mediaJoin(in)
+		case "media_signal":
+			w.mediaSignalIn(in)
 		default:
 			w.fail(in.ID, "unknown_type", "Diese Nachrichtenart kennt der Server nicht.")
 		}
@@ -339,12 +454,22 @@ func (w *wsConn) subscribe(in wsIn) {
 	w.s.rooms.Hub().Notify()
 }
 
+// requireSessionAlive prüft wie send() die Sitzung neu (eine abgemeldete Sitzung kann sofort nichts
+// mehr auslösen) und schließt die Verbindung konsistent, falls sie es nicht mehr ist. Gemeinsame
+// Vorbedingung aller call_*/media_*-Behandler.
+func (w *wsConn) requireSessionAlive(id string) bool {
+	if w.sessionAlive() {
+		return true
+	}
+	w.fail(id, "unauthenticated", "Deine Anmeldung ist beendet.")
+	_ = w.c.Close(websocket.StatusPolicyViolation, "Sitzung beendet")
+	w.cancel()
+	return false
+}
+
 func (w *wsConn) send(in wsIn) {
 	// Bei jedem Senden gilt die Sitzung neu: Eine abgemeldete Sitzung kann sofort nichts mehr schreiben.
-	if !w.sessionAlive() {
-		w.fail(in.ID, "unauthenticated", "Deine Anmeldung ist beendet.")
-		_ = w.c.Close(websocket.StatusPolicyViolation, "Sitzung beendet")
-		w.cancel()
+	if !w.requireSessionAlive(in.ID) {
 		return
 	}
 	ap, err := w.s.rooms.Send(w.ctx, w.actor, in.RoomID, in.EventType, in.Content, in.TxnID)

@@ -88,6 +88,35 @@ func TestDefaultDeny(t *testing.T) {
 	}
 }
 
+// M1: Jedes aktive Konto darf ein anderes anrufen, annehmen und sich mit dem Medienserver verbinden (wie
+// dm.create, ADR 0010). Resource bleibt leer: Ein 1:1-Anruf ist keine Ressource mit Mitgliedschaft.
+func TestVoiceActionsOpenToEveryActiveAccount(t *testing.T) {
+	for _, a := range []string{CallStart, CallAnswer, VoiceConnect} {
+		for _, s := range []Subject{owner, member} {
+			if d := Can(s, a, Resource{}); !d.Allowed {
+				t.Errorf("%s/%s: %v", s.Role, a, d)
+			}
+		}
+	}
+}
+
+func TestVoiceActionsDenyDisabledAndUnknownRole(t *testing.T) {
+	disabled := Subject{UserID: 9, Role: RoleMember, Disabled: true}
+	unknown := Subject{UserID: 10, Role: "admin"}
+	anon := Subject{}
+	for _, a := range []string{CallStart, CallAnswer, VoiceConnect} {
+		if d := Can(disabled, a, Resource{}); d.Allowed || d.Reason != "account_disabled" {
+			t.Errorf("gesperrtes Konto, %s: %v", a, d)
+		}
+		if d := Can(unknown, a, Resource{}); d.Allowed || d.Reason != "unknown_role" {
+			t.Errorf("unbekannte Rolle, %s: %v", a, d)
+		}
+		if d := Can(anon, a, Resource{}); d.Allowed || d.Reason != "anonymous" {
+			t.Errorf("anonym, %s: %v", a, d)
+		}
+	}
+}
+
 // Jede bekannte Aktion ist in Actions() aufgeführt und wird von Can nicht als unbekannt behandelt.
 func TestAllActionsAreKnown(t *testing.T) {
 	for _, a := range Actions() {

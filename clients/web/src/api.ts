@@ -82,11 +82,21 @@ export interface UploadedFile {
   type: string;
 }
 
+export interface IceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
 export interface ServerConfig {
   server_name: string;
   public_base_url: string;
   api_version: string;
   server_version: string;
+  /** Ob der Medienserver läuft (Scheibe 6): nur dann "Anrufen" anbieten. */
+  calls_enabled: boolean;
+  /** ICE-Server für WebRTC; in M1 immer leer (kein eigener STUN/TURN). */
+  ice_servers: IceServer[];
 }
 
 /** Fehler der Schnittstelle mit stabilem Code, deutschem Text und optionalem Feld. */

@@ -14,6 +14,36 @@ import { isOnline, presenceLabel, type Online } from "../presence";
 
 const PAGE = 50;
 
+/** Startet einen Anruf; zeigt den Fehler als Text, bis der Nutzer ihn bestätigt (einfachstes Muster: window.alert
+ * wäre unpassend, darum ein kurzlebiger Zustand direkt an der Schaltfläche). */
+export type StartCall = (username: string, displayName?: string) => Promise<void>;
+
+function CallButton({ username, displayName, me, onCall, busy }: { username: string; displayName: string; me: string; onCall?: StartCall; busy: boolean }) {
+  const [error, setError] = useState<string | null>(null);
+  if (!onCall || username === me) return null;
+  const call = onCall;
+  async function go() {
+    setError(null);
+    try {
+      await call(username, displayName);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Anruf konnte nicht gestartet werden.");
+    }
+  }
+  return (
+    <span className="call-btn-wrap">
+      <button type="button" className="linklike" onClick={() => void go()} disabled={busy} aria-label={`${displayName} anrufen`}>
+        Anrufen
+      </button>
+      {error && (
+        <span className="error-box" role="alert">
+          {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function shortName(id: string): string {
   const i = id.indexOf(":");
   return i > 0 ? id.slice(0, i) : id;
@@ -48,7 +78,7 @@ function Dot({ online }: { online: boolean }) {
   );
 }
 
-export function RoomList({ user, unread, online }: { user: User; unread: UnreadApi; online: Online }) {
+export function RoomList({ user, unread, online, onCall, callBusy }: { user: User; unread: UnreadApi; online: Online; onCall?: StartCall; callBusy: boolean }) {
   const [rooms, setRooms] = useState<RoomInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -133,6 +163,7 @@ export function RoomList({ user, unread, online }: { user: User; unread: UnreadA
                   </span>
                   <span className="row-end">
                     <Counts {...c} />
+                    {r.peer && <CallButton username={r.peer.username} displayName={r.peer.display_name || r.peer.username} me={user.username} onCall={onCall} busy={callBusy} />}
                     <code>{r.peer?.id}</code>
                   </span>
                 </li>
@@ -140,7 +171,7 @@ export function RoomList({ user, unread, online }: { user: User; unread: UnreadA
             })}
         </ul>
       )}
-      <DirectSearch />
+      <DirectSearch me={user.username} onCall={onCall} callBusy={callBusy} />
       {user.role === "owner" && (
         <Form label="Raum anlegen" onSubmit={() => void create()}>
           <h2>Raum anlegen</h2>
@@ -161,8 +192,9 @@ export function RoomList({ user, unread, online }: { user: User; unread: UnreadA
   );
 }
 
-/** Sucht ein Konto und öffnet die Direktnachricht mit ihm. */
-function DirectSearch() {
+/** Sucht ein Konto und öffnet die Direktnachricht mit ihm. Dies ist zugleich die Mitgliederliste des
+ * Plans (Abschnitt M1 Nr. 7: „aus DM oder Mitgliederliste“ anrufen). */
+function DirectSearch({ me, onCall, callBusy }: { me: string; onCall?: StartCall; callBusy: boolean }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Peer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -207,7 +239,8 @@ function DirectSearch() {
                 <strong>{p.display_name}</strong> <code>{p.id}</code>{" "}
                 <button type="button" className="linklike" onClick={() => void open(p)} aria-label={`Direktnachricht an ${p.display_name}`}>
                   Direktnachricht
-                </button>
+                </button>{" "}
+                <CallButton username={p.username} displayName={p.display_name} me={me} onCall={onCall} busy={callBusy} />
               </li>
             ))}
           </ul>
@@ -235,7 +268,7 @@ function newTxn(): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
 
-export function RoomView({ roomId, user, rt, conn, unread, online }: { roomId: string; user: User; rt: Realtime; conn: ConnState; unread: UnreadApi; online: Online }) {
+export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callBusy }: { roomId: string; user: User; rt: Realtime; conn: ConnState; unread: UnreadApi; online: Online; onCall?: StartCall; callBusy: boolean }) {
   const [room, setRoom] = useState<RoomInfo | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const [evs, setEvs] = useState<WireEvent[]>([]);
@@ -467,9 +500,12 @@ export function RoomView({ roomId, user, rt, conn, unread, online }: { roomId: s
       <header className="room-head">
         <h1>{room.kind === "dm" ? (room.peer?.display_name ?? room.name) : room.name}</h1>
         {room.kind === "dm" ? (
-          <span className="badge">
-            {room.peer && <Dot online={isOnline(online, room.peer.username)} />} Direktnachricht{room.peer ? " · " + room.peer.id : ""}
-          </span>
+          <>
+            <span className="badge">
+              {room.peer && <Dot online={isOnline(online, room.peer.username)} />} Direktnachricht{room.peer ? " · " + room.peer.id : ""}
+            </span>
+            {room.peer && <CallButton username={room.peer.username} displayName={room.peer.display_name || room.peer.username} me={user.username} onCall={onCall} busy={callBusy} />}
+          </>
         ) : (
           <span className="badge">{room.visibility === "private" ? "privat" : "offen"}</span>
         )}

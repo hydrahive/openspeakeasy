@@ -98,6 +98,9 @@
         },
         "duplicate": {
           "type": "boolean"
+        },
+        "call": {
+          "$ref": "#/$defs/call"
         }
       },
       "required": [
@@ -228,7 +231,147 @@
         "type",
         "online"
       ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "call_ring"
+        },
+        "call": {
+          "$ref": "#/$defs/call"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "call"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "call_state"
+        },
+        "call": {
+          "$ref": "#/$defs/call"
+        },
+        "reason": {
+          "enum": [
+            "",
+            "hangup",
+            "declined",
+            "timeout",
+            "gone",
+            "cancelled",
+            "answered_elsewhere"
+          ]
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "call"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "media_token"
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "token": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix-Zeit in Millisekunden"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "session_id",
+        "token",
+        "expires_at"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "media_signal"
+        },
+        "kind": {
+          "enum": [
+            "offer",
+            "answer",
+            "candidate"
+          ]
+        },
+        "sdp": {
+          "type": "string"
+        },
+        "candidate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "kind"
+      ]
     }
   ],
-  "unevaluatedProperties": false
+  "unevaluatedProperties": false,
+  "$defs": {
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "call_id",
+        "caller",
+        "callee",
+        "state",
+        "muted",
+        "started"
+      ],
+      "properties": {
+        "call_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caller": {
+          "type": "string",
+          "minLength": 1
+        },
+        "callee": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "ringing",
+            "active",
+            "ended"
+          ]
+        },
+        "muted": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Benutzername → stumm"
+        },
+        "started": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix-Zeit in Millisekunden"
+        }
+      }
+    }
+  }
 }

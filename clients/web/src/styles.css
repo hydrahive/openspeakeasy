@@ -140,3 +140,18 @@ main { max-width: 48rem; }
 .presence { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; vertical-align: middle; }
 .presence.on { background: #2e9e5b; }
 .presence.off { background: transparent; border: 2px solid var(--muted); box-sizing: border-box; }
+
+/* Anrufe (Scheibe 6): gut sichtbares Banner für einen eingehenden Anruf und eine Leiste, solange ein
+   Anruf klingelt oder läuft. Beides erscheint zwischen Kopfzeile und Seiteninhalt, damit es auf jeder
+   Seite auffällt, egal wo der Nutzer gerade ist. */
+.call-btn-wrap { position: relative; display: inline-block; }
+.call-btn-wrap .error-box { position: absolute; top: 100%; left: 0; z-index: 5; white-space: nowrap; }
+.call-banner { margin: 0 1rem 0; max-width: 40rem; margin-inline: auto; border-color: var(--accent); }
+.call-banner .row { grid-template-columns: repeat(2, max-content); justify-content: start; }
+.call-bar { margin: 0 1rem 0; max-width: 40rem; margin-inline: auto; display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .75rem 1rem; }
+.call-bar.ended { border-color: var(--danger); justify-content: space-between; }
+.call-bar .call-state { color: var(--muted); }
+.call-bar .call-duration { font-variant-numeric: tabular-nums; }
+.call-bar .call-route { margin-left: auto; }
+.call-bar .call-actions { margin-left: auto; gap: .5rem; }
+.call-bar .call-actions select { width: auto; }
