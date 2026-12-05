@@ -45,6 +45,7 @@ Hier entstehen Anleitungen, sobald die Funktionen existieren, zum Beispiel „Je
 
 - [Wie das Handbuch gepflegt wird](../entwicklung/handbuch-pflege.md)
 - [Adressregel: keine festen Adressen im Code](../entwicklung/adressregel.md)
+- [Abhängigkeiten von Dritten (T15)](../entwicklung/abhaengigkeiten.md)
 - [Mitmachen](../../CONTRIBUTING.md)
 
 ## So liest du den Stand einer Seite

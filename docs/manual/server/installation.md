@@ -7,7 +7,7 @@ seit: M1
 
 # Server installieren
 
-> **Status: Entwurf** – Es gibt noch kein Docker Compose, keine Datensicherung und keine fertigen Pakete. Vorlagen für Caddy und systemd liegen unter `deploy/` (siehe unten). Diese Seite hält fest, was heute möglich ist und was noch fehlt. Sie wird zur vollständigen Anleitung, sobald der erste Meilenstein (M1) die Betriebsdateien enthält.
+> **Status: Entwurf** – Es gibt noch kein Docker Compose und keine fertigen Pakete. Vorlagen für Caddy und systemd liegen unter `deploy/` (siehe unten). Diese Seite hält fest, was heute möglich ist und was noch fehlt. Sie wird zur vollständigen Anleitung, sobald der erste Meilenstein (M1) die Betriebsdateien enthält.
 
 ## Was heute möglich ist: aus dem Quelltext bauen und lokal starten
 
@@ -75,7 +75,7 @@ Kontrolle: `https://<deine-adresse>/healthz` antwortet mit `{"status":"ok"}`, un
 | Docker-Compose-Aufbau (Server, Datenbank, Medienserver, Reverse-Proxy) | geplant (M1) |
 | Reverse-Proxy-Vorlage für Caddy | gebaut und mit `tls internal` geprüft; **automatisches TLS über ein öffentliches Zertifikat nicht geprüft** |
 | Datenbank-Anbindung (PostgreSQL) | gebaut (Server legt Tabellen selbst an); Betrieb **ohne** Anleitung für Einrichtung des Datenbankservers |
-| Datensicherung (Datenbank und `identity.json`) | geplant (M1) |
+| Datensicherung (Datenbank, `identity.json` und Anhänge) | **gebaut und geprüft** (Skript und tägliche systemd-Einheit, siehe [Sicherung und Wiederherstellung](betrieb.md#sicherung-und-wiederherstellung)); ein echter nächtlicher Lauf unter systemd ist nicht geprüft |
 | Medienserver für Sprachgespräche | **gebaut** (eigener Code, kein LiveKit, [ADR 0010](../../adr/0010-medienserver.md)); auf einem Rechner geprüft, **nicht aus getrennten Netzen** |
 | Relay für Netze, die nur Port 443 erlauben (TURN) | **nicht gebaut, Entscheidung offen** (der Plan sah es über LiveKit vor) |
 | Fertige Pakete (Binärdateien je Plattform) | geplant |

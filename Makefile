@@ -4,7 +4,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unbekannt)
 LDFLAGS := -X shipit-connect/internal/buildinfo.Version=$(VERSION) -X shipit-connect/internal/buildinfo.Commit=$(COMMIT)
 
-.PHONY: help web web-test e2e db build test vet fmt-check addresses docs docs-verify docs-check wiki-dry check hooks clean
+.PHONY: help web web-test e2e db build test vet fmt-check addresses thirdparty docs docs-verify docs-check wiki-dry check hooks clean
 
 help: ## Diese Hilfe
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -37,6 +37,9 @@ fmt-check: ## Formatierung prüfen (gofmt)
 addresses: ## Adressregel prüfen (T16): keine festen IPs/Domains
 	$(GO) run ./tools/check-addresses
 
+thirdparty: ## Abhängigkeiten prüfen (T15): THIRD_PARTY.md nennt jedes Modul und jedes Paket
+	$(GO) run ./tools/check-thirdparty
+
 docs: ## Erzeugte Handbuchteile und deploy/.env.example neu schreiben
 	$(GO) run ./tools/gen-config-docs
 
@@ -49,7 +52,7 @@ docs-check: ## Handbuch prüfen: Kopfdaten, Links, Stand, Client-Gliederung
 wiki-dry: ## Wiki-Spiegelung als Probelauf (Namen, Links) ohne zu schreiben
 	$(GO) run ./tools/wiki-sync -dry-run -out . -repo-url https://repo.invalid
 
-check: fmt-check vet test web-test e2e addresses docs-verify docs-check wiki-dry ## Alles, was auch die CI prüft
+check: fmt-check vet test web-test e2e addresses thirdparty docs-verify docs-check wiki-dry ## Alles, was auch die CI prüft
 	@echo "make check: alles in Ordnung"
 
 hooks: ## Git-Hooks einrichten (Handbuch-Abdeckung beim Commit)

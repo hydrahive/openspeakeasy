@@ -1,0 +1,12 @@
+# Löst die tägliche Sicherung aus. Aktivieren: systemctl enable --now shipit-backup.timer
+[Unit]
+Description=Tägliche Sicherung von shipit-connect
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15min
+# Wurde der Rechner zur Sollzeit nicht betrieben, läuft die Sicherung beim nächsten Start nach.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

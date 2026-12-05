@@ -106,6 +106,38 @@ Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. 
 - **Grenzen je Konto:** höchstens 20 gleichzeitige Echtzeit-Verbindungen. Wer mehr braucht (viele offene Tabs und Geräte), erhält ab der 21. den Fehler 429.
 - **Keine Begrenzung der Sendehäufigkeit.** Das ist vor einem öffentlichen Betrieb zu ergänzen; bis dahin schützt nur die Einladungspflicht.
 
+## Sicherung und Wiederherstellung
+
+Das Skript `deploy/backup/shipit-backup.sh` sichert **alles, was zusammengehört**: die Datenbank (`pg_dump`) und das Datenverzeichnis mit `identity.json` und den Anhängen. Eine Sicherung nur der Datenbank enthält keine Dateien, eine nur des Verzeichnisses keine Zuordnung.
+
+**Sichern:**
+
+```text
+SHIPIT_DATABASE_URL=… SHIPIT_DATA_DIR=… deploy/backup/shipit-backup.sh sichern /var/backups/shipit
+```
+
+Die Einstellungen sind dieselben wie beim Server (am einfachsten lädst du die Datei `/etc/shipit/shipit.env`). Das Skript legt im Zielordner einen Ordner `sicherung-<Datum>-<Uhrzeit>` an, mit `datenbank.dump`, `daten.tar`, `pruefsummen.txt` und `verlauf.txt` (je Raum Zahl der Ereignisse, letzte Position und eine Prüfsumme über alle Ereignis-Kennungen). Es behält die neuesten `SHIPIT_BACKUP_KEEP` Sicherungen (Standard 14). Das Skript braucht `pg_dump`, `pg_restore`, `psql`, `tar`, `sha256sum` und `flock` (Paket `util-linux`). **Es läuft immer nur eine Sicherung je Zielordner:** Startet eine zweite gleichzeitig (zum Beispiel doppelt ausgelöster Zeitgeber), wartet sie, bis die erste fertig ist (Sperrdatei `.sperre` im Zielordner, sie bleibt leer liegen und ist keine Sicherung). Scheitert etwas, bleibt **keine halbe Sicherung** liegen. Die Dateien bekommen die Rechte 0700 und 0600.
+
+**Täglich automatisch (systemd):** Kopiere `shipit-backup.service.example` und `shipit-backup.timer.example` aus `deploy/systemd/` nach `/etc/systemd/system/` (ohne `.example`), das Skript nach `/usr/local/bin/shipit-backup.sh`, lege `/var/backups/shipit` an (Besitzer `shipit`, Rechte 700) und starte `systemctl enable --now shipit-backup.timer`. Der Zeitgeber löst täglich gegen 03:30 aus und holt eine verpasste Sicherung nach dem nächsten Start nach. **Geprüft** ist, dass `systemd-analyze` die Dateien und den Zeitplan akzeptiert. **Nicht geprüft** ist ein tatsächlicher nächtlicher Lauf unter systemd.
+
+**Wiederherstellen** (nur auf eine **frische, leere** Instanz):
+
+```text
+SHIPIT_DATABASE_URL=<neue leere Datenbank> SHIPIT_DATA_DIR=<neues leeres Verzeichnis> deploy/backup/shipit-backup.sh zurueck /var/backups/shipit/sicherung-…
+```
+
+Das Skript prüft zuerst die Prüfsummen und **bricht ab**, wenn die Sicherung beschädigt ist. Es **weigert sich**, in eine Datenbank mit Tabellen oder in ein nicht leeres Verzeichnis zu schreiben: Es überschreibt nie etwas. Danach startest du den Server mit denselben Einstellungen wie zuvor, insbesondere **demselben `SHIPIT_SERVER_NAME`**.
+
+**Was belegt ist (Test T13, mit echter Programmdatei, echter Datenbank und dem echten Skript):** Nach der Wiederherstellung auf einer frischen Instanz gilt dieselbe Anmeldung, der Verlauf ist **Zeile für Zeile gleich** (Position, Typ, Text), eine hochgeladene Datei mit Binärdaten kommt **Byte für Byte** zurück, und `identity.json` stimmt. Ein Neustart des Servers verliert keine Nachricht. Sechs gleichzeitig gestartete Sicherungen enden alle vollständig. Absichtlich eingebaute Fehler im Skript (Verzeichnis nicht gesichert, Prüfsummen nicht geprüft, Schutz vor vollem Ziel entfernt, halbe Sicherung bleibt liegen, Sperre entfernt) lassen den Test scheitern.
+
+**Was nicht belegt ist:**
+
+- Die Wiederherstellung **auf einem anderen Rechner** und mit einer **anderen PostgreSQL-Hauptversion**. Getestet ist dieselbe Version auf demselben Rechner.
+- Die **Dauer** bei großen Datenmengen. Getestet sind einige Nachrichten und eine kleine Datei.
+- **Gleichzeitiges Schreiben** während der Sicherung: `pg_dump` liefert einen in sich stimmigen Stand der Datenbank, das Verzeichnis wird aber mit `tar` kopiert, während der Server läuft. Eine Datei, die genau in diesem Moment hochgeladen wird, kann in der Datenbank stehen und im Verzeichnis fehlen (oder umgekehrt). Für eine strenge Sicherung den Server kurz anhalten.
+- **Verschlüsselung der Sicherung.** Sie liegt im Klartext. Sie enthält den **privaten Signaturschlüssel** des Servers und **alle Nachrichten im Klartext**: Lege sie nur dort ab, wo nur du lesen darfst, und kopiere sie nicht ungeschützt auf fremde Speicher.
+- **Gelöschte Nachrichten** stehen in älteren Sicherungen weiter (siehe oben).
+
 ## Der Servername ist fest
 
 Beim **ersten Start** schreibt der Server `SHIPIT_SERVER_NAME` in die Datei `identity.json` im Datenverzeichnis. Ab dann vergleicht er bei jedem Start:

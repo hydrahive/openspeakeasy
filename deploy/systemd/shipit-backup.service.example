@@ -1,0 +1,22 @@
+# Tägliche Sicherung von shipit-connect (Datenbank und Datenverzeichnis). Anleitung: docs/manual/server/betrieb.md
+# Skript nach /usr/local/bin/shipit-backup.sh kopieren (Rechte 755). Die Einstellungen sind dieselben wie beim Server
+# (/etc/shipit/shipit.env). Sicherungen enthalten den Signaturschlüssel und alle Nachrichten im Klartext: Der Ordner
+# gehört dem Betreiber (Rechte 700).
+[Unit]
+Description=shipit-connect Sicherung
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=shipit
+Group=shipit
+EnvironmentFile=/etc/shipit/shipit.env
+# Anzahl der aufbewahrten Sicherungen (Standard 14).
+Environment=SHIPIT_BACKUP_KEEP=14
+ExecStart=/usr/local/bin/shipit-backup.sh sichern /var/backups/shipit
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/backups/shipit
+ReadOnlyPaths=/var/lib/shipit
