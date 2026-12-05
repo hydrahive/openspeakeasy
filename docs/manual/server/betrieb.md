@@ -103,7 +103,7 @@ Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. 
 - **Jedes Ereignis ist vom Server signiert** (Ed25519) und verkettet. Den öffentlichen Schlüssel liefert `GET /.well-known/shipit/server` (`signing_key`).
 - **Der private Signaturschlüssel steht in der Datenbank** (Tabelle `server_keys`). Er wird beim ersten Start erzeugt. **Jeder Datenbankabzug enthält ihn**; behandle Sicherungen deshalb wie Geheimnisse und gib sie nicht weiter. Geht die Datenbank verloren, geht auch der Schlüssel verloren, und die Ereignisse einer Sicherung lassen sich nur mit dem Schlüssel aus **derselben** Sicherung prüfen.
 - **Räume anlegen** können nur Besitzer, im Web-Client auf der Startseite. Einen Befehl auf der Kommandozeile dafür gibt es nicht.
-- **Echtzeit-Kanal hinter einem Reverse-Proxy:** Der Pfad `/api/v1/ws` braucht eine WebSocket-Weiterleitung (HTTP-Upgrade) und darf nicht nach kurzer Zeit getrennt werden. Der Server prüft die `Origin`: Sie muss genau `SHIPIT_PUBLIC_BASE_URL` entsprechen, sonst antwortet er mit 403. Der Proxy darf die Kopfzeile `Origin` also nicht verändern, und die öffentliche Adresse muss die sein, die die Browser tatsächlich benutzen. **Eine fertige Proxy-Vorlage gibt es noch nicht und die Weiterleitung wurde noch nicht mit einem echten Proxy geprüft**, nur direkt gegen den Server.
+- **Echtzeit-Kanal hinter einem Reverse-Proxy:** Der Pfad `/api/v1/ws` braucht eine WebSocket-Weiterleitung (HTTP-Upgrade) und darf nicht nach kurzer Zeit getrennt werden. Der Server prüft die `Origin`: Sie muss genau `SHIPIT_PUBLIC_BASE_URL` entsprechen, sonst antwortet er mit 403. Der Proxy darf die Kopfzeile `Origin` also nicht verändern. Mit **Caddy 2.6.2** ist das ohne Zusatzeinstellung erfüllt (siehe unten, „Hinter einem Reverse-Proxy“). Andere Proxys sind **nicht geprüft**.
 - **Grenzen je Konto:** höchstens 20 gleichzeitige Echtzeit-Verbindungen. Wer mehr braucht (viele offene Tabs und Geräte), erhält ab der 21. den Fehler 429.
 - **Keine Begrenzung der Sendehäufigkeit.** Das ist vor einem öffentlichen Betrieb zu ergänzen; bis dahin schützt nur die Einladungspflicht.
 
@@ -136,7 +136,18 @@ Der Server schreibt Textprotokolle nach `stderr` (bei systemd: ins Journal). Die
 
 ## Hinter einem Reverse-Proxy
 
-Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht, **hinter einem Reverse-Proxy** zu laufen, der TLS übernimmt. Der Proxy leitet alle Pfade weiter und muss `https` nach außen anbieten, sonst verweigern Browser Mikrofon und Bildschirmfreigabe. Eine Beispielkonfiguration für Caddy folgt mit der Installationsanleitung (siehe [Installation](installation.md)).
+Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht, **hinter einem Reverse-Proxy** zu laufen, der TLS übernimmt. Der Proxy leitet alle Pfade weiter und muss `https` nach außen anbieten, sonst verweigern Browser Mikrofon und Bildschirmfreigabe. Die Vorlage für Caddy steht in `deploy/caddy/Caddyfile.example`: ein einziger Block mit `reverse_proxy 127.0.0.1:8080`.
+
+**Geprüft** (Testserver: Ubuntu 26.04, Caddy 2.6.2, PostgreSQL 18.6, Chromium 153 als Client im Heimnetz, Zertifikat von Caddys eigener Zertifizierungsstelle `tls internal`):
+
+- Konto anlegen und anmelden über `https`; das Cookie trägt `__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`, Pfad `/`; `document.cookie` ist leer.
+- Echtzeit läuft über `wss://`. Eine Nachricht kam bei einem zweiten Browser nach 81 ms an, das Löschen ebenfalls live. Nach 70 Sekunden ohne Verkehr kam die nächste Nachricht noch an (keine Trennung durch den Proxy; **längere Ruhezeiten wurden nicht geprüft**).
+- Die Sicherheits-Kopfzeilen des Servers (`Content-Security-Policy`) kommen durch den Proxy.
+- `Origin`-Schutz durch den Proxy: richtige Origin am WebSocket 101, fremde Origin 403, falsches Schema (`http://` statt `https://`) 403, ohne Origin (Programme ohne Browser) 101. Ein `POST` mit fremder Origin: 403.
+- **Login-Sperre:** Mit `SHIPIT_TRUSTED_PROXY_HEADER=X-Forwarded-For` sieht der Server die Adresse des **Clients**, nicht die des Proxys (in der Datenbank steht die Client-Adresse). Nach 10 Fehlversuchen kam 429. Gefälschte `X-Forwarded-For`-Werte, die ein Client mitschickt, umgingen die Sperre **nicht**: Caddy ersetzt die Kopfzeile von Clients, denen es nicht vertraut (Standardverhalten von Caddy, hier gemessen, nicht Teil des Servers).
+- Alle Migrationen (0001 bis 0003) laufen auf PostgreSQL 18.6 aus Ubuntu.
+
+**Nicht geprüft:** Zertifikate über öffentliches ACME (der Testname `chat.example.org` ist reserviert, dafür gibt es kein öffentliches Zertifikat), andere Proxys (nginx, Traefik), Betrieb im offenen Internet, Lastverhalten und Verbindungen länger als 70 Sekunden ohne Verkehr.
 
 ## Fehlerbehebung
 

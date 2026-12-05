@@ -1,0 +1,15 @@
+# Reverse-Proxy-Vorlage für shipit-connect (Caddy 2).
+# Ersetze chat.example.org durch die Adresse deines Servers. Sie muss mit SHIPIT_SERVER_NAME und
+# SHIPIT_PUBLIC_BASE_URL übereinstimmen. Siehe docs/manual/server/installation.md.
+#
+# Caddy holt das Zertifikat selbst (ACME), sobald der Name öffentlich erreichbar ist und die Ports
+# 80 und 443 offen sind. Dieser Teil ist in der Vorlage NICHT am echten Netz geprüft (siehe Handbuch).
+chat.example.org {
+	# Nur für Tests ohne öffentlichen Namen (so wurde der Testserver geprüft): eigene Zertifizierungsstelle von Caddy.
+	# tls internal
+	encode zstd gzip
+	# Der Echtzeit-Kanal (/api/v1/ws) läuft ohne Zusatz mit: Caddy leitet den HTTP-Upgrade selbst weiter,
+	# lässt die Kopfzeile Origin unverändert und trennt ruhige Verbindungen nicht.
+	# <shipitd-adresse> ist der Wert von SHIPIT_LISTEN (Adresse:Port), auf dem shipitd lauscht.
+	reverse_proxy <shipitd-adresse>
+}
