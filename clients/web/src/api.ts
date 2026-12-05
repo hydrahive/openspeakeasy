@@ -28,6 +28,32 @@ export interface Invite {
   expires_at: string;
 }
 
+/** Ereignis-Hülle (N2), wie sie der Server liefert. */
+export interface WireEvent {
+  event_id: string;
+  room_id: string;
+  seq: number;
+  sender: string;
+  device_id: string;
+  type: string;
+  content: Record<string, unknown>;
+  enc: string;
+  ts: number;
+  prev_hash: string;
+  sig: string;
+}
+
+export interface RoomInfo {
+  room_id: string;
+  name: string;
+  visibility: "community" | "private";
+  created_at: number;
+  last_seq: number;
+  member: boolean;
+  /** Fertige Antworten des Servers (rights.Can); der Client rechnet nie selbst. */
+  capabilities: { "room.read": boolean; "room.send": boolean; "room.manage": boolean };
+}
+
 export interface ServerConfig {
   server_name: string;
   public_base_url: string;
@@ -104,4 +130,11 @@ export const api = {
   createInvite: (p: { role: string; max_uses: number; days: number; note: string }) =>
     request<{ invite: Invite; link: string }>("POST", "/api/v1/invites", p),
   revokeInvite: (id: number) => request<void>("DELETE", `/api/v1/invites/${id}`),
+  rooms: () => request<{ rooms: RoomInfo[] }>("GET", "/api/v1/rooms"),
+  createRoom: (name: string, visibility: string) => request<{ room: RoomInfo }>("POST", "/api/v1/rooms", { name, visibility }),
+  /** Die jüngsten Ereignisse (before = 0) oder die davor. Aufsteigend sortiert. */
+  eventsBefore: (room: string, before: number, limit = 50) =>
+    request<{ events: WireEvent[]; last_seq: number }>("GET", `/api/v1/rooms/${encodeURIComponent(room)}/events?before=${before}&limit=${limit}`),
+  addMember: (room: string, username: string) => request<void>("PUT", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
+  removeMember: (room: string, username: string) => request<void>("DELETE", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
 };

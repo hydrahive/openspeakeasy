@@ -1,0 +1,573 @@
+// Package rooms verwaltet Räume, ihre Mitglieder und die Ereignisse darin (ADR 0004).
+//
+// Grundsätze:
+//   - Die Datenbank ist die einzige Quelle. seq wird in derselben Transaktion vergeben, die das
+//     Ereignis speichert, unter einer Zeilensperre des Raums: lückenlos, auch bei Abbruch.
+//   - Alle Entscheidungen über Erlaubnis trifft rights.Can.
+//   - Ereignisse werden nie verändert oder gelöscht.
+package rooms
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"shipit-connect/internal/db"
+	"shipit-connect/internal/events"
+	"shipit-connect/internal/ids"
+	"shipit-connect/internal/rights"
+)
+
+// Ereignistypen, die der Server in M1 kennt.
+const (
+	TypeRoomCreated = "room.created.v1"
+	TypeMessage     = "chat.message.v1"
+)
+
+// Grenzen.
+const (
+	MaxBodyBytes = 16 * 1024
+	MaxNameRunes = 64
+	MaxTxnLen    = 64
+)
+
+// Fehler, die der Aufrufer unterscheiden muss.
+var (
+	ErrNotFound = errors.New("Raum nicht gefunden")
+	ErrUnknown  = errors.New("Benutzer nicht gefunden")
+)
+
+// ErrForbidden meldet, dass rights.Can verweigert hat.
+type ErrForbidden struct{ Reason string }
+
+func (e ErrForbidden) Error() string { return "keine Berechtigung (" + e.Reason + ")" }
+
+// ErrInput beschreibt eine unzulässige Eingabe.
+type ErrInput struct{ Field, Code, Msg string }
+
+func (e ErrInput) Error() string { return e.Msg }
+
+// Room ist ein Raum.
+type Room struct {
+	RoomID     string
+	Name       string
+	Visibility string
+	CreatedAt  int64 // Millisekunden
+	LastSeq    int64
+	Member     bool // der Handelnde steht in der Mitgliederliste (nur für die Antwort des Dienstes gesetzt)
+	pk         int64
+}
+
+// Capabilities liefert dem Client die fertigen Antworten von rights.Can für diesen Raum.
+// Der Client rechnet nie selbst (Plan 4.4); er zeigt nur an, was hier steht.
+func Capabilities(a Actor, r Room) map[string]bool {
+	res := rights.Resource{Exists: true, Visibility: r.Visibility, IsMember: r.Member}
+	out := map[string]bool{}
+	for _, act := range []string{rights.RoomRead, rights.RoomSend, rights.RoomManage} {
+		out[act] = rights.Can(a.subject(), act, res).Allowed
+	}
+	return out
+}
+
+// Service ist die Schnittstelle zu Räumen und Ereignissen.
+type Service struct {
+	db     *db.DB
+	server string
+	pub    ed25519.PublicKey
+	priv   ed25519.PrivateKey
+	hub    *Hub
+}
+
+// New lädt den Signaturschlüssel des Servers oder erzeugt ihn beim ersten Start.
+func New(ctx context.Context, d *db.DB, serverName string) (*Service, error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	// Gleichzeitige Starts: Die erste Zeile gewinnt, alle lesen danach dieselbe.
+	if _, err := d.Pool.Exec(ctx, `INSERT INTO server_keys (id, public_key, private_key) VALUES (1, $1, $2) ON CONFLICT (id) DO NOTHING`, []byte(pub), []byte(priv)); err != nil {
+		return nil, fmt.Errorf("Server-Schlüssel anlegen: %w", err)
+	}
+	var p, k []byte
+	if err := d.Pool.QueryRow(ctx, `SELECT public_key, private_key FROM server_keys WHERE id = 1`).Scan(&p, &k); err != nil {
+		return nil, fmt.Errorf("Server-Schlüssel lesen: %w", err)
+	}
+	if len(p) != ed25519.PublicKeySize || len(k) != ed25519.PrivateKeySize {
+		return nil, errors.New("Server-Schlüssel in der Datenbank hat falsche Länge")
+	}
+	priv = ed25519.PrivateKey(k)
+	if !priv.Public().(ed25519.PublicKey).Equal(ed25519.PublicKey(p)) {
+		return nil, errors.New("Server-Schlüssel in der Datenbank ist in sich widersprüchlich")
+	}
+	return &Service{db: d, server: serverName, pub: ed25519.PublicKey(p), priv: priv, hub: NewHub()}, nil
+}
+
+// PublicKey ist der öffentliche Schlüssel, mit dem Ereignisse dieses Servers geprüft werden.
+func (s *Service) PublicKey() ed25519.PublicKey { return s.pub }
+
+// Hub liefert den Weckruf für neue Ereignisse.
+func (s *Service) Hub() *Hub { return s.hub }
+
+// Hub weckt wartende Verbindungen. Er trägt keine Daten: Wer geweckt wird, liest aus der Datenbank.
+// Ein verlorener Weckruf kostet deshalb höchstens Verzögerung, nie ein Ereignis.
+type Hub struct {
+	mu   sync.Mutex
+	subs map[chan struct{}]struct{}
+}
+
+// NewHub erzeugt einen Hub.
+func NewHub() *Hub { return &Hub{subs: map[chan struct{}]struct{}{}} }
+
+// Subscribe meldet einen Wartenden an. cancel muss aufgerufen werden.
+func (h *Hub) Subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	h.mu.Lock()
+	h.subs[ch] = struct{}{}
+	h.mu.Unlock()
+	return ch, func() {
+		h.mu.Lock()
+		delete(h.subs, ch)
+		h.mu.Unlock()
+	}
+}
+
+// Notify weckt alle Wartenden.
+func (h *Hub) Notify() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.subs {
+		select {
+		case ch <- struct{}{}:
+		default: // es ist schon ein Weckruf offen
+		}
+	}
+}
+
+// Actor ist, wer handelt (aus der Sitzung).
+type Actor struct {
+	UserID    int64
+	Username  string
+	Role      string
+	SessionID int64
+}
+
+func (a Actor) subject() rights.Subject { return rights.Subject{UserID: a.UserID, Role: a.Role} }
+
+func (s *Service) senderID(a Actor) string { return "@" + a.Username + ":" + s.server }
+
+// deviceID leitet eine Gerätekennung aus der Sitzung ab. Sie verrät keine laufende Nummer, weil der
+// geheime Schlüssel des Servers mit eingeht.
+func (s *Service) deviceID(sessionID int64) string {
+	h := sha256.New()
+	h.Write(s.priv.Seed())
+	fmt.Fprintf(h, "|device|%d", sessionID)
+	return "D" + hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+// ---- Eingaben ----
+
+func validateName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	n := utf8.RuneCountInString(name)
+	if n < 1 || n > MaxNameRunes {
+		return "", ErrInput{"name", "invalid_name", fmt.Sprintf("Der Raumname muss 1 bis %d Zeichen lang sein.", MaxNameRunes)}
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) || r == utf8.RuneError {
+			return "", ErrInput{"name", "invalid_name", "Der Raumname darf keine Steuerzeichen enthalten."}
+		}
+	}
+	return name, nil
+}
+
+func validTxn(t string) bool {
+	if t == "" || len(t) > MaxTxnLen {
+		return false
+	}
+	for _, c := range t {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// checkContent prüft Typ und Inhalt eines Ereignisses, das ein Client senden darf, und liefert die
+// kanonische Form des Inhalts. Unbekannte Typen und Felder sind verboten.
+func checkContent(typ string, raw json.RawMessage) (json.RawMessage, error) {
+	if typ != TypeMessage {
+		return nil, ErrInput{"type", "unknown_type", "Diesen Ereignistyp kann ein Client nicht senden."}
+	}
+	var m struct {
+		Body *string `json:"body"`
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil || m.Body == nil {
+		return nil, ErrInput{"content", "invalid_content", "Eine Nachricht braucht genau das Feld body (Text)."}
+	}
+	if strings.TrimSpace(*m.Body) == "" {
+		return nil, ErrInput{"content", "empty_body", "Die Nachricht ist leer."}
+	}
+	if len(*m.Body) > MaxBodyBytes {
+		return nil, ErrInput{"content", "body_too_long", fmt.Sprintf("Die Nachricht ist länger als %d Bytes.", MaxBodyBytes)}
+	}
+	c, err := events.Canonical(raw)
+	if err != nil {
+		return nil, ErrInput{"content", "invalid_content", "Der Inhalt enthält Zeichen oder Zahlen, die nicht erlaubt sind."}
+	}
+	return c, nil
+}
+
+// ---- Räume ----
+
+// CreateRoom legt einen Raum an. Das Ereignis room.created.v1 ist seq 1.
+func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility string) (Room, error) {
+	if d := rights.Can(a.subject(), rights.RoomCreate, rights.Resource{}); !d.Allowed {
+		return Room{}, ErrForbidden{d.Reason}
+	}
+	name, err := validateName(name)
+	if err != nil {
+		return Room{}, err
+	}
+	if visibility != rights.VisCommunity && visibility != rights.VisPrivate {
+		return Room{}, ErrInput{"visibility", "invalid_visibility", "Die Sichtbarkeit muss community oder private sein."}
+	}
+	rid, err := ids.NewRoom(s.server)
+	if err != nil {
+		return Room{}, err
+	}
+	var r Room
+	err = pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
+		r = Room{RoomID: rid.String(), Name: name, Visibility: visibility}
+		if err := tx.QueryRow(ctx, `INSERT INTO rooms (room_id, name, visibility, created_by) VALUES ($1,$2,$3,$4)
+			RETURNING id, (extract(epoch from created_at)*1000)::bigint`, r.RoomID, name, visibility, a.UserID).Scan(&r.pk, &r.CreatedAt); err != nil {
+			return err
+		}
+		if visibility == rights.VisPrivate {
+			// Wer einen privaten Raum anlegt, ist Mitglied; sonst könnte er ihn selbst nicht sehen.
+			if _, err := tx.Exec(ctx, `INSERT INTO room_members (room_pk, user_id) VALUES ($1,$2)`, r.pk, a.UserID); err != nil {
+				return err
+			}
+		}
+		content, _ := json.Marshal(map[string]string{"name": name, "visibility": visibility})
+		canon, err := events.Canonical(content)
+		if err != nil {
+			return err
+		}
+		_, err = s.appendTx(ctx, tx, &r, a, TypeRoomCreated, canon, "")
+		return err
+	})
+	if err != nil {
+		return Room{}, err
+	}
+	s.hub.Notify()
+	return r, nil
+}
+
+// roomLookup liest einen Raum samt Mitgliedschaft. forUpdate sperrt die Raumzeile.
+func (s *Service) roomLookup(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, roomID string, userID int64, forUpdate bool) (Room, bool, error) {
+	var r Room
+	sql := `SELECT id, room_id, name, visibility, (extract(epoch from created_at)*1000)::bigint, last_seq,
+	        EXISTS (SELECT 1 FROM room_members m WHERE m.room_pk = rooms.id AND m.user_id = $2)
+	        FROM rooms WHERE room_id = $1`
+	if forUpdate {
+		sql += ` FOR UPDATE`
+	}
+	var member bool
+	err := q.QueryRow(ctx, sql, roomID, userID).Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.CreatedAt, &r.LastSeq, &member)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Room{}, false, ErrNotFound
+	}
+	return r, member, err
+}
+
+// Get liefert einen Raum, wenn der Handelnde ihn lesen darf.
+func (s *Service) Get(ctx context.Context, a Actor, roomID string) (Room, error) {
+	r, member, err := s.roomLookup(ctx, s.db.Pool, roomID, a.UserID, false)
+	if err != nil {
+		return Room{}, err
+	}
+	if d := rights.Can(a.subject(), rights.RoomRead, resource(r, member)); !d.Allowed {
+		return Room{}, ErrForbidden{d.Reason}
+	}
+	r.Member = member
+	return r, nil
+}
+
+func resource(r Room, member bool) rights.Resource {
+	return rights.Resource{Exists: true, Visibility: r.Visibility, IsMember: member}
+}
+
+// List liefert die Räume, die der Handelnde lesen darf. Die Entscheidung trifft allein rights.Can;
+// die Abfrage liefert nur die Tatsachen (Sichtbarkeit, Mitgliedschaft). Bei sehr vielen Räumen
+// wäre ein Filter in der Datenbank schneller; für eine Community genügt dies und es gibt nur eine Regel.
+func (s *Service) List(ctx context.Context, a Actor) ([]Room, error) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT id, room_id, name, visibility, (extract(epoch from created_at)*1000)::bigint, last_seq,
+		       EXISTS (SELECT 1 FROM room_members m WHERE m.room_pk = rooms.id AND m.user_id = $1)
+		FROM rooms ORDER BY id`, a.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Room
+	for rows.Next() {
+		var r Room
+		var member bool
+		if err := rows.Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.CreatedAt, &r.LastSeq, &member); err != nil {
+			return nil, err
+		}
+		if rights.Can(a.subject(), rights.RoomRead, resource(r, member)).Allowed {
+			r.Member = member
+			out = append(out, r)
+		}
+	}
+	return out, rows.Err()
+}
+
+// AddMember trägt ein Konto in die Mitgliederliste eines privaten Raums ein.
+func (s *Service) AddMember(ctx context.Context, a Actor, roomID, username string) error {
+	return s.changeMember(ctx, a, roomID, username, true)
+}
+
+// RemoveMember entfernt ein Konto aus der Mitgliederliste eines privaten Raums.
+func (s *Service) RemoveMember(ctx context.Context, a Actor, roomID, username string) error {
+	return s.changeMember(ctx, a, roomID, username, false)
+}
+
+func (s *Service) changeMember(ctx context.Context, a Actor, roomID, username string, add bool) error {
+	r, member, err := s.roomLookup(ctx, s.db.Pool, roomID, a.UserID, false)
+	if errors.Is(err, ErrNotFound) {
+		// Wer nicht verwalten darf, bekommt auch bei einem fremden Raum 403 und lernt nichts über seine Existenz.
+		if d := rights.Can(a.subject(), rights.RoomManage, rights.Resource{}); d.Reason == "owner_only" {
+			return ErrForbidden{d.Reason}
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if d := rights.Can(a.subject(), rights.RoomManage, resource(r, member)); !d.Allowed {
+		return ErrForbidden{d.Reason}
+	}
+	if r.Visibility != rights.VisPrivate {
+		return ErrInput{"room", "not_private", "Nur private Räume haben eine Mitgliederliste."}
+	}
+	var uid int64
+	err = s.db.Pool.QueryRow(ctx, `SELECT id FROM users WHERE username = $1 AND disabled_at IS NULL`, strings.ToLower(strings.TrimSpace(username))).Scan(&uid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnknown
+	}
+	if err != nil {
+		return err
+	}
+	if add {
+		_, err = s.db.Pool.Exec(ctx, `INSERT INTO room_members (room_pk, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, r.pk, uid)
+	} else {
+		_, err = s.db.Pool.Exec(ctx, `DELETE FROM room_members WHERE room_pk = $1 AND user_id = $2`, r.pk, uid)
+	}
+	if err == nil {
+		s.hub.Notify() // offene Verbindungen prüfen ihre Rechte neu
+	}
+	return err
+}
+
+// ---- Ereignisse ----
+
+// Appended ist das Ergebnis von Send.
+type Appended struct {
+	Event     events.Event
+	Duplicate bool // dieselbe txn_id war schon verarbeitet; das Ereignis ist das ursprüngliche
+}
+
+// Send schreibt eine Nachricht in einen Raum. Dieselbe txn_id desselben Kontos im selben Raum
+// erzeugt genau ein Ereignis (T12). Eine txn_id ist Pflicht.
+func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content json.RawMessage, txn string) (Appended, error) {
+	if !validTxn(txn) {
+		return Appended{}, ErrInput{"txn_id", "invalid_txn_id", "Die txn_id ist Pflicht: 1 bis 64 Zeichen aus a–z, A–Z, 0–9, _ und -."}
+	}
+	canon, err := checkContent(typ, content)
+	if err != nil {
+		return Appended{}, err
+	}
+	var out Appended
+	err = pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
+		r, member, err := s.roomLookup(ctx, tx, roomID, a.UserID, true)
+		if err != nil {
+			return err
+		}
+		if d := rights.Can(a.subject(), rights.RoomSend, resource(r, member)); !d.Allowed {
+			return ErrForbidden{d.Reason}
+		}
+		// Wiederholung? Der Raum ist gesperrt, es kann also kein Zweiter dazwischenkommen.
+		if old, found, err := s.byTxn(ctx, tx, r, a.UserID, txn); err != nil {
+			return err
+		} else if found {
+			oldCanon, cerr := events.Canonical(old.Content)
+			if cerr != nil || old.Type != typ || string(oldCanon) != string(canon) {
+				return ErrInput{"txn_id", "txn_conflict", "Diese txn_id wurde schon für andere Inhalte verwendet."}
+			}
+			out = Appended{Event: old, Duplicate: true}
+			return nil
+		}
+		ev, err := s.appendTx(ctx, tx, &r, a, typ, canon, txn)
+		out = Appended{Event: ev}
+		return err
+	})
+	if err != nil {
+		return Appended{}, err
+	}
+	if !out.Duplicate {
+		s.hub.Notify()
+	}
+	return out, nil
+}
+
+// appendTx hängt ein Ereignis an. Die Raumzeile muss in tx gesperrt sein (oder neu angelegt).
+func (s *Service) appendTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, typ string, canon json.RawMessage, txn string) (events.Event, error) {
+	var prev string
+	var last int64
+	if err := tx.QueryRow(ctx, `SELECT last_seq, last_event_id FROM rooms WHERE id = $1`, r.pk).Scan(&last, &prev); err != nil {
+		return events.Event{}, err
+	}
+	var ts int64
+	if err := tx.QueryRow(ctx, `SELECT (extract(epoch from clock_timestamp())*1000)::bigint`).Scan(&ts); err != nil {
+		return events.Event{}, err
+	}
+	ev := events.Event{
+		RoomID: r.RoomID, Seq: last + 1, Sender: s.senderID(a), DeviceID: s.deviceID(a.SessionID), Type: typ,
+		Content: canon, Enc: events.EncClear, TS: ts, PrevHash: prev,
+	}
+	if err := ev.Seal(s.priv); err != nil {
+		return events.Event{}, err
+	}
+	var txnArg any
+	if txn != "" {
+		txnArg = txn
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO events (room_pk, seq, event_id, sender_id, sender, device_id, type, content, enc, ts_ms, prev_hash, sig, txn_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		r.pk, ev.Seq, ev.EventID, a.UserID, ev.Sender, ev.DeviceID, ev.Type, string(ev.Content), ev.Enc, ev.TS, ev.PrevHash, ev.Sig, txnArg); err != nil {
+		return events.Event{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE rooms SET last_seq = $2, last_event_id = $3 WHERE id = $1`, r.pk, ev.Seq, ev.EventID); err != nil {
+		return events.Event{}, err
+	}
+	r.LastSeq = ev.Seq
+	return ev, nil
+}
+
+const eventCols = `e.seq, e.event_id, e.sender, e.device_id, e.type, e.content, e.enc, e.ts_ms, e.prev_hash, e.sig`
+
+func scanEvent(row pgx.Row, roomID string) (events.Event, error) {
+	var ev events.Event
+	var content string
+	if err := row.Scan(&ev.Seq, &ev.EventID, &ev.Sender, &ev.DeviceID, &ev.Type, &content, &ev.Enc, &ev.TS, &ev.PrevHash, &ev.Sig); err != nil {
+		return events.Event{}, err
+	}
+	ev.RoomID = roomID
+	ev.Content = json.RawMessage(content)
+	return ev, nil
+}
+
+func (s *Service) byTxn(ctx context.Context, tx pgx.Tx, r Room, userID int64, txn string) (events.Event, bool, error) {
+	ev, err := scanEvent(tx.QueryRow(ctx, `SELECT `+eventCols+` FROM events e WHERE e.room_pk = $1 AND e.sender_id = $2 AND e.txn_id = $3`, r.pk, userID, txn), r.RoomID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return events.Event{}, false, nil
+	}
+	return ev, err == nil, err
+}
+
+// Events liefert höchstens limit Ereignisse mit seq > after, aufsteigend. Der Handelnde muss lesen dürfen.
+func (s *Service) Events(ctx context.Context, a Actor, roomID string, after int64, limit int) ([]events.Event, Room, error) {
+	r, err := s.Get(ctx, a, roomID)
+	if err != nil {
+		return nil, Room{}, err
+	}
+	evs, err := s.eventsAfter(ctx, r, after, limit)
+	return evs, r, err
+}
+
+// EventsBefore liefert die letzten limit Ereignisse mit seq < before (before = 0: die jüngsten),
+// aufsteigend sortiert. Damit lädt der Client den Verlauf rückwärts nach.
+func (s *Service) EventsBefore(ctx context.Context, a Actor, roomID string, before int64, limit int) ([]events.Event, Room, error) {
+	r, err := s.Get(ctx, a, roomID)
+	if err != nil {
+		return nil, Room{}, err
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	if before <= 0 {
+		before = r.LastSeq + 1
+	}
+	rows, err := s.db.Pool.Query(ctx, `SELECT `+eventCols+` FROM events e WHERE e.room_pk = $1 AND e.seq < $2 ORDER BY e.seq DESC LIMIT $3`, r.pk, before, limit)
+	if err != nil {
+		return nil, Room{}, err
+	}
+	defer rows.Close()
+	var out []events.Event
+	for rows.Next() {
+		ev, err := scanEvent(rows, r.RoomID)
+		if err != nil {
+			return nil, Room{}, err
+		}
+		out = append(out, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, Room{}, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, r, nil
+}
+
+func (s *Service) eventsAfter(ctx context.Context, r Room, after int64, limit int) ([]events.Event, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	rows, err := s.db.Pool.Query(ctx, `SELECT `+eventCols+` FROM events e WHERE e.room_pk = $1 AND e.seq > $2 ORDER BY e.seq LIMIT $3`, r.pk, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []events.Event
+	for rows.Next() {
+		ev, err := scanEvent(rows, r.RoomID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+// EventsAfter ist für den Echtzeit-Kanal: wie Events, aber für einen schon geprüften Raum.
+func (s *Service) EventsAfter(ctx context.Context, r Room, after int64, limit int) ([]events.Event, error) {
+	return s.eventsAfter(ctx, r, after, limit)
+}
+
+// LastSeq liest die aktuelle letzte seq eines Raums (frisch aus der Datenbank).
+func (s *Service) LastSeq(ctx context.Context, roomID string) (int64, error) {
+	var n int64
+	err := s.db.Pool.QueryRow(ctx, `SELECT last_seq FROM rooms WHERE room_id = $1`, roomID).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return n, err
+}

@@ -1,0 +1,256 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"shipit-connect/internal/accounts"
+)
+
+// Die Schemas unter protocol/schemas sind der Vertrag mit Clients, Bots und später anderen Servern.
+// Dieser Test prüft sie gegen echte Nachrichten des laufenden Servers und gegen absichtlich falsche.
+
+const schemaBase = "https://schemas.invalid/shipit/"
+
+func loadSchemas(t *testing.T) *jsonschema.Compiler {
+	t.Helper()
+	dir := filepath.Join("..", "..", "protocol", "schemas")
+	files, err := filepath.Glob(filepath.Join(dir, "*.schema.json"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("keine Schemas in %s: %v", dir, err)
+	}
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if err := c.AddResource(schemaBase+filepath.Base(f), doc); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	return c
+}
+
+type validator struct {
+	t *testing.T
+	c *jsonschema.Compiler
+}
+
+func (v validator) schema(name string) *jsonschema.Schema {
+	v.t.Helper()
+	s, err := v.c.Compile(schemaBase + name)
+	if err != nil {
+		v.t.Fatalf("Schema %s lässt sich nicht übersetzen: %v", name, err)
+	}
+	return s
+}
+
+func (v validator) check(name string, doc []byte) error {
+	v.t.Helper()
+	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(doc))
+	if err != nil {
+		v.t.Fatalf("kein JSON: %s", doc)
+	}
+	return v.schema(name).Validate(inst)
+}
+
+func (v validator) mustPass(name string, doc []byte) {
+	v.t.Helper()
+	if err := v.check(name, doc); err != nil {
+		v.t.Errorf("%s müsste %s akzeptieren:\n%s\n%v", name, doc, doc, err)
+	}
+}
+
+func (v validator) mustFail(why, name string, doc []byte) {
+	v.t.Helper()
+	if v.check(name, doc) == nil {
+		v.t.Errorf("%s: %s müsste abgelehnt werden (%s): %s", name, why, why, doc)
+	}
+}
+
+func TestEverySchemaCompiles(t *testing.T) {
+	c := loadSchemas(t)
+	files, _ := filepath.Glob(filepath.Join("..", "..", "protocol", "schemas", "*.schema.json"))
+	for _, f := range files {
+		if _, err := c.Compile(schemaBase + filepath.Base(f)); err != nil {
+			t.Errorf("%s: %v", filepath.Base(f), err)
+		}
+	}
+}
+
+// Alles, was der Server in einer echten Sitzung sendet und empfängt, muss zu den Schemas passen.
+func TestRealTrafficMatchesSchemas(t *testing.T) {
+	v := validator{t, loadSchemas(t)}
+	e := newWSEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	room := e.createRoom(owner, "Allgemein", "community")
+	priv := e.createRoom(owner, "Geheim", "private")
+
+	// Antworten der HTTP-Schnittstelle
+	body := e.do("GET", "/api/v1/rooms/"+room+"/events", nil, owner).Body.Bytes()
+	var page struct {
+		Events []json.RawMessage `json:"events"`
+	}
+	_ = json.Unmarshal(body, &page)
+	if len(page.Events) != 1 {
+		t.Fatalf("erwartet 1 Ereignis: %s", body)
+	}
+	v.mustPass("event.v1.schema.json", page.Events[0])
+	var first struct {
+		Content json.RawMessage `json:"content"`
+	}
+	_ = json.Unmarshal(page.Events[0], &first)
+	v.mustPass("content-room-created.v1.schema.json", first.Content)
+
+	// Kanal: Wir führen eine Sitzung und prüfen jede Nachricht beider Richtungen
+	c := e.open(anna)
+	sendRaw := func(m map[string]any) {
+		m["v"] = 1
+		b, _ := json.Marshal(m)
+		v.mustPass("ws.client.v1.schema.json", b)
+		c.send(m)
+	}
+	readRaw := func(d time.Duration) map[string]any {
+		m := c.next(d)
+		v.mustPass("ws.server.v1.schema.json", mustJSON(m))
+		return m
+	}
+	sendRaw(map[string]any{"type": "ping", "id": "p"})
+	readRaw(time.Second)
+	sendRaw(map[string]any{"type": "subscribe", "id": "s", "room_id": room, "since": 0})
+	types := map[string]bool{}
+	for {
+		m := readRaw(2 * time.Second)
+		types[m["type"].(string)] = true
+		if m["type"] == "synced" {
+			break
+		}
+	}
+	for _, want := range []string{"ack", "event", "synced"} {
+		if !types[want] {
+			t.Errorf("in der Sitzung kam keine Nachricht %q vor", want)
+		}
+	}
+	sendRaw(map[string]any{"type": "send", "id": "m", "room_id": room, "event_type": "chat.message.v1", "content": map[string]any{"body": "Hallo"}, "txn_id": "t1"})
+	got := map[string]bool{}
+	for len(got) < 2 {
+		m := readRaw(2 * time.Second)
+		got[m["type"].(string)] = true
+		if m["type"] == "event" {
+			ev := m["event"].(map[string]any)
+			v.mustPass("content-chat-message.v1.schema.json", mustJSON(ev["content"]))
+		}
+	}
+	sendRaw(map[string]any{"type": "send", "id": "d", "room_id": room, "event_type": "chat.message.v1", "content": map[string]any{"body": "Hallo"}, "txn_id": "t1"})
+	for {
+		m := readRaw(2 * time.Second)
+		if m["type"] == "ack" {
+			if m["duplicate"] != true {
+				t.Errorf("Wiederholung: %v", m)
+			}
+			break
+		}
+	}
+	// Fehler
+	sendRaw(map[string]any{"type": "subscribe", "id": "x", "room_id": priv, "since": 0})
+	if m := readRaw(2 * time.Second); m["type"] != "error" {
+		t.Errorf("erwartet error: %v", m)
+	}
+	sendRaw(map[string]any{"type": "subscribe", "id": "y", "room_id": room, "since": 999})
+	if m := readRaw(2 * time.Second); m["type"] != "since_ahead" {
+		t.Errorf("erwartet since_ahead: %v", m)
+	}
+	sendRaw(map[string]any{"type": "unsubscribe", "id": "u", "room_id": room})
+	readRaw(2 * time.Second)
+	// "ready" und "unsubscribed" (Entzug) werden an anderer Stelle erzeugt
+	d, _, _ := e.dial(anna, base)
+	ready := d.next(2 * time.Second)
+	v.mustPass("ws.server.v1.schema.json", mustJSON(ready))
+	e.do("PUT", "/api/v1/rooms/"+priv+"/members/anna", nil, owner)
+	d.send(map[string]any{"type": "subscribe", "id": "s", "room_id": priv, "since": 0})
+	d.until("synced", 2*time.Second)
+	e.do("DELETE", "/api/v1/rooms/"+priv+"/members/anna", nil, owner)
+	un, _ := d.until("unsubscribed", 3*time.Second)
+	v.mustPass("ws.server.v1.schema.json", mustJSON(un))
+}
+
+// Gegenproben: Das Schema muss Falsches wirklich ablehnen, sonst prüft es nichts.
+func TestSchemasRejectBadMessages(t *testing.T) {
+	v := validator{t, loadSchemas(t)}
+	goodEvent := map[string]any{
+		"event_id": "$RDcq23LWXF7kgFSltAFlAeD0RPDuKcicaKtsIiYs9yI", "room_id": "!abc:a.example.org", "seq": 2,
+		"sender": "@anna:a.example.org", "device_id": "D0123456789abcdef", "type": "chat.message.v1",
+		"content": map[string]any{"body": "x"}, "enc": "clear", "ts": 1700000000000,
+		"prev_hash": "$RDcq23LWXF7kgFSltAFlAeD0RPDuKcicaKtsIiYs9yI", "sig": strings.Repeat("A", 86),
+	}
+	v.mustPass("event.v1.schema.json", mustJSON(goodEvent))
+
+	mutate := func(f func(map[string]any)) []byte {
+		m := map[string]any{}
+		for k, val := range goodEvent {
+			m[k] = val
+		}
+		f(m)
+		return mustJSON(m)
+	}
+	v.mustFail("enc verschlüsselt (erst mit M2)", "event.v1.schema.json", mutate(func(m map[string]any) { m["enc"] = "mls" }))
+	v.mustFail("seq 0", "event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 0 }))
+	v.mustFail("seq Kommazahl", "event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 1.5 }))
+	v.mustFail("seq zu groß", "event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 9007199254740992 }))
+	v.mustFail("event_id ohne $", "event.v1.schema.json", mutate(func(m map[string]any) { m["event_id"] = "RDcq23LWXF7kgFSltAFlAeD0RPDuKcicaKtsIiYs9yI" }))
+	v.mustFail("event_id zu kurz", "event.v1.schema.json", mutate(func(m map[string]any) { m["event_id"] = "$abc" }))
+	v.mustFail("sig zu kurz", "event.v1.schema.json", mutate(func(m map[string]any) { m["sig"] = "abc" }))
+	v.mustFail("Raumkennung ohne !", "event.v1.schema.json", mutate(func(m map[string]any) { m["room_id"] = "abc:a.example.org" }))
+	v.mustFail("Absender ohne @", "event.v1.schema.json", mutate(func(m map[string]any) { m["sender"] = "anna:a.example.org" }))
+	v.mustFail("Typ ohne Version", "event.v1.schema.json", mutate(func(m map[string]any) { m["type"] = "chat.message" }))
+	v.mustFail("device_id falsch", "event.v1.schema.json", mutate(func(m map[string]any) { m["device_id"] = "D1" }))
+	v.mustFail("content kein Objekt", "event.v1.schema.json", mutate(func(m map[string]any) { m["content"] = "text" }))
+	v.mustFail("fehlendes Feld sig", "event.v1.schema.json", mutate(func(m map[string]any) { delete(m, "sig") }))
+	v.mustFail("zusätzliches Feld", "event.v1.schema.json", mutate(func(m map[string]any) { m["extra"] = 1 }))
+	v.mustFail("seq 1 mit prev_hash", "event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 1 }))
+	v.mustFail("seq 2 ohne prev_hash", "event.v1.schema.json", mutate(func(m map[string]any) { m["prev_hash"] = "" }))
+	v.mustPass("event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 1; m["prev_hash"] = "" }))
+
+	v.mustFail("body fehlt", "content-chat-message.v1.schema.json", []byte(`{}`))
+	v.mustFail("body leer", "content-chat-message.v1.schema.json", []byte(`{"body":""}`))
+	v.mustFail("body Zahl", "content-chat-message.v1.schema.json", []byte(`{"body":5}`))
+	v.mustFail("zusätzliches Feld in der Nachricht", "content-chat-message.v1.schema.json", []byte(`{"body":"x","html":"<b>"}`))
+	v.mustFail("Raum ohne Namen", "content-room-created.v1.schema.json", []byte(`{"visibility":"private"}`))
+	v.mustFail("Raum mit falscher Sichtbarkeit", "content-room-created.v1.schema.json", []byte(`{"name":"x","visibility":"geheim"}`))
+
+	// Client → Server
+	c := "ws.client.v1.schema.json"
+	v.mustPass(c, []byte(`{"v":1,"type":"ping"}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"ping","id":"a"}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"subscribe","room_id":"!a:b.example.org","since":0}`))
+	v.mustFail("falsche Version", c, []byte(`{"v":2,"type":"ping"}`))
+	v.mustFail("Version fehlt", c, []byte(`{"type":"ping"}`))
+	v.mustFail("unbekannte Art", c, []byte(`{"v":1,"type":"fly"}`))
+	v.mustFail("ping mit fremdem Feld", c, []byte(`{"v":1,"type":"ping","x":1}`))
+	v.mustFail("subscribe ohne since", c, []byte(`{"v":1,"type":"subscribe","room_id":"!a:b.example.org"}`))
+	v.mustFail("since negativ", c, []byte(`{"v":1,"type":"subscribe","room_id":"!a:b.example.org","since":-1}`))
+	v.mustFail("send ohne txn_id", c, []byte(`{"v":1,"type":"send","room_id":"!a:b.example.org","event_type":"chat.message.v1","content":{}}`))
+	v.mustFail("txn_id mit Leerzeichen", c, []byte(`{"v":1,"type":"send","room_id":"!a:b.example.org","event_type":"chat.message.v1","content":{},"txn_id":"a b"}`))
+	v.mustFail("id zu lang", c, []byte(`{"v":1,"type":"ping","id":"`+strings.Repeat("a", 65)+`"}`))
+
+	// Server → Client
+	s := "ws.server.v1.schema.json"
+	v.mustFail("event ohne Hülle", s, []byte(`{"v":1,"type":"event","room_id":"!a:b.example.org","event":{}}`))
+	v.mustFail("error ohne Code", s, []byte(`{"v":1,"type":"error","message":"x"}`))
+	v.mustFail("synced mit fremdem Feld", s, []byte(`{"v":1,"type":"synced","room_id":"!a:b.example.org","seq":1,"x":1}`))
+	v.mustFail("unbekannte Art", s, []byte(`{"v":1,"type":"hello"}`))
+}

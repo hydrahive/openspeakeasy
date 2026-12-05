@@ -11,7 +11,7 @@ vorlage: client
 
 Der Web-Client läuft im Browser und wird vom Server selbst ausgeliefert. Es gibt keinen zentralen Server: Jeder Betreiber liefert den Client von seiner eigenen Adresse aus, und der Client spricht immer nur mit dem Server, von dem er geladen wurde.
 
-> **Umfang heute (M1, Scheibe 1):** Du kannst ein Konto anlegen, dich anmelden, deine Geräte verwalten, dein Passwort ändern und (als Besitzer) Einladungen erstellen. **Kanäle, Nachrichten, Anrufe, Bildschirmfreigabe und Editor gibt es noch nicht.** Sie sind weiter unten ausdrücklich als *geplant* gekennzeichnet.
+> **Umfang heute (M1, Scheiben 1 und 2):** Du kannst ein Konto anlegen, dich anmelden, deine Geräte verwalten, dein Passwort ändern, Räume sehen, **Textnachrichten schreiben und in Echtzeit lesen** und (als Besitzer) Einladungen erstellen und Räume anlegen. **Threads, Codeblöcke, Bearbeiten und Löschen, Direktnachrichten, Anhänge, Anwesenheit, Anrufe, Bildschirmfreigabe und Editor gibt es noch nicht.** Sie sind weiter unten ausdrücklich als *geplant* gekennzeichnet.
 
 ## Voraussetzungen
 
@@ -46,7 +46,22 @@ Nach **10 Fehlversuchen innerhalb von 10 Minuten** (je Benutzername und je Adres
 
 ## Bedienung
 
-Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für Besitzer, **Einladungen**.
+Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für Besitzer, **Einladungen**. Die Startseite zeigt die **Räume**, die du sehen darfst.
+
+### Räume und Nachrichten
+
+**Räume** sind entweder *offen* (jedes Konto auf diesem Server darf lesen und schreiben) oder *privat* (nur eingetragene Mitglieder). Die Startseite listet alle offenen Räume und deine privaten. Ein Klick öffnet den Raum.
+
+- **Schreiben:** Text ins Feld „Nachricht“ eingeben. **Enter** sendet, **Umschalt+Enter** macht eine neue Zeile. Zeilenumbrüche und Einrückungen bleiben erhalten. Eine Nachricht darf höchstens 16 384 Bytes lang sein und nicht leer sein.
+- **Lesen:** Neue Nachrichten erscheinen in allen offenen Fenstern sofort, ohne dass du neu laden musst. Beim Öffnen siehst du die jüngsten 50 Nachrichten; **Ältere Nachrichten laden** holt die davor, bis zum Anfang des Raums.
+- **Anzeige:** Nachrichten werden **immer als Text** gezeigt. HTML und Skripte darin werden nie ausgeführt (Browser-Test mit `<script>` und `<img onerror>`).
+- **Verbindung:** Reißt die Verbindung ab, zeigt der Raum „Keine Verbindung, wird erneut versucht“ und verbindet sich selbstständig neu (nach 1 s, dann 2 s, 4 s … höchstens 15 s Wartezeit). Danach werden verpasste Nachrichten nachgeholt, ohne Lücke und ohne Doppelte.
+- **Nicht gesendet:** Scheitert das Senden, bleibt die Nachricht grau markiert mit „Erneut senden“. Sie geht mit derselben Kennung hinaus: Kam die erste Sendung doch an, entsteht trotzdem nur **eine** Nachricht.
+- **Hinweis:** Über jedem Raum steht, dass die Nachrichten **nicht Ende-zu-Ende verschlüsselt** sind und der Betreiber sie technisch lesen kann.
+
+### Räume anlegen und Mitglieder verwalten (nur Besitzer)
+
+Auf der Startseite legst du mit **Raum anlegen** einen Raum an (Name 1 bis 64 Zeichen, offen oder privat). Wer einen privaten Raum anlegt, ist dessen Mitglied. In einem privaten Raum steht **Mitglieder verwalten**: Benutzername eingeben und **Hinzufügen** oder **Entfernen**. Das wirkt sofort: Ein entfernter Nutzer verliert in seinem offenen Fenster den Zugriff und bekommt nichts Neues mehr. **Ein Besitzer ist nicht automatisch Mitglied privater Räume**, die er nicht selbst angelegt hat; er muss sich eintragen, um dort zu lesen.
 
 ### Geräte ansehen und abmelden
 
@@ -69,7 +84,7 @@ Unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, *
 
 ### Noch nicht gebaut (geplant)
 
-Direktnachrichten, Kanäle, Threads und Codeblöcke (M1, folgende Scheiben); privates Sprachgespräch (M1); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
+Threads, Codeblöcke und Diff-Darstellung, Bearbeiten und Löschen, Erwähnungen, Ungelesen-Zähler, Direktnachrichten, Anhänge und Anwesenheit (M1, folgende Scheiben); privates Sprachgespräch (M1); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
 
 ## Einstellungen
 
@@ -79,7 +94,7 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 
 - **Nicht Ende-zu-Ende verschlüsselt:** Die Fußzeile jeder Seite sagt es: Der Betreiber dieses Servers kann Inhalte technisch lesen. Ende-zu-Ende folgt mit M2. Im Browser vertraust du außerdem dem Betreiber, dass er ehrlichen Client-Code ausliefert.
 - **Anmeldung:** Der Browser bekommt ein Cookie, das für Skripte der Seite **nicht lesbar** ist (`HttpOnly`, im Test geprüft: `document.cookie` ist leer), nur über `https` gesendet wird und nicht an fremde Seiten mitgeschickt wird (`SameSite=Strict`). Es gilt standardmäßig 30 Tage (`SHIPIT_SESSION_DAYS`).
-- **Was der Server speichert:** dein Passwort nur als Argon2id-Hash, Anmelde- und Einladungscodes nur als SHA-256-Hash. Ein Abzug der Datenbank enthält keine nutzbaren Codes. Zu jedem Gerät speichert er einen Namen wie „Chrome auf Linux“ (aus der Browserkennung geraten) und die Zeiten.
+- **Was der Server speichert:** dein Passwort nur als Argon2id-Hash, Anmelde- und Einladungscodes nur als SHA-256-Hash. Ein Abzug der Datenbank enthält keine nutzbaren Codes. **Nachrichten stehen im Klartext in der Datenbank** und werden nie gelöscht (Löschen kommt als eigenes Ereignis). Jede Nachricht trägt die Signatur des Servers; sie macht nachträgliche Änderungen an gespeicherten Nachrichten sichtbar (Näheres im [Protokoll](../konzepte/protokoll.md)). Zu jedem Gerät speichert er einen Namen wie „Chrome auf Linux“ (aus der Browserkennung geraten) und die Zeiten.
 - **Schutz der Seite:** Der Server sendet strenge Sicherheits-Kopfzeilen (u. a. Content-Security-Policy ohne eingebettete Skripte, keine Einbettung in fremde Seiten). Im Browser-Test gab es keine Verstöße.
 - **Berechtigungen des Browsers:** In dieser Version verlangt der Client weder Mikrofon, Kamera noch Bildschirm.
 
@@ -94,11 +109,18 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 | Nach dem Öffnen des Links erscheint die Anmeldeseite statt „Konto anlegen“ | Der Teil ab `#` fehlt; ohne ihn öffnet der Server seine Startseite (laut Quelltext die Anmeldeseite, nicht eigens getestet) | Den ganzen Link inklusive `#/einladung/…` verwenden |
 | Du wirst plötzlich abgemeldet | Gerät von dir oder vom Betreiber abgemeldet, Passwort geändert oder Gültigkeit abgelaufen | Neu anmelden |
 | „Kein Zugriff“ | Die Seite ist nur für Besitzer | Einen Besitzer um Hilfe bitten |
+| „Raum nicht verfügbar“ | Den Raum gibt es nicht, oder er ist privat und du bist kein Mitglied | Einen Besitzer bitten, dich einzutragen |
+| „Keine Verbindung, wird erneut versucht“ | Verbindung zum Server unterbrochen | Warten; der Client verbindet sich selbst neu. Bleibt es, Netzwerk und Server prüfen |
+| „Du bist in diesem Raum nicht mehr Mitglied.“ | Ein Besitzer hat dich entfernt | Einen Besitzer fragen |
+| „Nicht gesendet: …“ | Der Server hat die Nachricht abgelehnt (z. B. fehlende Berechtigung) oder die Verbindung riss | „Erneut senden“ oder Text kopieren |
+| „Der Server hat weniger Verlauf als du“ | Der Server wurde aus einer älteren Sicherung wiederhergestellt | Seite neu laden |
 
 ## Bekannte Grenzen
 
 - **Chromium geprüft, andere Browser nicht.**
 - Der Browser kann **keine globalen Tastenkürzel** (Push-to-Talk bei fokussierter IDE braucht später den Desktop-Client) und **keine Fernsteuerung** (dafür braucht der freigebende Rechner den [Fernhilfe-Helfer](fernhilfe-helfer.md)). Mobile Browser können keinen Bildschirm teilen. Diese Grenzen stammen aus der Plattformrecherche des Plans und sind noch nicht an fertiger Software geprüft, weil es die Funktionen noch nicht gibt.
+- **Keine Begrenzung der Sendehäufigkeit:** Ein Konto kann beliebig schnell Nachrichten senden. Das ist vor einem öffentlichen Betrieb zu ergänzen.
+- Nachrichten lassen sich **nicht bearbeiten oder löschen**.
 - Es gibt **keine Passwort-Wiederherstellung per E-Mail**, keine Zwei-Faktor-Anmeldung und keine Anmeldung ohne Einladung.
 - Der Gerätename wird aus der Browserkennung geraten und kann ungenau sein.
 

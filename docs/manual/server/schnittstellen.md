@@ -15,7 +15,7 @@ Alle Antworten sind JSON und werden nicht zwischengespeichert. Diese Liste entst
 |---|---|---|---|---|
 | GET | `/healthz` | keine | M1 | Lebenszeichen für Reverse-Proxy und Überwachung. Verrät keine Konfiguration. |
 | GET | `/config` | keine | M1 | Client-Konfiguration: Servername, öffentliche Adresse und Versionen. Hier holt jeder Client alles, was nicht im Build steht (keine Geheimnisse). |
-| GET | `/.well-known/shipit/server` | keine | M1 | Erkennungsdokument: Clients und später andere Server erfahren hier, wer hinter einem Servernamen steckt und wo er erreichbar ist. |
+| GET | `/.well-known/shipit/server` | keine | M1 | Erkennungsdokument: Clients und später andere Server erfahren hier, wer hinter einem Servernamen steckt, wo er erreichbar ist und mit welchem Schlüssel (`signing_key`, Ed25519) seine Ereignisse signiert sind. |
 | POST | `/api/v1/register` | keine (Einladung nötig) | M1 | Legt mit einer Einladung ein Konto an und meldet das Gerät an (setzt das Sitzungs-Cookie). |
 | POST | `/api/v1/login` | keine | M1 | Meldet mit Benutzername und Passwort an (setzt das Sitzungs-Cookie). Nach 10 Fehlversuchen in 10 Minuten je Benutzername und je Adresse Sperre (HTTP 429, Kopfzeile Retry-After). |
 | POST | `/api/v1/logout` | Sitzung | M1 | Beendet die aktuelle Sitzung sofort und löscht das Cookie. |
@@ -26,3 +26,10 @@ Alle Antworten sind JSON und werden nicht zwischengespeichert. Diese Liste entst
 | GET | `/api/v1/invites` | Sitzung, Rolle Besitzer | M1 | Listet alle Einladungen mit Zustand (offen, verbraucht, abgelaufen, zurückgezogen). Die Token selbst sind nicht abrufbar. |
 | POST | `/api/v1/invites` | Sitzung, Rolle Besitzer | M1 | Erstellt eine Einladung und liefert den Einladungslink genau einmal. Das Token wird nur als Hash gespeichert. |
 | DELETE | `/api/v1/invites/{id}` | Sitzung, Rolle Besitzer | M1 | Zieht eine Einladung zurück. Schon angelegte Konten bleiben bestehen. |
+| GET | `/api/v1/rooms` | Sitzung | M1 | Listet die Räume, die das Konto lesen darf (alle Community-Räume und die eigenen privaten), jeweils mit den fertigen Berechtigungen für die Anzeige. |
+| POST | `/api/v1/rooms` | Sitzung, Rolle Besitzer | M1 | Legt einen Raum an (`community` oder `private`). Das Ereignis `room.created.v1` ist seine erste Position (`seq` 1). Wer einen privaten Raum anlegt, ist dessen Mitglied. |
+| GET | `/api/v1/rooms/{room}/events` | Sitzung, Leserecht im Raum | M1 | Liefert Ereignisse eines Raums. Mit `after=N` die Ereignisse nach Position N aufsteigend (höchstens `limit`, Standard und Höchstwert 100); mit `before=N` die letzten davor (für das Nachladen älterer Nachrichten; `before=0` liefert die jüngsten). |
+| POST | `/api/v1/rooms/{room}/events` | Sitzung, Schreibrecht im Raum | M1 | Sendet ein Ereignis (in M1 nur `chat.message.v1` mit `content.body`). `txn_id` ist Pflicht: Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt genau ein Ereignis; eine Wiederholung liefert dasselbe Ereignis mit `duplicate: true`. |
+| PUT | `/api/v1/rooms/{room}/members/{username}` | Sitzung, Rolle Besitzer | M1 | Trägt ein Konto in die Mitgliederliste eines privaten Raums ein. Doppeltes Eintragen ist harmlos. |
+| DELETE | `/api/v1/rooms/{room}/members/{username}` | Sitzung, Rolle Besitzer | M1 | Entfernt ein Konto aus der Mitgliederliste eines privaten Raums. Wirkt sofort, auch für offene Echtzeit-Verbindungen. |
+| GET | `/api/v1/ws` | Sitzung (Cookie), Herkunft muss zur öffentlichen Adresse passen | M1 | Echtzeit-Kanal (WebSocket, Nachrichten als JSON mit `v: 1`): `subscribe` mit Fortsetzungsposition `since`, `unsubscribe`, `send` mit `txn_id`, `ping`. Der Server liefert `event`, `synced`, `ack`, `error`, `since_ahead`, `unsubscribed`, `pong`. Höchstens 20 Verbindungen je Konto, 64 KiB je Nachricht des Clients. |

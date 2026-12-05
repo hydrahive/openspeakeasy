@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.invalid/shipit/ws.server.v1.schema.json",
+  "title": "Echtzeit-Kanal (N4), Nachrichten des Servers, Version 1",
+  "type": "object",
+  "required": [
+    "v",
+    "type"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "id": {
+      "type": "string"
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {
+          "const": "ready"
+        },
+        "user": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "user"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "pong"
+        }
+      },
+      "required": [
+        "v",
+        "type"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "event"
+        },
+        "room_id": {
+          "type": "string"
+        },
+        "event": {
+          "$ref": "event.v1.schema.json"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "room_id",
+        "event"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "synced"
+        },
+        "room_id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "room_id",
+        "seq"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "ack"
+        },
+        "room_id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "event": {
+          "$ref": "event.v1.schema.json"
+        },
+        "duplicate": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "v",
+        "type"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "since_ahead"
+        },
+        "room_id": {
+          "type": "string"
+        },
+        "last_seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "room_id",
+        "last_seq"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "unsubscribed"
+        },
+        "room_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "room_id",
+        "reason"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "error"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "code",
+        "message"
+      ]
+    }
+  ],
+  "unevaluatedProperties": false
+}

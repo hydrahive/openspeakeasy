@@ -1,0 +1,265 @@
+// Echtzeit-Client (Nahtstelle N4, ADR 0004). Eine Verbindung für alle Räume.
+//
+// - Er merkt sich je Raum die letzte gelieferte Position (`since`) und abonniert nach jedem
+//   Wiederverbinden genau von dort: Es geht nichts verloren, und nichts kommt doppelt an.
+// - Gesendete Nachrichten tragen eine `txn_id`. Ist sie beim Abbruch noch nicht bestätigt, sendet der
+//   Client sie nach dem Wiederverbinden erneut; der Server macht daraus genau ein Ereignis.
+// - Die Adresse ist relativ zur Herkunft der Seite. Der Client kennt keinen Server außer dem eigenen.
+
+import type { WireEvent } from "./api";
+
+export type ConnState = "connecting" | "online" | "offline";
+
+export interface Ack {
+  seq: number;
+  duplicate: boolean;
+  event: WireEvent;
+}
+
+export class RealtimeError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface Handlers {
+  event(e: WireEvent): void;
+  /** Der Server hat alles bis zur aktuellen Position geliefert (danach live). */
+  synced?(seq: number): void;
+  /** Der Client kennt eine Zukunft, die es auf dem Server nicht gibt: neu laden. */
+  ahead?(lastSeq: number): void;
+  /** Abo beendet (z. B. Mitgliedschaft entzogen) oder abgelehnt. */
+  ended?(reason: string): void;
+}
+
+interface Sub {
+  since: number;
+  handlers: Handlers;
+}
+
+interface PendingSend {
+  id: string;
+  room: string;
+  eventType: string;
+  content: Record<string, unknown>;
+  txn: string;
+  resolve(a: Ack): void;
+  reject(e: RealtimeError): void;
+}
+
+type Ctor = new (url: string) => WebSocket;
+
+export interface Options {
+  url?: () => string;
+  WebSocketImpl?: Ctor;
+  /** Wartezeit vor dem n-ten Wiederverbinden in Millisekunden. */
+  backoff?: (attempt: number) => number;
+  /** Die Anmeldung ist beendet (Sitzung abgemeldet oder abgelaufen). */
+  onAuthLost?: () => void;
+}
+
+export function defaultUrl(): string {
+  return (location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host + "/api/v1/ws";
+}
+
+export class Realtime {
+  private ws: WebSocket | null = null;
+  private subs = new Map<string, Sub>();
+  private pending = new Map<string, PendingSend>();
+  private stateCbs = new Set<(s: ConnState) => void>();
+  private state: ConnState = "offline";
+  private ready = false;
+  private closed = false;
+  private attempt = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private idSeq = 0;
+
+  constructor(private opts: Options = {}) {}
+
+  get connection(): ConnState {
+    return this.state;
+  }
+
+  onState(cb: (s: ConnState) => void): () => void {
+    this.stateCbs.add(cb);
+    cb(this.state);
+    return () => this.stateCbs.delete(cb);
+  }
+
+  private setState(s: ConnState) {
+    if (this.state === s) return;
+    this.state = s;
+    for (const cb of this.stateCbs) cb(s);
+  }
+
+  /** Verbindet, falls noch nicht geschehen. Wird von subscribe und send selbst aufgerufen. */
+  start(): void {
+    if (this.closed || this.ws || this.timer) return;
+    this.open();
+  }
+
+  private open() {
+    this.timer = null;
+    this.setState("connecting");
+    const Impl = this.opts.WebSocketImpl ?? WebSocket;
+    const ws = new Impl((this.opts.url ?? defaultUrl)());
+    this.ws = ws;
+    this.ready = false;
+    ws.onmessage = (ev) => {
+      if (this.ws === ws && typeof ev.data === "string") this.onMessage(ev.data);
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.ready = false;
+      if (this.closed) return;
+      this.setState("offline");
+      const wait = (this.opts.backoff ?? defaultBackoff)(this.attempt++);
+      this.timer = setTimeout(() => this.open(), wait);
+    };
+    ws.onerror = () => {
+      /* onclose folgt */
+    };
+  }
+
+  private raw(m: Record<string, unknown>): boolean {
+    if (!this.ws || !this.ready) return false;
+    this.ws.send(JSON.stringify({ v: 1, ...m }));
+    return true;
+  }
+
+  private nextId(prefix: string): string {
+    return `${prefix}${++this.idSeq}`;
+  }
+
+  subscribe(room: string, since: number, handlers: Handlers): () => void {
+    this.subs.set(room, { since, handlers });
+    this.start();
+    this.sendSubscribe(room);
+    return () => {
+      if (this.subs.get(room)?.handlers === handlers) {
+        this.subs.delete(room);
+        this.raw({ type: "unsubscribe", id: this.nextId("u"), room_id: room });
+      }
+    };
+  }
+
+  private sendSubscribe(room: string) {
+    const sub = this.subs.get(room);
+    if (sub) this.raw({ type: "subscribe", id: "s:" + room, room_id: room, since: sub.since });
+  }
+
+  /** Sendet eine Nachricht. Das Versprechen wird mit der Bestätigung erfüllt, auch nach einem Wiederverbinden. */
+  send(room: string, content: Record<string, unknown>, txn: string, eventType = "chat.message.v1"): Promise<Ack> {
+    if (this.closed) return Promise.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
+    this.start();
+    return new Promise<Ack>((resolve, reject) => {
+      const id = "m:" + txn;
+      if (this.pending.has(id)) {
+        reject(new RealtimeError("duplicate_txn", "Diese Nachricht wird gerade schon gesendet."));
+        return;
+      }
+      const p: PendingSend = { id, room, eventType, content, txn, resolve, reject };
+      this.pending.set(id, p);
+      this.transmit(p); // ist die Verbindung noch nicht bereit, geschieht es bei "ready"
+    });
+  }
+
+  private transmit(p: PendingSend) {
+    this.raw({ type: "send", id: p.id, room_id: p.room, event_type: p.eventType, content: p.content, txn_id: p.txn });
+  }
+
+  /** Alles beenden; es wird nicht wieder verbunden. */
+  close(): void {
+    this.closed = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    const ws = this.ws;
+    this.ws = null;
+    this.ready = false;
+    this.setState("offline");
+    ws?.close();
+    for (const p of this.pending.values()) p.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
+    this.pending.clear();
+  }
+
+  private onMessage(data: string) {
+    let m: Record<string, unknown>;
+    try {
+      m = JSON.parse(data) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const type = m.type;
+    const room = typeof m.room_id === "string" ? m.room_id : "";
+    switch (type) {
+      case "ready": {
+        this.ready = true;
+        this.attempt = 0;
+        this.setState("online");
+        for (const r of this.subs.keys()) this.sendSubscribe(r);
+        for (const p of this.pending.values()) this.transmit(p);
+        return;
+      }
+      case "event": {
+        const e = m.event as WireEvent;
+        const sub = this.subs.get(room);
+        if (!sub || !e) return;
+        if (e.seq <= sub.since) return; // schon gesehen (z. B. doppelt nach erneutem Abonnieren)
+        if (e.seq > sub.since + 1) {
+          // Lücke: sollte nie vorkommen. Neu abonnieren, damit der Server ab der letzten bekannten Position liefert.
+          this.sendSubscribe(room);
+          return;
+        }
+        sub.since = e.seq;
+        sub.handlers.event(e);
+        return;
+      }
+      case "synced":
+        this.subs.get(room)?.handlers.synced?.(Number(m.seq));
+        return;
+      case "since_ahead":
+        this.subs.get(room)?.handlers.ahead?.(Number(m.last_seq));
+        return;
+      case "unsubscribed": {
+        const sub = this.subs.get(room);
+        this.subs.delete(room);
+        sub?.handlers.ended?.(String(m.reason ?? "forbidden"));
+        return;
+      }
+      case "ack": {
+        const id = typeof m.id === "string" ? m.id : "";
+        const p = this.pending.get(id);
+        if (p) {
+          this.pending.delete(id);
+          p.resolve({ seq: Number(m.seq), duplicate: m.duplicate === true, event: m.event as WireEvent });
+        }
+        return;
+      }
+      case "error": {
+        const id = typeof m.id === "string" ? m.id : "";
+        const code = String(m.code ?? "unknown");
+        const msg = String(m.message ?? "Unbekannter Fehler.");
+        const p = this.pending.get(id);
+        if (p) {
+          this.pending.delete(id);
+          p.reject(new RealtimeError(code, msg));
+        } else if (id.startsWith("s:")) {
+          const r = id.slice(2);
+          const sub = this.subs.get(r);
+          this.subs.delete(r);
+          sub?.handlers.ended?.(code);
+        }
+        if (code === "unauthenticated") this.opts.onAuthLost?.();
+        return;
+      }
+    }
+  }
+}
+
+export function defaultBackoff(attempt: number): number {
+  return Math.min(1000 * 2 ** attempt, 15000);
+}

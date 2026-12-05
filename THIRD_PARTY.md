@@ -5,10 +5,11 @@ Jede Abhängigkeit steht hier mit **Zweck** und **Lizenz**. Es wird kein Quellte
 
 ## Go-Module (Server und Werkzeuge)
 
-Der Server nutzt die Go-Standardbibliothek (Lizenz: BSD-3-Klausel, Go-Projekt) und die folgenden Module. Die Lizenz wurde jeweils an der Datei `LICENSE` der heruntergeladenen Version gelesen (geprüft 2026-12-05). Die Liste entspricht `go list -deps ./cmd/shipitd`.
+Der Server nutzt die Go-Standardbibliothek (Lizenz: BSD-3-Klausel, Go-Projekt) und die folgenden Module. Die Lizenz wurde jeweils an der Datei `LICENSE` der heruntergeladenen Version gelesen (geprüft 2026-12-05). Die Liste der Laufzeit-Module entspricht `go list -deps ./cmd/shipitd`.
 
 | Modul | Version | Zweck | Lizenz |
 |---|---|---|---|
+| `github.com/coder/websocket` | 1.8.15 | WebSocket für den Echtzeit-Kanal | ISC |
 | `github.com/jackc/pgx/v5` | 5.13.0 | PostgreSQL-Treiber und Verbindungspool | MIT |
 | `github.com/jackc/pgpassfile` | 1.0.0 | Teil von pgx (Passwortdatei lesen) | MIT |
 | `github.com/jackc/pgservicefile` | 2024-06-06 (Pseudo-Version) | Teil von pgx (Dienstdatei lesen) | MIT |
@@ -18,7 +19,13 @@ Der Server nutzt die Go-Standardbibliothek (Lizenz: BSD-3-Klausel, Go-Projekt) u
 | `golang.org/x/sys` | 0.50.0 | Teil von x/crypto | BSD-3-Klausel |
 | `golang.org/x/text` | 0.44.0 | Teil von pgx | BSD-3-Klausel |
 
-Die BSD-Lizenzen wurden anhand der Klauseln im Text gelesen („Redistributions of source code must retain …“, „Neither the name of Google …“). Beim Weitergeben des Programms sind die Lizenztexte beizulegen; das ist **noch nicht automatisiert** (offen).
+**Nur für Tests** (nicht im Serverprogramm; am gebauten Programm nachgeprüft):
+
+| Modul | Version | Zweck | Lizenz |
+|---|---|---|---|
+| `github.com/santhosh-tekuri/jsonschema/v6` | 6.0.3 | Prüfung der Schemas unter `protocol/schemas/` gegen echte Nachrichten | Apache-2.0 |
+
+Die ISC-Lizenz von `coder/websocket` wurde an der Datei `LICENSE.txt` gelesen (Erlaubnistext „Permission to use, copy, modify, and distribute this software for any purpose with or without fee …“); Apache-2.0 an der Datei `LICENSE` von `jsonschema`. Die BSD-Lizenzen wurden anhand der Klauseln im Text gelesen („Redistributions of source code must retain …“, „Neither the name of Google …“). Beim Weitergeben des Programms sind die Lizenztexte beizulegen; das ist **noch nicht automatisiert** (offen).
 
 ## npm-Pakete (Web-Client, `clients/web`)
 

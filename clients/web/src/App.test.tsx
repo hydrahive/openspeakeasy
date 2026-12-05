@@ -48,6 +48,7 @@ describe("App", () => {
         loggedIn = true;
         return json(200, { user: { id: "@anna:chat.example.org", username: "anna", display_name: "Anna", role: "member" } });
       }
+      if (url === "/api/v1/rooms") return json(200, { rooms: [] });
       return loggedIn ? json(200, { user: {} }) : json(401, { error: { code: "unauthenticated", message: "x" } });
     });
     render(<App />);
@@ -62,7 +63,11 @@ describe("App", () => {
   });
 
   it("zeigt Besitzern den Menüpunkt Einladungen", async () => {
-    stub((url) => (url === "/config" ? json(200, cfg) : json(200, { user: { id: "@chef:chat.example.org", username: "chef", display_name: "Chef", role: "owner" } })));
+    stub((url) => {
+      if (url === "/config") return json(200, cfg);
+      if (url === "/api/v1/rooms") return json(200, { rooms: [] });
+      return json(200, { user: { id: "@chef:chat.example.org", username: "chef", display_name: "Chef", role: "owner" } });
+    });
     render(<App />);
     const menu = await screen.findByRole("navigation", { name: "Hauptmenü" });
     expect(within(menu).getByRole("link", { name: "Einladungen" })).toBeTruthy();

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.invalid/shipit/content-chat-message.v1.schema.json",
+  "title": "Inhalt von chat.message.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["body"],
+  "properties": {
+    "body": { "type": "string", "minLength": 1, "description": "Nachrichtentext, höchstens 16384 Bytes, nicht nur Leerraum. Wird vom Client nie als HTML gedeutet." }
+  }
+}

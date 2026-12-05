@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.invalid/shipit/event.v1.schema.json",
+  "title": "Ereignis-Hülle (N2), Version 1",
+  "description": "Jedes Ereignis eines Raums. event_id ist \"$\" und der SHA-256 der kanonischen Form (siehe ADR 0004) in Base64url ohne Füllzeichen; sig ist in M1 die Ed25519-Signatur des Servers über die event_id. content enthält nur ganze Zahlen (höchstens 2^53-1 im Betrag).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "room_id", "seq", "sender", "device_id", "type", "content", "enc", "ts", "prev_hash", "sig"],
+  "properties": {
+    "event_id": { "type": "string", "pattern": "^\\$[A-Za-z0-9_-]{43}$" },
+    "room_id": { "type": "string", "pattern": "^![a-z0-9._=-]{1,64}:.+$" },
+    "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "sender": { "type": "string", "pattern": "^@[a-z0-9._=-]{1,64}:.+$" },
+    "device_id": { "type": "string", "pattern": "^D[0-9a-f]{16}$" },
+    "type": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*\\.v[0-9]+$" },
+    "content": { "type": "object" },
+    "enc": { "const": "clear", "description": "In M1 immer \"clear\". Verschlüsselte Inhalte kommen mit M2 und einer neuen Version." },
+    "ts": { "type": "integer", "minimum": 0, "maximum": 9007199254740991, "description": "Millisekunden seit 1970 nach der Datenbankuhr des Servers" },
+    "prev_hash": { "type": "string", "pattern": "^(\\$[A-Za-z0-9_-]{43})?$", "description": "event_id des Vorgängers; leer nur bei seq 1" },
+    "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+  },
+  "allOf": [
+    { "if": { "properties": { "seq": { "const": 1 } } }, "then": { "properties": { "prev_hash": { "const": "" } } }, "else": { "properties": { "prev_hash": { "minLength": 44 } } } }
+  ]
+}

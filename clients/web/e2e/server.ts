@@ -11,6 +11,8 @@ export interface Running {
   pid: number;
   stateFile: string;
   schema: string;
+  dataDir: string;
+  serverName: string;
 }
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -69,7 +71,7 @@ export async function start(): Promise<Running> {
     if (child.exitCode !== null) throw new Error(`Server beendet: ${log}`);
     await new Promise((r) => setTimeout(r, 100));
   }
-  const state: Running = { baseURL, ownerLink, pid: child.pid!, stateFile, schema };
+  const state: Running = { baseURL, ownerLink, pid: child.pid!, stateFile, schema, dataDir: dir, serverName: "e2e.example.org" };
   writeFileSync(stateFile, JSON.stringify(state));
   return state;
 }
@@ -90,6 +92,23 @@ export function stop(): void {
       /* Aufräumen ist best effort */
     }
   }
+}
+
+/** Erstellt mit dem Server-Befehl eine neue Einladung (wie ein Betreiber) und liefert den Link. */
+export function newInvite(role: "owner" | "member", uses = 1): string {
+  const s = state();
+  const dbBase = process.env.SHIPIT_TEST_DATABASE_URL;
+  if (!dbBase) throw new Error("SHIPIT_TEST_DATABASE_URL ist nicht gesetzt");
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    SHIPIT_SERVER_NAME: s.serverName,
+    SHIPIT_PUBLIC_BASE_URL: s.baseURL,
+    SHIPIT_ALLOW_INSECURE_HTTP: "true",
+    SHIPIT_DATA_DIR: s.dataDir,
+    SHIPIT_DATABASE_URL: dbBase + (dbBase.includes("?") ? "&" : "?") + "search_path=" + s.schema,
+  };
+  const out = run(env, ["invite", "-role", role, "-uses", String(uses), "-note", "e2e"]);
+  return out.split("\n").find((l) => l.includes("/#/einladung/"))!.trim();
 }
 
 export function state(): Running {

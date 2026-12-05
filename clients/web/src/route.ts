@@ -8,7 +8,8 @@ export type Route =
   | { name: "invite"; token: string }
   | { name: "devices" }
   | { name: "invites" }
-  | { name: "password" };
+  | { name: "password" }
+  | { name: "room"; id: string };
 
 export function parseRoute(hash: string): Route {
   const h = hash.replace(/^#\/?/, "");
@@ -31,6 +32,15 @@ export function parseRoute(hash: string): Route {
       return { name: "invites" };
     case "passwort":
       return { name: "password" };
+    case "raum": {
+      let id = rest.join("/");
+      try {
+        id = decodeURIComponent(id);
+      } catch {
+        /* unverändert lassen */
+      }
+      return id ? { name: "room", id } : { name: "home" };
+    }
     default:
       return { name: "home" };
   }

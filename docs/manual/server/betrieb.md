@@ -8,7 +8,7 @@ seit: M1
 
 # Server betreiben
 
-> **Umfang heute (M1, Scheibe 1):** Der Server startet, prüft seine Konfiguration, schreibt seinen Namen fest, verwaltet **Konten, Anmeldungen und Einladungen** in einer PostgreSQL-Datenbank und liefert den [Web-Client](../clients/web.md) aus (siehe [Schnittstellen](schnittstellen.md)). Nachrichten, Anhänge und Anrufe sind noch **nicht** gebaut. Die Abschnitte unten beschreiben ausschließlich, was es heute gibt.
+> **Umfang heute (M1, Scheibe 1):** Der Server startet, prüft seine Konfiguration, schreibt seinen Namen fest, verwaltet **Konten, Anmeldungen, Einladungen, Räume und Textnachrichten** in einer PostgreSQL-Datenbank, stellt Nachrichten über einen Echtzeit-Kanal (WebSocket) zu und liefert den [Web-Client](../clients/web.md) aus (siehe [Schnittstellen](schnittstellen.md)). Anhänge, Anwesenheit und Anrufe sind noch **nicht** gebaut. Die Abschnitte unten beschreiben ausschließlich, was es heute gibt.
 
 ## Starten und beenden
 
@@ -96,6 +96,16 @@ Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. 
 
 **Adresse für die Sperre hinter einem Reverse-Proxy:** Ohne Einstellung zählt der Server die Adresse der Verbindung. Hinter einem Proxy wäre das immer der Proxy; setze dann `SHIPIT_TRUSTED_PROXY_HEADER` ([Konfigurationsreferenz](konfigurationsreferenz.md)), und zwar **nur**, wenn ausschließlich dein Proxy den Server erreichen kann.
 
+## Räume, Nachrichten und der Signaturschlüssel
+
+- **Nachrichten stehen im Klartext in der Datenbank** und werden nie verändert oder gelöscht. Der Betreiber kann sie lesen; die Clients weisen darauf hin.
+- **Jedes Ereignis ist vom Server signiert** (Ed25519) und verkettet. Den öffentlichen Schlüssel liefert `GET /.well-known/shipit/server` (`signing_key`).
+- **Der private Signaturschlüssel steht in der Datenbank** (Tabelle `server_keys`). Er wird beim ersten Start erzeugt. **Jeder Datenbankabzug enthält ihn**; behandle Sicherungen deshalb wie Geheimnisse und gib sie nicht weiter. Geht die Datenbank verloren, geht auch der Schlüssel verloren, und die Ereignisse einer Sicherung lassen sich nur mit dem Schlüssel aus **derselben** Sicherung prüfen.
+- **Räume anlegen** können nur Besitzer, im Web-Client auf der Startseite. Einen Befehl auf der Kommandozeile dafür gibt es nicht.
+- **Echtzeit-Kanal hinter einem Reverse-Proxy:** Der Pfad `/api/v1/ws` braucht eine WebSocket-Weiterleitung (HTTP-Upgrade) und darf nicht nach kurzer Zeit getrennt werden. Der Server prüft die `Origin`: Sie muss genau `SHIPIT_PUBLIC_BASE_URL` entsprechen, sonst antwortet er mit 403. Der Proxy darf die Kopfzeile `Origin` also nicht verändern, und die öffentliche Adresse muss die sein, die die Browser tatsächlich benutzen. **Eine fertige Proxy-Vorlage gibt es noch nicht und die Weiterleitung wurde noch nicht mit einem echten Proxy geprüft**, nur direkt gegen den Server.
+- **Grenzen je Konto:** höchstens 20 gleichzeitige Echtzeit-Verbindungen. Wer mehr braucht (viele offene Tabs und Geräte), erhält ab der 21. den Fehler 429.
+- **Keine Begrenzung der Sendehäufigkeit.** Das ist vor einem öffentlichen Betrieb zu ergänzen; bis dahin schützt nur die Einladungspflicht.
+
 ## Der Servername ist fest
 
 Beim **ersten Start** schreibt der Server `SHIPIT_SERVER_NAME` in die Datei `identity.json` im Datenverzeichnis. Ab dann vergleicht er bei jedem Start:
@@ -140,3 +150,5 @@ Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht,
 | Nutzer meldet „zu viele Fehlversuche“ | Sperre nach 10 Fehlversuchen in 10 Minuten | Warten (die Meldung nennt die Minuten). Hinter einem Proxy ohne `SHIPIT_TRUSTED_PROXY_HEADER` teilen sich **alle** Nutzer eine Adresse und sperren sich gegenseitig |
 | Einladungslink verloren | Der Link wird nur einmal angezeigt | Neue Einladung erstellen |
 | Besitzer ausgesperrt | Passwort vergessen | `shipitd reset-password NAME` |
+| Browser meldet bei der Echtzeit-Verbindung 403 | `Origin` passt nicht zu `SHIPIT_PUBLIC_BASE_URL` (falsche Adresse, Proxy verändert die Kopfzeile, http statt https) | Öffentliche Adresse und Proxy prüfen |
+| Die Echtzeit-Verbindung eines Nutzers wird mit 429 abgelehnt, Nachrichten kommen nicht live an | mehr als 20 gleichzeitige Echtzeit-Verbindungen für dieses Konto (jeder offene Tab und jedes Gerät zählt eine) | Nicht benötigte Tabs und Geräte schließen |

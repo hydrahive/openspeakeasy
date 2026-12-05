@@ -6,6 +6,7 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io/fs"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"shipit-connect/internal/accounts"
 	"shipit-connect/internal/buildinfo"
 	"shipit-connect/internal/config"
+	"shipit-connect/internal/rooms"
 )
 
 // Route beschreibt einen Endpunkt.
@@ -31,6 +33,8 @@ type Route struct {
 type Server struct {
 	cfg      *config.Config
 	accounts *accounts.Service
+	rooms    *rooms.Service
+	wsc      wsConns
 	log      *slog.Logger
 	ui       fs.FS // Weboberfläche (kann leer sein)
 }
@@ -39,6 +43,7 @@ type Server struct {
 type Deps struct {
 	Config   *config.Config
 	Accounts *accounts.Service
+	Rooms    *rooms.Service
 	Log      *slog.Logger
 	UI       fs.FS
 }
@@ -53,7 +58,7 @@ func NewServer(d Deps) *Server {
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	return &Server{cfg: cfg, accounts: d.Accounts, log: l, ui: d.UI}
+	return &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, log: l, ui: d.UI}
 }
 
 type nopWriter struct{}
@@ -83,17 +88,22 @@ func (s *Server) routes() []Route {
 		},
 		{
 			Method: "GET", Path: "/.well-known/shipit/server", Auth: "keine", Since: "M1",
-			Summary: "Erkennungsdokument: Clients und später andere Server erfahren hier, wer hinter einem Servernamen steckt und wo er erreichbar ist.",
+			Summary: "Erkennungsdokument: Clients und später andere Server erfahren hier, wer hinter einem Servernamen steckt, wo er erreichbar ist und mit welchem Schlüssel (`signing_key`, Ed25519) seine Ereignisse signiert sind.",
 			handler: func(w http.ResponseWriter, r *http.Request) {
-				writeJSON(w, http.StatusOK, map[string]string{
+				doc := map[string]string{
 					"server_name": s.cfg.ServerName,
 					"base_url":    s.cfg.PublicBaseURL,
 					"api_version": buildinfo.APIVersion,
-				})
+				}
+				if s.rooms != nil {
+					// Mit diesem Schlüssel (Ed25519, Base64url) lassen sich die Signaturen der Ereignisse prüfen.
+					doc["signing_key"] = base64.RawURLEncoding.EncodeToString(s.rooms.PublicKey())
+				}
+				writeJSON(w, http.StatusOK, doc)
 			},
 		},
 	}
-	return append(base, s.routesAuth()...)
+	return append(append(append(base, s.routesAuth()...), s.routesRooms()...), s.routesWS()...)
 }
 
 // Doc ist die für das Handbuch nötige Sicht auf eine Route.

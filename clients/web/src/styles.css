@@ -62,3 +62,20 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .link-box input { margin-bottom: .5rem; }
 footer { display: flex; flex-direction: column; gap: .15rem; padding: .75rem 1rem; color: var(--muted); font-size: .8rem; border-top: 1px solid var(--line); background: var(--card); }
 @media (max-width: 480px) { .row { grid-template-columns: 1fr; } }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.card.room { max-width: 100%; display: flex; flex-direction: column; min-height: 60vh; }
+.room-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.badge.warn { color: var(--danger); border-color: var(--danger); }
+.e2e-note { margin: 0 0 .75rem; }
+.log { flex: 1; overflow-y: auto; max-height: 55vh; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: .5rem 0; margin-bottom: .75rem; }
+.msg { padding: .35rem .25rem; }
+.msg header { font-size: .85rem; color: var(--muted); }
+.msg .body { margin: .1rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.mine header strong { color: var(--accent); }
+.msg.sending { opacity: .6; }
+.msg.failed { border-left: 3px solid var(--danger); padding-left: .5rem; }
+.sys { color: var(--muted); font-size: .85rem; text-align: center; margin: .5rem 0; }
+.composer { display: flex; gap: .5rem; align-items: flex-end; }
+textarea { font: inherit; flex: 1; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); resize: vertical; }
+.members { margin: .5rem 0; }
+main { max-width: 48rem; }

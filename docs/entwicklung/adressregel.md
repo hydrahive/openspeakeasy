@@ -30,7 +30,7 @@ seit: M1
 | Anwendungscode, Betriebsdateien, Client-Quellen | **nichts**; auch kein Loopback |
 | Go-Importzeilen der Modulquellen, die in `importQuellen` in `tools/check-addresses/scan.go` stehen | Modulpfade sind keine Betreiberadressen. Nur genau in einer Importzeile und nur für diese Quellen; dieselbe Zeichenkette an anderer Stelle bleibt ein Verstoß |
 | Funktionsaufrufe wie `api.me()` | Ein Name direkt vor `(` gilt nicht als Domain. Eine URL mit Schema innerhalb eines Aufrufs wird weiterhin gefunden (Gegenprobe in `scan_test.go`) |
-| Sonderfälle | Einzeln begründete Zeile in `tools/check-addresses/ausnahmen.txt` (derzeit u. a. Abhängigkeits-Manifeste `go.mod`, `go.sum`, `package-lock.json`, `THIRD_PARTY.md`: Paketquellen, keine Betreiberadressen) |
+| Sonderfälle | Einzeln begründete Zeile in `tools/check-addresses/ausnahmen.txt` (derzeit u. a. Abhängigkeits-Manifeste `go.mod`, `go.sum`, `package-lock.json`, `THIRD_PARTY.md`, `CHANGELOG.md` und `docs/adr/0004-…`: Paketquellen und Modulpfade, keine Betreiberadressen; in `protocol/schemas/*.json` die standardisierte Kennung des JSON-Schema-Metaschemas im Feld `$schema`) |
 
 ## Wie die Regel durchgesetzt wird
 
@@ -55,3 +55,7 @@ seit: M1
 2. Laden in `internal/config/config.go`.
 3. `make docs` ausführen: aktualisiert die Konfigurationsreferenz und `deploy/.env.example`.
 4. Tests ergänzen; das Handbuch (`docs/manual/server/konfigurationsreferenz.md`) ist durch Schritt 3 aktuell.
+
+## Eigene Schema-Kennungen
+
+Die Schemas unter `protocol/schemas/` tragen als `$id` einen Namen unter `schemas.invalid` (reservierter Bereich). Er dient nur dazu, dass sich die Schemas untereinander finden; es gibt dort keinen Server. Die Kennung ist **kein** Aufruf, und ein Betreiber ersetzt sie nicht.

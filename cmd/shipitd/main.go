@@ -21,6 +21,7 @@ import (
 	"shipit-connect/internal/config"
 	"shipit-connect/internal/db"
 	"shipit-connect/internal/httpapi"
+	"shipit-connect/internal/rooms"
 	"shipit-connect/internal/servername"
 	"shipit-connect/internal/webui"
 )
@@ -77,6 +78,11 @@ func main() {
 		log.Error("Konten", "fehler", err)
 		os.Exit(2)
 	}
+	rms, err := rooms.New(ctx, database, cfg.ServerName)
+	if err != nil {
+		log.Error("Räume", "fehler", err)
+		os.Exit(2)
+	}
 	if len(os.Args) > 1 && os.Args[1] != "" && os.Args[1][0] != '-' {
 		os.Exit(runCommand(ctx, os.Args[1:], cfg, acc))
 	}
@@ -84,7 +90,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           httpapi.NewServer(httpapi.Deps{Config: cfg, Accounts: acc, Log: log, UI: webui.FS()}).Handler(),
+		Handler:           httpapi.NewServer(httpapi.Deps{Config: cfg, Accounts: acc, Rooms: rms, Log: log, UI: webui.FS()}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

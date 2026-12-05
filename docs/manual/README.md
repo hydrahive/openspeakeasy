@@ -39,7 +39,7 @@ Hier entstehen Anleitungen, sobald die Funktionen existieren, zum Beispiel „Je
 | Seite | Stand |
 |---|---|
 | [Kennungen und Begriffe](konzepte/kennungen.md) | aktuell |
-| [Protokoll und Schnittstellen im Überblick](konzepte/protokoll.md) | Entwurf |
+| [Protokoll und Schnittstellen im Überblick](konzepte/protokoll.md) | aktuell |
 
 ## Für Mitwirkende
 

@@ -14,6 +14,7 @@ import (
 	"shipit-connect/internal/config"
 	"shipit-connect/internal/db/dbtest"
 	"shipit-connect/internal/password"
+	"shipit-connect/internal/rooms"
 )
 
 const (
@@ -22,9 +23,11 @@ const (
 )
 
 type env struct {
-	t   *testing.T
-	h   http.Handler
-	acc *accounts.Service
+	t     *testing.T
+	h     http.Handler
+	acc   *accounts.Service
+	rooms *rooms.Service
+	srv   *Server
 }
 
 func newEnv(t *testing.T) *env {
@@ -34,8 +37,13 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rms, err := rooms.New(context.Background(), d, "a.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := &config.Config{ServerName: "a.example.org", PublicBaseURL: base, SessionDays: 30, DataDir: "/x", Listen: ":0", LogLevel: "info"}
-	return &env{t, NewServer(Deps{Config: cfg, Accounts: acc}).Handler(), acc}
+	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms})
+	return &env{t, srv.Handler(), acc, rms, srv}
 }
 
 type resp struct{ *httptest.ResponseRecorder }
@@ -167,6 +175,11 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"POST /api/v1/logout": false, "GET /api/v1/me": false, "GET /api/v1/sessions": false,
 		"DELETE /api/v1/sessions/{id}": false, "POST /api/v1/password": false,
 		"GET /api/v1/invites": true, "POST /api/v1/invites": true, "DELETE /api/v1/invites/{id}": true,
+		// Räume: Die Rechte je Raum prüft TestRoomRoutesDenyNonMembersEverywhere (T3, zweiter Teil).
+		"GET /api/v1/rooms": false, "POST /api/v1/rooms": true,
+		"GET /api/v1/rooms/{room}/events": false, "POST /api/v1/rooms/{room}/events": false,
+		"PUT /api/v1/rooms/{room}/members/{username}": true, "DELETE /api/v1/rooms/{room}/members/{username}": true,
+		"GET /api/v1/ws": false,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/shipit/server": true,
@@ -184,6 +197,8 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 	for k, nurOwner := range geschuetzt {
 		method, path, _ := strings.Cut(k, " ")
 		path = strings.ReplaceAll(path, "{id}", "1")
+		path = strings.ReplaceAll(path, "{room}", "!x:a.example.org")
+		path = strings.ReplaceAll(path, "{username}", "nobody")
 		if r := e.do(method, path, map[string]any{}, nil); r.Code != 401 {
 			t.Errorf("%s ohne Anmeldung: %d statt 401", k, r.Code)
 		}

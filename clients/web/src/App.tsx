@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, type ServerConfig, type User } from "./api";
 import { navigate, replace, useRoute } from "./route";
 import { Devices } from "./pages/Devices";
@@ -6,6 +6,8 @@ import { Invites } from "./pages/Invites";
 import { Login } from "./pages/Login";
 import { PasswordPage } from "./pages/Password";
 import { Register } from "./pages/Register";
+import { RoomList, RoomView } from "./pages/Rooms";
+import { Realtime, type ConnState } from "./realtime";
 
 type Auth = { state: "loading" } | { state: "anonymous" } | { state: "user"; user: User } | { state: "error"; message: string };
 
@@ -35,6 +37,21 @@ export function App() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const [conn, setConn] = useState<ConnState>("offline");
+  const signedInId = auth.state === "user" ? auth.user.id : null;
+  const rt = useMemo(() => (signedInId ? new Realtime({ onAuthLost: () => setAuth({ state: "anonymous" }) }) : null), [signedInId]);
+  useEffect(() => {
+    if (!rt) {
+      setConn("offline");
+      return;
+    }
+    const off = rt.onState(setConn);
+    return () => {
+      off();
+      rt.close();
+    };
+  }, [rt]);
 
   const signedIn = (u: User) => {
     setAuth({ state: "user", user: u });
@@ -84,7 +101,8 @@ export function App() {
         {user && route.name === "devices" && <Devices onEndedCurrent={signedOut} />}
         {user && route.name === "invites" && (user.role === "owner" ? <Invites /> : <Forbidden />)}
         {user && route.name === "password" && <PasswordPage />}
-        {user && (route.name === "home" || route.name === "login" || route.name === "invite") && <Home user={user} serverName={serverName} />}
+        {user && (route.name === "home" || route.name === "login" || route.name === "invite") && <RoomList user={user} />}
+        {user && rt && route.name === "room" && <RoomView key={route.id} roomId={route.id} user={user} rt={rt} conn={conn} />}
       </main>
       <footer>
         <span>Serverversion {cfg?.server_version}</span>
@@ -99,26 +117,6 @@ function Forbidden() {
     <section className="card">
       <h1>Kein Zugriff</h1>
       <p>Diese Seite ist nur für Besitzer dieses Servers.</p>
-    </section>
-  );
-}
-
-function Home({ user, serverName }: { user: User; serverName: string }) {
-  return (
-    <section className="card">
-      <h1>Hallo {user.display_name}</h1>
-      <p className="lead">
-        Du bist angemeldet als <code>{user.id}</code> auf <strong>{serverName}</strong>.
-      </p>
-      <p>
-        Kanäle, Nachrichten und Anrufe kommen mit den nächsten Schritten dieses Meilensteins. Heute kannst du deine <a href="#/geraete">Geräte</a> verwalten und dein <a href="#/passwort">Passwort</a> ändern.
-        {user.role === "owner" && (
-          <>
-            {" "}
-            Als Besitzer kannst du <a href="#/einladungen">Einladungen</a> erstellen.
-          </>
-        )}
-      </p>
     </section>
   );
 }

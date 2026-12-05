@@ -21,6 +21,14 @@ LICENSES/** | * | Unveränderte Standard-Lizenztexte, enthalten Verweise der Liz
 THIRD_PARTY.md | github.com  | Modulpfade der Go-Abhängigkeiten (Lizenzliste), keine Betreiberadressen
 THIRD_PARTY.md | golang.org  | Modulpfade der Go-Abhängigkeiten (Lizenzliste), keine Betreiberadressen
 
+# Das Feld $schema nennt die standardisierte Kennung des JSON-Schema-Metaschemas, keine Betreiberadresse.
+protocol/schemas/*.json | json-schema.org | Standardisierte Kennung des Metaschemas im Feld $schema, kein Betreiberserver
+# Die Entscheidung ADR 0004 nennt die Modulpfade der gewählten Abhängigkeiten.
+docs/adr/0004-ereignisse-rechte-echtzeit.md | github.com | Modulpfade der gewählten Abhängigkeiten, keine Betreiberadressen
+
+# Das Änderungsprotokoll nennt die Modulpfade neuer Abhängigkeiten.
+CHANGELOG.md | github.com | Modulpfade neuer Abhängigkeiten, keine Betreiberadressen
+
 # Quellenangabe im Plan: öffentliche Spezifikation, kein Betreiberserver.
 docs/plan/entwicklungsplan.md | w3c.github.io | Quellenangabe der gelesenen Screen-Capture-Spezifikation
 

@@ -1,0 +1,95 @@
+// Package rights enthält die einzige Rechtefunktion des Servers (Nahtstelle N3, ADR 0004).
+//
+// Can ist rein: Sie bekommt fertig geladene Tatsachen und fragt nichts selbst ab. Alles, was
+// etwas erlaubt oder verbietet, steht hier. Unbekannte Aktionen sind verboten.
+package rights
+
+// Aktionen.
+const (
+	RoomCreate = "room.create" // einen Raum anlegen
+	RoomManage = "room.manage" // Mitglieder eines Raums verwalten
+	RoomRead   = "room.read"   // Ereignisse eines Raums lesen
+	RoomSend   = "room.send"   // Ereignisse in einen Raum schreiben
+)
+
+// Rollen und Sichtbarkeit (entsprechen den Werten in der Datenbank).
+const (
+	RoleOwner  = "owner"
+	RoleMember = "member"
+
+	VisCommunity = "community"
+	VisPrivate   = "private"
+)
+
+// Subject ist, wer handeln möchte.
+type Subject struct {
+	UserID   int64
+	Role     string
+	Disabled bool
+}
+
+// Resource ist, worauf gehandelt wird. Für room.create bleibt sie leer.
+type Resource struct {
+	Exists     bool   // der Raum ist vorhanden
+	Visibility string // VisCommunity oder VisPrivate
+	IsMember   bool   // der Handelnde steht in der Mitgliederliste des Raums
+}
+
+// Decision ist die Antwort. Der Client bekommt sie fertig geliefert und rechnet nicht selbst.
+type Decision struct {
+	Allowed bool
+	Reason  string // stabile Kennung für Tests und Protokoll
+}
+
+func deny(reason string) Decision { return Decision{false, reason} }
+func allow() Decision             { return Decision{true, "ok"} }
+
+// Can entscheidet, ob s die Aktion a auf r ausführen darf.
+func Can(s Subject, a string, r Resource) Decision {
+	if s.UserID == 0 {
+		return deny("anonymous")
+	}
+	if s.Disabled {
+		return deny("account_disabled")
+	}
+	if s.Role != RoleOwner && s.Role != RoleMember {
+		return deny("unknown_role")
+	}
+	switch a {
+	case RoomCreate:
+		// In M1 nur der Besitzer. Mitglieder legen später Räume an, wenn die Rollentabelle
+		// mit Overrides gebaut ist (M3).
+		if s.Role == RoleOwner {
+			return allow()
+		}
+		return deny("owner_only")
+	case RoomManage:
+		// Die Rolle zählt zuerst: Wer nicht Besitzer ist, erfährt nicht, ob der Raum existiert.
+		if s.Role != RoleOwner {
+			return deny("owner_only")
+		}
+		if !r.Exists {
+			return deny("no_such_room")
+		}
+		return allow()
+	case RoomRead, RoomSend:
+		if !r.Exists {
+			return deny("no_such_room")
+		}
+		switch r.Visibility {
+		case VisCommunity:
+			return allow()
+		case VisPrivate:
+			// Der Besitzer ist NICHT automatisch Mitglied: nur die eigene Liste zählt.
+			if r.IsMember {
+				return allow()
+			}
+			return deny("not_member")
+		}
+		return deny("unknown_visibility")
+	}
+	return deny("unknown_action")
+}
+
+// Actions listet alle bekannten Aktionen (für Tests und die Handbuchseite).
+func Actions() []string { return []string{RoomCreate, RoomManage, RoomRead, RoomSend} }
