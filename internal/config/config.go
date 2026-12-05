@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"shipit-connect/internal/servername"
@@ -19,6 +21,9 @@ type Config struct {
 	Listen            string
 	AllowInsecureHTTP bool
 	LogLevel          string
+	DatabaseURL       string // Geheimnis: nie ausgeben
+	SessionDays       int
+	ProxyHeader       string
 }
 
 // ConfigFileEnv nennt die Umgebungsvariable, die auf eine optionale Konfigurationsdatei zeigt.
@@ -98,7 +103,20 @@ func Load(environ []string) (*Config, error) {
 			}
 		case "SHIPIT_LOG_LEVEL":
 			c.LogLevel = strings.ToLower(v)
+		case "SHIPIT_DATABASE_URL":
+			c.DatabaseURL = v
+		case "SHIPIT_SESSION_DAYS":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 365 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl von 1 bis 365, war %q", f.Env, v))
+			}
+			c.SessionDays = n
+		case "SHIPIT_TRUSTED_PROXY_HEADER":
+			c.ProxyHeader = http.CanonicalHeaderKey(strings.TrimSpace(v))
 		}
+	}
+	if u, err := url.Parse(c.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		problems = append(problems, "SHIPIT_DATABASE_URL: muss mit postgres:// oder postgresql:// beginnen (der Wert wird aus Sicherheitsgründen nicht angezeigt)")
 	}
 	if err := servername.Validate(c.ServerName); err != nil {
 		problems = append(problems, fmt.Sprintf("SHIPIT_SERVER_NAME %q: %v", c.ServerName, err))
@@ -176,5 +194,8 @@ func (c *Config) Redacted() map[string]string {
 		"data_dir":        c.DataDir,
 		"listen":          c.Listen,
 		"log_level":       c.LogLevel,
+		"database":        "gesetzt",
+		"session_days":    strconv.Itoa(c.SessionDays),
+		"proxy_header":    c.ProxyHeader,
 	}
 }

@@ -1,0 +1,97 @@
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export interface Running {
+  baseURL: string;
+  ownerLink: string;
+  pid: number;
+  stateFile: string;
+  schema: string;
+}
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const bin = join(root, "bin/shipitd");
+export const stateFile = join(tmpdir(), "shipit-e2e-state.json");
+
+function freePort(): Promise<number> {
+  return new Promise((res, rej) => {
+    const s = createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = (s.address() as { port: number }).port;
+      s.close(() => res(p));
+    });
+    s.on("error", rej);
+  });
+}
+
+function run(env: NodeJS.ProcessEnv, args: string[]): string {
+  return execFileSync(bin, args, { env, encoding: "utf8" });
+}
+
+export async function start(): Promise<Running> {
+  if (!existsSync(bin)) throw new Error(`${bin} fehlt: erst \`make build\` ausführen`);
+  const dbBase = process.env.SHIPIT_TEST_DATABASE_URL;
+  if (!dbBase) throw new Error("SHIPIT_TEST_DATABASE_URL ist nicht gesetzt (make e2e startet die Testdatenbank)");
+  const schema = "e2e_" + Math.random().toString(16).slice(2, 10);
+  // eigenes Schema, damit der Lauf nichts anderes berührt
+  execFileSync("psql", [dbBase, "-v", "ON_ERROR_STOP=1", "-qc", `CREATE SCHEMA ${schema}`]);
+  // Die Adresse der privaten Testdatenbank hat keinen Host (nur einen Socket-Pfad im Anfrageteil), den
+  // die URL-Klasse nicht annimmt; deshalb wird der Suchpfad als Text angehängt.
+  const dbURL = dbBase + (dbBase.includes("?") ? "&" : "?") + "search_path=" + schema;
+
+  const port = await freePort();
+  const baseURL = `http://127.0.0.1:${port}`;
+  const dir = mkdtempSync(join(tmpdir(), "shipit-e2e-"));
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    SHIPIT_SERVER_NAME: "e2e.example.org",
+    SHIPIT_PUBLIC_BASE_URL: baseURL,
+    SHIPIT_ALLOW_INSECURE_HTTP: "true",
+    SHIPIT_DATA_DIR: dir,
+    SHIPIT_DATABASE_URL: dbURL,
+    SHIPIT_LISTEN: `127.0.0.1:${port}`,
+  };
+  const ownerLink = run(env, ["invite", "-role", "owner", "-uses", "1", "-note", "e2e"]).split("\n").find((l) => l.includes("/#/einladung/"))!.trim();
+  const child: ChildProcess = spawn(bin, [], { env, stdio: ["ignore", "ignore", "pipe"], detached: false });
+  let log = "";
+  child.stderr?.on("data", (d) => (log += d));
+  for (let i = 0; i < 100; i++) {
+    try {
+      const r = await fetch(`${baseURL}/healthz`);
+      if (r.ok) break;
+    } catch {
+      /* noch nicht bereit */
+    }
+    if (child.exitCode !== null) throw new Error(`Server beendet: ${log}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const state: Running = { baseURL, ownerLink, pid: child.pid!, stateFile, schema };
+  writeFileSync(stateFile, JSON.stringify(state));
+  return state;
+}
+
+export function stop(): void {
+  if (!existsSync(stateFile)) return;
+  const s = JSON.parse(readFileSync(stateFile, "utf8")) as Running;
+  try {
+    process.kill(s.pid, "SIGTERM");
+  } catch {
+    /* schon beendet */
+  }
+  const dbBase = process.env.SHIPIT_TEST_DATABASE_URL;
+  if (dbBase) {
+    try {
+      execFileSync("psql", [dbBase, "-qc", `DROP SCHEMA IF EXISTS ${s.schema} CASCADE`]);
+    } catch {
+      /* Aufräumen ist best effort */
+    }
+  }
+}
+
+export function state(): Running {
+  return JSON.parse(readFileSync(stateFile, "utf8")) as Running;
+}

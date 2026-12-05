@@ -8,7 +8,7 @@ seit: M1
 
 # Server betreiben
 
-> **Umfang heute (M1-Fundament):** Der Server startet, prüft seine Konfiguration, schreibt seinen Namen fest und beantwortet drei Anfragen (siehe [Schnittstellen](schnittstellen.md)). Konten, Nachrichten, Anhänge und Anrufe sind noch **nicht** gebaut. Die Abschnitte unten beschreiben ausschließlich, was es heute gibt.
+> **Umfang heute (M1, Scheibe 1):** Der Server startet, prüft seine Konfiguration, schreibt seinen Namen fest, verwaltet **Konten, Anmeldungen und Einladungen** in einer PostgreSQL-Datenbank und liefert den [Web-Client](../clients/web.md) aus (siehe [Schnittstellen](schnittstellen.md)). Nachrichten, Anhänge und Anrufe sind noch **nicht** gebaut. Die Abschnitte unten beschreiben ausschließlich, was es heute gibt.
 
 ## Starten und beenden
 
@@ -16,6 +16,8 @@ seit: M1
 shipitd            Server starten
 shipitd -version   Version ausgeben
 shipitd -check-config   Konfiguration prüfen, ohne zu starten und ohne etwas zu speichern
+shipitd invite [-uses N] [-days N] [-role member|owner] [-note TEXT]   Einladung erstellen
+shipitd reset-password BENUTZERNAME   Passwort eines Kontos neu setzen
 ```
 
 Alle Einstellungen kommen aus Umgebungsvariablen oder einer Konfigurationsdatei ([Konfigurationsreferenz](konfigurationsreferenz.md)). Der Server kennt keine eingebauten Adressen.
@@ -37,7 +39,62 @@ Konfiguration ungültig:
 Pflichtwert SHIPIT_SERVER_NAME fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
 Pflichtwert SHIPIT_PUBLIC_BASE_URL fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
 Pflichtwert SHIPIT_DATA_DIR fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
+Pflichtwert SHIPIT_DATABASE_URL fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
 ```
+
+`-check-config` prüft nur die Einstellungen. Es baut **keine** Verbindung zur Datenbank auf; ob sie erreichbar ist, zeigt erst der Start.
+
+## Konten und Einladungen verwalten
+
+Die Befehle `invite` und `reset-password` brauchen **dieselbe Konfiguration wie der Server** (Umgebungsvariablen oder `.env`), vor allem `SHIPIT_DATABASE_URL`. Sie laufen auf dem Server-Rechner und können neben dem laufenden Server benutzt werden.
+
+### Den ersten Besitzer anlegen
+
+Es gibt keine Anmeldung ohne Einladung, auch nicht für den ersten Nutzer. Lege deshalb nach der Installation eine Einladung für den ersten Besitzer an:
+
+```text
+$ shipitd invite -role owner -note "erster Besitzer"
+Einladung 1 erstellt (owner, 1× verwendbar, gültig bis 12.12.2026 02:40).
+Link (wird nur jetzt angezeigt, gespeichert wird nur ein Hash):
+https://chat.example.org/#/einladung/<langer Code>
+```
+
+Öffne den Link im Browser und lege das Konto an ([Web-Client](../clients/web.md)). Der Link steht **nur in dieser Ausgabe**; der Server speichert nur einen Hash und kann ihn nicht erneut anzeigen. Ging er verloren, erstelle eine neue Einladung. Der Link beginnt mit der konfigurierten `SHIPIT_PUBLIC_BASE_URL`.
+
+Optionen von `invite`:
+
+| Option | Standard | Bedeutung |
+|---|---|---|
+| `-uses N` | `1` | wie oft die Einladung verwendbar ist |
+| `-days N` | `7` | Gültigkeit in Tagen |
+| `-role` | `member` | Rolle des neuen Kontos: `member` (Mitglied) oder `owner` (Besitzer) |
+| `-note TEXT` | leer | Notiz für dich, z. B. für wen die Einladung ist |
+
+Weitere Einladungen können Besitzer im Web-Client unter **Einladungen** selbst erstellen. **Besitzer** dürfen Einladungen erstellen und zurückziehen; **Mitglieder** nicht. Weitere Rechte und Rollen kommen mit M3.
+
+### Passwort zurücksetzen
+
+```text
+$ shipitd reset-password anna
+Neues Passwort (wird nur jetzt angezeigt; alle Geräte sind abgemeldet):
+<Zufallspasswort>
+```
+
+Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. Gib das Passwort sicher an die Person weiter; sie sollte es sofort im Web-Client unter **Passwort** ändern. Bei einem unbekannten Namen meldet der Befehl `Benutzer "…" gibt es nicht.` (Exit-Code `1`); ohne Namen gibt er den Aufruf aus (Exit-Code `2`).
+
+### Wie Konten geschützt sind
+
+| Maßnahme | Wirkung |
+|---|---|
+| Passwörter nur als Argon2id-Hash (64 MiB, 3 Durchläufe, 4 Threads) | Aus der Datenbank lässt sich kein Passwort lesen |
+| Anmelde- und Einladungscodes nur als SHA-256-Hash | Ein Datenbankabzug enthält keine nutzbaren Codes |
+| Sperre nach 10 Fehlversuchen in 10 Minuten, je Benutzername **und** je Adresse | Erschwert Raten; dieselbe Meldung für unbekannte Benutzer und falsche Passwörter |
+| Bei unbekanntem Benutzer rechnet der Server mit einem Platzhalter-Hash (gleicher Rechenaufwand wie bei falschem Passwort) | Soll verhindern, dass sich Konten über die Antwortzeit erraten lassen. Der Aufwand ist gleich, **gemessen** wurde die Antwortzeit bisher nicht |
+| Cookie `__Host-…`, `HttpOnly`, `SameSite=Strict`, `Secure` bei `https` | Kein Zugriff durch Skripte, kein Mitsenden an fremde Seiten |
+| Prüfung des `Origin` bei ändernden Anfragen | Schutz vor Anfragen fremder Webseiten (CSRF) |
+| Zeitangaben aus der Datenbankuhr | Ablauf und Sperrfenster hängen nicht an der Serveruhr |
+
+**Adresse für die Sperre hinter einem Reverse-Proxy:** Ohne Einstellung zählt der Server die Adresse der Verbindung. Hinter einem Proxy wäre das immer der Proxy; setze dann `SHIPIT_TRUSTED_PROXY_HEADER` ([Konfigurationsreferenz](konfigurationsreferenz.md)), und zwar **nur**, wenn ausschließlich dein Proxy den Server erreichen kann.
 
 ## Der Servername ist fest
 
@@ -80,3 +137,6 @@ Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht,
 | `http ist nur mit SHIPIT_ALLOW_INSECURE_HTTP=true erlaubt` | Öffentliche Adresse beginnt mit `http://` | `https://` verwenden; `http` nur für lokale Entwicklung |
 | `ungültiger Servername … IP-Adressen sind als Servername nicht erlaubt` | Servername ist eine IP-Adresse | Einen Hostnamen verwenden, z. B. `chat.example.org` |
 | Exit-Code `2` beim Start | Konfiguration ungültig oder Namenskonflikt | Die Ausgabe nennt jedes Problem einzeln |
+| Nutzer meldet „zu viele Fehlversuche“ | Sperre nach 10 Fehlversuchen in 10 Minuten | Warten (die Meldung nennt die Minuten). Hinter einem Proxy ohne `SHIPIT_TRUSTED_PROXY_HEADER` teilen sich **alle** Nutzer eine Adresse und sperren sich gegenseitig |
+| Einladungslink verloren | Der Link wird nur einmal angezeigt | Neue Einladung erstellen |
+| Besitzer ausgesperrt | Passwort vergessen | `shipitd reset-password NAME` |

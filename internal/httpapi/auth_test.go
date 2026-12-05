@@ -1,0 +1,342 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"shipit-connect/internal/accounts"
+	"shipit-connect/internal/config"
+	"shipit-connect/internal/db/dbtest"
+	"shipit-connect/internal/password"
+)
+
+const (
+	base = "https://a.example.org"
+	pw   = "korrektes pferd batterie"
+)
+
+type env struct {
+	t   *testing.T
+	h   http.Handler
+	acc *accounts.Service
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	d := dbtest.New(t)
+	acc, err := accounts.New(d, accounts.Options{Params: password.Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 32, SaltLen: 16}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{ServerName: "a.example.org", PublicBaseURL: base, SessionDays: 30, DataDir: "/x", Listen: ":0", LogLevel: "info"}
+	return &env{t, NewServer(Deps{Config: cfg, Accounts: acc}).Handler(), acc}
+}
+
+type resp struct{ *httptest.ResponseRecorder }
+
+func (r resp) json() map[string]any {
+	var m map[string]any
+	_ = json.Unmarshal(r.Body.Bytes(), &m)
+	return m
+}
+
+func (r resp) errCode() string {
+	if e, ok := r.json()["error"].(map[string]any); ok {
+		s, _ := e["code"].(string)
+		return s
+	}
+	return ""
+}
+
+func (r resp) cookie() *http.Cookie {
+	for _, c := range r.Result().Cookies() {
+		if strings.Contains(c.Name, "shipit_session") {
+			return c
+		}
+	}
+	return nil
+}
+
+// do sendet eine Anfrage wie ein Browser der öffentlichen Herkunft.
+func (e *env) do(method, path string, body any, cookie *http.Cookie, mods ...func(*http.Request)) resp {
+	e.t.Helper()
+	var rd *bytes.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	} else {
+		rd = bytes.NewReader(nil)
+	}
+	r := httptest.NewRequest(method, path, rd)
+	r.Header.Set("Content-Type", "application/json")
+	if method != "GET" && method != "HEAD" {
+		r.Header.Set("Origin", base)
+	}
+	r.RemoteAddr = "198.51.100.10:4000"
+	if cookie != nil {
+		r.AddCookie(cookie)
+	}
+	for _, m := range mods {
+		m(r)
+	}
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, r)
+	return resp{rec}
+}
+
+// account legt über die Konten-Schicht ein Konto an und liefert das Sitzungs-Cookie.
+func (e *env) account(role, name string) *http.Cookie {
+	e.t.Helper()
+	ctx := context.Background()
+	_, tok, err := e.acc.CreateInvite(ctx, nil, role, 1, time.Hour, "")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_, sess, err := e.acc.Register(ctx, tok, name, name, pw, "Test", "ua", "198.51.100.10")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return &http.Cookie{Name: cookieSecure, Value: sess}
+}
+
+func TestRegisterLoginFlowWithCookieFlags(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+
+	// Besitzer erstellt Einladung; Link kommt aus der konfigurierten Adresse, Token im Fragment
+	r := e.do("POST", "/api/v1/invites", map[string]any{"max_uses": 1, "days": 7, "note": "für Anna"}, owner)
+	if r.Code != 201 {
+		t.Fatalf("Einladung: %d %s", r.Code, r.Body)
+	}
+	link, _ := r.json()["link"].(string)
+	if !strings.HasPrefix(link, base+"/#/einladung/") {
+		t.Fatalf("Link: %q", link)
+	}
+	tok := strings.TrimPrefix(link, base+"/#/einladung/")
+
+	// Registrieren setzt ein sicheres Cookie
+	r = e.do("POST", "/api/v1/register", map[string]any{"invite": tok, "username": "anna", "display_name": "Anna", "password": pw}, nil)
+	if r.Code != 201 {
+		t.Fatalf("Registrierung: %d %s", r.Code, r.Body)
+	}
+	c := r.cookie()
+	if c == nil || c.Name != cookieSecure || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Domain != "" || c.MaxAge != 30*24*3600 {
+		t.Fatalf("Cookie-Eigenschaften falsch: %+v", c)
+	}
+	if u, _ := r.json()["user"].(map[string]any); u["id"] != "@anna:a.example.org" || u["role"] != "member" {
+		t.Fatalf("Benutzer: %v", r.json())
+	}
+	if strings.Contains(r.Body.String(), tok) || strings.Contains(r.Body.String(), "password") {
+		t.Fatal("Antwort enthält Geheimnisse")
+	}
+
+	// Mit dem Cookie ist man angemeldet
+	if r = e.do("GET", "/api/v1/me", nil, c); r.Code != 200 {
+		t.Fatalf("me: %d", r.Code)
+	}
+	// Abmelden wirkt sofort
+	if r = e.do("POST", "/api/v1/logout", nil, c); r.Code != 204 {
+		t.Fatalf("logout: %d", r.Code)
+	}
+	if cc := r.cookie(); cc == nil || cc.MaxAge >= 0 {
+		t.Fatal("Cookie muss gelöscht werden")
+	}
+	if r = e.do("GET", "/api/v1/me", nil, c); r.Code != 401 {
+		t.Fatalf("nach Logout muss 401 kommen: %d", r.Code)
+	}
+	// Erneut anmelden
+	if r = e.do("POST", "/api/v1/login", map[string]any{"username": "Anna", "password": pw, "device_name": "Laptop"}, nil); r.Code != 200 || r.cookie() == nil {
+		t.Fatalf("login: %d %s", r.Code, r.Body)
+	}
+}
+
+func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
+	e := newEnv(t)
+	member := e.account(accounts.RoleMember, "anna")
+	owner := e.account(accounts.RoleOwner, "chef")
+
+	// Jede geschützte Route der Tabelle: ohne Anmeldung 401, als Mitglied je nach Rolle 403 oder erreichbar.
+	// Der Test bricht, wenn eine neue Route nicht hier eingeordnet wurde (Test T3).
+	geschuetzt := map[string]bool{ // true = nur Besitzer
+		"POST /api/v1/logout": false, "GET /api/v1/me": false, "GET /api/v1/sessions": false,
+		"DELETE /api/v1/sessions/{id}": false, "POST /api/v1/password": false,
+		"GET /api/v1/invites": true, "POST /api/v1/invites": true, "DELETE /api/v1/invites/{id}": true,
+	}
+	oeffentlich := map[string]bool{
+		"GET /healthz": true, "GET /config": true, "GET /.well-known/shipit/server": true,
+		"POST /api/v1/register": true, "POST /api/v1/login": true,
+	}
+	for _, d := range Docs() {
+		k := d.Method + " " + d.Path
+		if _, ok := geschuetzt[k]; ok {
+			continue
+		}
+		if !oeffentlich[k] {
+			t.Errorf("Route %s ist weder als geschützt noch als öffentlich eingeordnet: Test T3 muss sie kennen", k)
+		}
+	}
+	for k, nurOwner := range geschuetzt {
+		method, path, _ := strings.Cut(k, " ")
+		path = strings.ReplaceAll(path, "{id}", "1")
+		if r := e.do(method, path, map[string]any{}, nil); r.Code != 401 {
+			t.Errorf("%s ohne Anmeldung: %d statt 401", k, r.Code)
+		}
+		if nurOwner {
+			if r := e.do(method, path, map[string]any{}, member); r.Code != 403 {
+				t.Errorf("%s als Mitglied: %d statt 403", k, r.Code)
+			}
+			if r := e.do(method, path, map[string]any{"max_uses": 1, "days": 1}, owner); r.Code == 401 || r.Code == 403 {
+				t.Errorf("%s als Besitzer: %d", k, r.Code)
+			}
+		}
+	}
+}
+
+func TestOriginProtection(t *testing.T) {
+	e := newEnv(t)
+	c := e.account(accounts.RoleOwner, "chef")
+	fremd := func(r *http.Request) { r.Header.Set("Origin", "https://boese.example.net") }
+	keine := func(r *http.Request) { r.Header.Del("Origin") }
+
+	if r := e.do("POST", "/api/v1/logout", nil, c, fremd); r.Code != 403 || r.errCode() != "bad_origin" {
+		t.Errorf("fremde Herkunft mit Cookie: %d %s", r.Code, r.Body)
+	}
+	if r := e.do("POST", "/api/v1/login", map[string]any{"username": "x", "password": "y"}, nil, fremd); r.Code != 403 {
+		t.Errorf("Login von fremder Herkunft: %d", r.Code)
+	}
+	if r := e.do("POST", "/api/v1/logout", nil, c, keine); r.Code != 403 {
+		t.Errorf("ändernde Anfrage ohne Origin, aber mit Cookie, muss abgelehnt werden: %d", r.Code)
+	}
+	// Ohne Origin und ohne Cookie (Programme) ist erlaubt
+	if r := e.do("POST", "/api/v1/login", map[string]any{"username": "x", "password": "y"}, nil, keine); r.Code != 401 {
+		t.Errorf("Programmzugriff ohne Cookie: %d", r.Code)
+	}
+	// Lesen geht ohne Origin
+	if r := e.do("GET", "/api/v1/me", nil, c, keine); r.Code != 200 {
+		t.Errorf("GET: %d", r.Code)
+	}
+	// Das Cookie allein reicht nicht: ein erfundener Wert
+	if r := e.do("GET", "/api/v1/me", nil, &http.Cookie{Name: cookieSecure, Value: "erfunden"}); r.Code != 401 {
+		t.Errorf("erfundenes Cookie: %d", r.Code)
+	}
+}
+
+func TestLoginThrottleReturns429WithRetryAfter(t *testing.T) {
+	e := newEnv(t)
+	e.account(accounts.RoleMember, "anna")
+	for i := 0; i < accounts.ThrottleMax; i++ {
+		if r := e.do("POST", "/api/v1/login", map[string]any{"username": "anna", "password": "falsch-falsch"}, nil); r.Code != 401 {
+			t.Fatalf("Versuch %d: %d", i, r.Code)
+		}
+	}
+	r := e.do("POST", "/api/v1/login", map[string]any{"username": "anna", "password": pw}, nil)
+	if r.Code != 429 || r.errCode() != "throttled" || r.Header().Get("Retry-After") == "" {
+		t.Fatalf("Sperre: %d %s %v", r.Code, r.Body, r.Header())
+	}
+}
+
+func TestErrorsDoNotLeak(t *testing.T) {
+	e := newEnv(t)
+	e.account(accounts.RoleMember, "anna")
+	a := e.do("POST", "/api/v1/login", map[string]any{"username": "anna", "password": "falsch-falsch"}, nil)
+	b := e.do("POST", "/api/v1/login", map[string]any{"username": "gibtsnicht", "password": "falsch-falsch"}, nil)
+	if a.Code != b.Code || a.Body.String() != b.Body.String() {
+		t.Errorf("falsches Passwort und unbekannter Benutzer müssen gleich antworten:\n%s\n%s", a.Body, b.Body)
+	}
+	// Kaputte und zu große Eingaben
+	if r := e.do("POST", "/api/v1/login", nil, nil, func(r *http.Request) { r.Body = http.NoBody }); r.Code != 400 {
+		t.Errorf("leerer Rumpf: %d", r.Code)
+	}
+	if r := e.do("POST", "/api/v1/login", map[string]any{"username": "a", "password": "b", "extra": 1}, nil); r.Code != 400 || r.errCode() != "bad_json" {
+		t.Errorf("unbekanntes Feld: %d %s", r.Code, r.Body)
+	}
+	gross := map[string]any{"username": "a", "password": strings.Repeat("x", 20000)}
+	if r := e.do("POST", "/api/v1/login", gross, nil); r.Code != 413 {
+		t.Errorf("zu großer Rumpf: %d", r.Code)
+	}
+	if r := e.do("GET", "/api/v1/gibt-es-nicht", nil, nil); r.Code != 404 || r.errCode() != "not_found" {
+		t.Errorf("unbekannter API-Pfad: %d %s", r.Code, r.Body)
+	}
+}
+
+func TestSessionsOwnershipOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	a := e.account(accounts.RoleMember, "anna")
+	b := e.account(accounts.RoleMember, "bob")
+	ra := e.do("GET", "/api/v1/sessions", nil, a)
+	list, _ := ra.json()["sessions"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["current"] != true {
+		t.Fatalf("Sitzungsliste: %s", ra.Body)
+	}
+	id := int(list[0].(map[string]any)["id"].(float64))
+	path := "/api/v1/sessions/" + itoa(id)
+	if r := e.do("DELETE", path, nil, b); r.Code != 404 {
+		t.Errorf("fremde Sitzung beenden: %d", r.Code)
+	}
+	if r := e.do("GET", "/api/v1/me", nil, a); r.Code != 200 {
+		t.Error("Sitzung von anna muss weiter gelten")
+	}
+	if r := e.do("DELETE", path, nil, a); r.Code != 204 {
+		t.Errorf("eigene Sitzung beenden: %d", r.Code)
+	}
+	if r := e.do("GET", "/api/v1/me", nil, a); r.Code != 401 {
+		t.Errorf("beendete Sitzung: %d", r.Code)
+	}
+}
+
+func itoa(i int) string {
+	b, _ := json.Marshal(i)
+	return string(b)
+}
+
+func TestInviteStatusOverHTTPAndRevoke(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	r := e.do("POST", "/api/v1/invites", map[string]any{"max_uses": 2, "days": 3}, owner)
+	id := int(r.json()["invite"].(map[string]any)["id"].(float64))
+	list := e.do("GET", "/api/v1/invites", nil, owner)
+	if strings.Contains(list.Body.String(), "token") || strings.Contains(list.Body.String(), "#/einladung") {
+		t.Fatal("die Liste darf kein Token und keinen Link enthalten")
+	}
+	if r := e.do("DELETE", "/api/v1/invites/"+itoa(id), nil, owner); r.Code != 204 {
+		t.Fatalf("zurückziehen: %d", r.Code)
+	}
+	list = e.do("GET", "/api/v1/invites", nil, owner)
+	if !strings.Contains(list.Body.String(), `"status":"zurückgezogen"`) {
+		t.Fatalf("Status: %s", list.Body)
+	}
+	if r := e.do("DELETE", "/api/v1/invites/99999", nil, owner); r.Code != 404 {
+		t.Fatalf("unbekannte Einladung: %d", r.Code)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	e := newEnv(t)
+	r := e.do("GET", "/healthz", nil, nil)
+	for k, want := range map[string]string{
+		"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+		"Cross-Origin-Opener-Policy": "same-origin", "Cache-Control": "no-store",
+	} {
+		if got := r.Header().Get(k); got != want {
+			t.Errorf("%s = %q, erwartet %q", k, got, want)
+		}
+	}
+	csp := r.Header().Get("Content-Security-Policy")
+	for _, w := range []string{"default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "object-src 'none'"} {
+		if !strings.Contains(csp, w) {
+			t.Errorf("CSP enthält nicht %q: %s", w, csp)
+		}
+	}
+	if strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "unsafe-eval") {
+		t.Error("CSP darf kein unsafe-inline/unsafe-eval erlauben")
+	}
+	if !strings.Contains(r.Header().Get("Strict-Transport-Security"), "max-age") {
+		t.Error("HSTS fehlt bei https")
+	}
+}

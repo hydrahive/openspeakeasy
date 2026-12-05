@@ -89,3 +89,62 @@ func TestAusnahmeBrauchtBegruendungUndVeraltetWirdGemeldet(t *testing.T) {
 		t.Errorf("veraltete Ausnahme nicht erkannt: %v", alt)
 	}
 }
+
+// Go-Importpfade gelten nicht als Betreiberadressen, aber nur genau in Importzeilen und nur für bekannte Modulquellen.
+func TestImportpfadeSindKeineAdressen(t *testing.T) {
+	ok := []string{
+		"\t\"github.com/jackc/pgx/v5\"",
+		"\tpgx \"github.com/jackc/pgx/v5\"",
+		"import \"golang.org/x/crypto/argon2\"",
+		"\t_ \"github.com/jackc/pgx/v5/stdlib\" // Treiber",
+	}
+	for _, z := range ok {
+		if v := verstoesse(t, "internal/x/x.go", z+"\n"); len(v) != 0 {
+			t.Errorf("Importzeile darf kein Verstoß sein: %q -> %v", z, v)
+		}
+	}
+	// Gegenproben: dieselbe Form mit echter Betreiberadresse oder außerhalb einer Importzeile bleibt ein Verstoß
+	schlecht := []string{
+		"\t\"chat.mein-server.de/api\"",
+		"\treturn \"github.com/mein-konto/geheim\"",
+		"\tcase \"github.com/x/y\":",
+		"\tbase := \"github.com/x/y\"",
+		"\t\"github.com/x/y\", \"chat.mein-server.de\"",
+	}
+	for _, z := range schlecht {
+		if v := verstoesse(t, "internal/x/x.go", z+"\n"); len(v) == 0 {
+			t.Errorf("muss ein Verstoß bleiben: %q", z)
+		}
+	}
+	// Andere Dateitypen bekommen die Importregel nicht
+	if v := verstoesse(t, "web/x.ts", "import x from \"github.com/jackc/pgx\"\n"); len(v) == 0 {
+		t.Error("die Importregel gilt nur für .go-Dateien")
+	}
+}
+
+func TestFunktionsaufrufIstKeineDomain(t *testing.T) {
+	if v := verstoesse(t, "web/x.ts", "await api.me()\n"); len(v) != 0 {
+		t.Errorf("api.me() ist ein Aufruf: %v", v)
+	}
+	if v := verstoesse(t, "web/x.ts", "const h = \"chat.mein-server.de\"\n"); len(v) == 0 {
+		t.Error("echte Domain muss gefunden werden")
+	}
+	// Ein Aufruf-ähnlicher Name direkt vor einer Klammer darf eine echte Domain nicht verstecken
+	if v := verstoesse(t, "web/x.ts", "fetch(\"https://chat.mein-server.de/x\")\n"); len(v) == 0 {
+		t.Error("URL im Aufruf muss gefunden werden")
+	}
+}
+
+func TestEndeZuEndeUndCIDateienDuerfenLoopback(t *testing.T) {
+	for _, rel := range []string{"clients/web/e2e/server.ts", ".github/workflows/check.yml"} {
+		if v := verstoesse(t, rel, "const a = \"127.0.0.1:5432\"\n"); len(v) != 0 {
+			t.Errorf("%s: Loopback erlaubt: %v", rel, v)
+		}
+		if v := verstoesse(t, rel, "const a = \"chat.mein-server.de\"\n"); len(v) == 0 {
+			t.Errorf("%s: echte Domain bleibt verboten", rel)
+		}
+		if v := verstoesse(t, rel, "const a = \"8.8.8.8\"\n"); len(v) == 0 {
+			t.Errorf("%s: echte IP bleibt verboten", rel)
+		}
+	}
+}

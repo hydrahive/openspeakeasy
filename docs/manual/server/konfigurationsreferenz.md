@@ -20,6 +20,9 @@ Konfiguration prüfen, ohne zu starten: `shipitd -check-config`.
 | [`SHIPIT_SERVER_NAME`](#shipit_server_name) | **ja** | – | M1 |
 | [`SHIPIT_PUBLIC_BASE_URL`](#shipit_public_base_url) | **ja** | – | M1 |
 | [`SHIPIT_DATA_DIR`](#shipit_data_dir) | **ja** | – | M1 |
+| [`SHIPIT_DATABASE_URL`](#shipit_database_url) | **ja** | – | M1 |
+| [`SHIPIT_SESSION_DAYS`](#shipit_session_days) | nein | `30` | M1 |
+| [`SHIPIT_TRUSTED_PROXY_HEADER`](#shipit_trusted_proxy_header) | nein | – | M1 |
 | [`SHIPIT_LISTEN`](#shipit_listen) | nein | `:8080` | M1 |
 | [`SHIPIT_ALLOW_INSECURE_HTTP`](#shipit_allow_insecure_http) | nein | `false` | M1 |
 | [`SHIPIT_LOG_LEVEL`](#shipit_log_level) | nein | `info` | M1 |
@@ -52,6 +55,37 @@ Wird beim ersten Start angelegt (Rechte 0700). Gehört in die Datensicherung. Ei
 
 - Pflichtwert, kein Standard.
 - Beispiel: `SHIPIT_DATA_DIR=/var/lib/shipit-connect`
+- Eingeführt in: M1
+
+## shipit_database_url
+
+**`SHIPIT_DATABASE_URL`** – Adresse der PostgreSQL-Datenbank (enthält das Datenbankpasswort).
+
+Üblicher Aufbau: `postgres://<benutzer>:<passwort>@<host>/<datenbank>`. Der Server legt beim Start fehlende Tabellen an und führt neue Schema-Änderungen selbst aus (Migrationen). Die Adresse enthält ein Geheimnis: Sie steht nur in deiner `.env`, wird nie ausgegeben oder protokolliert und gehört nicht in Git. Die Datenbank gehört in die Datensicherung. Eine Datenbank gehört genau zu einem Servernamen: Wird sie unter einem anderen Namen betrieben, startet der Server nicht.
+
+- Pflichtwert, kein Standard.
+- Beispiel: `SHIPIT_DATABASE_URL=postgres://shipit:CHANGE-ME@db.example.org/shipit`
+- Eingeführt in: M1
+- Geheimnis: wird nie ausgegeben oder protokolliert.
+
+## shipit_session_days
+
+**`SHIPIT_SESSION_DAYS`** – Wie lange eine Anmeldung auf einem Gerät gültig bleibt, in Tagen (1 bis 365).
+
+Danach muss sich der Nutzer auf diesem Gerät neu anmelden. Nutzer können Geräte jederzeit selbst abmelden; das wirkt sofort. Ein Zurücksetzen des Passworts beendet alle Anmeldungen.
+
+- Standard: `30`
+- Beispiel: `SHIPIT_SESSION_DAYS=30`
+- Eingeführt in: M1
+
+## shipit_trusted_proxy_header
+
+**`SHIPIT_TRUSTED_PROXY_HEADER`** – Kopfzeile, aus der die Adresse des Besuchers gelesen wird, wenn ein Reverse-Proxy davor steht.
+
+Leer (Standard): Es zählt die Adresse der Verbindung. Hinter einem Reverse-Proxy ist das die Adresse des Proxys, und die Sperre nach Fehlversuchen würde alle Besucher gemeinsam treffen. Setze dann den Namen der Kopfzeile, die dein Proxy setzt (bei Caddy `X-Forwarded-For`). **Nur setzen, wenn ausschließlich der Proxy den Server erreichen kann**, sonst kann jeder die Zeile fälschen und die Sperre umgehen. Es wird der letzte Eintrag der Zeile verwendet (der vom Proxy angefügte).
+
+- Standard: ``
+- Beispiel: `SHIPIT_TRUSTED_PROXY_HEADER=X-Forwarded-For`
 - Eingeführt in: M1
 
 ## shipit_listen

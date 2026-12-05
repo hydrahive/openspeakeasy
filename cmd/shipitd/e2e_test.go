@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"shipit-connect/internal/db/dbtest"
 	"strings"
 	"testing"
 	"time"
@@ -84,16 +85,18 @@ func warteBis(t *testing.T, url string) map[string]any {
 // T17: Dieselbe Programmdatei läuft als zwei getrennte Server mit zwei Konfigurationen.
 func TestT17_ZweiServerEinBuild(t *testing.T) {
 	bin := bauen(t)
-	type inst struct{ name, port, dir string }
+	type inst struct{ name, port, dir, dbURL string }
 	var is []inst
 	for _, n := range []string{"alpha.example.org", "beta.example.org"} {
-		is = append(is, inst{n, freierPort(t), t.TempDir()})
+		// Jede Instanz bekommt ihr eigenes Datenbankschema: zwei Server, zwei getrennte Datenbestände
+		is = append(is, inst{n, freierPort(t), t.TempDir(), dbtest.NewSchema(t)})
 	}
 	for _, i := range is {
 		starte(t, bin, umgebung(
 			"SHIPIT_SERVER_NAME="+i.name,
 			"SHIPIT_PUBLIC_BASE_URL=https://"+i.name,
 			"SHIPIT_DATA_DIR="+i.dir,
+			"SHIPIT_DATABASE_URL="+i.dbURL,
 			"SHIPIT_LISTEN=127.0.0.1:"+i.port,
 		))
 	}
@@ -116,9 +119,9 @@ func TestT17_ZweiServerEinBuild(t *testing.T) {
 func TestT18_Pflichtwerte(t *testing.T) {
 	bin := bauen(t)
 	dir := t.TempDir()
-	voll := []string{"SHIPIT_SERVER_NAME=a.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR=" + dir}
+	voll := []string{"SHIPIT_SERVER_NAME=a.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR=" + dir, "SHIPIT_DATABASE_URL=" + dbtest.NewSchema(t)}
 
-	for i, fehlt := range []string{"SHIPIT_SERVER_NAME", "SHIPIT_PUBLIC_BASE_URL", "SHIPIT_DATA_DIR"} {
+	for i, fehlt := range []string{"SHIPIT_SERVER_NAME", "SHIPIT_PUBLIC_BASE_URL", "SHIPIT_DATA_DIR", "SHIPIT_DATABASE_URL"} {
 		var env []string
 		for _, kv := range voll {
 			if !strings.HasPrefix(kv, fehlt+"=") {
@@ -148,7 +151,7 @@ func TestT18_Pflichtwerte(t *testing.T) {
 	_, _ = cmd1.Process.Wait()
 
 	cmd2 := exec.Command(bin)
-	cmd2.Env = umgebung("SHIPIT_SERVER_NAME=andere.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR="+dir, "SHIPIT_LISTEN=127.0.0.1:"+freierPort(t))
+	cmd2.Env = umgebung("SHIPIT_SERVER_NAME=andere.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR="+dir, "SHIPIT_DATABASE_URL="+voll[3][len("SHIPIT_DATABASE_URL="):], "SHIPIT_LISTEN=127.0.0.1:"+freierPort(t))
 	out, err := cmd2.CombinedOutput()
 	ee, ok := err.(*exec.ExitError)
 	if !ok || ee.ExitCode() != 2 || !strings.Contains(string(out), "weicht vom gespeicherten Namen ab") {

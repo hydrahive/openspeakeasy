@@ -1,17 +1,18 @@
 // Package httpapi enthält die HTTP-Schnittstelle des Servers.
 //
-// Stand M1-Fundament: Gesundheitsprüfung, Client-Konfiguration und Erkennungsdokument.
-// Konten, Nachrichten und Anrufe folgen in den weiteren Schritten von M1.
-//
-// Alle Routen stehen in EINER Tabelle (routes). Aus ihr entstehen die Registrierung und die
-// Handbuchseite „Schnittstellen“ (tools/gen-config-docs). Eine Route ohne Beschreibung
-// besteht den Test nicht.
+// Alle Routen stehen in Tabellen (Route). Aus ihnen entstehen die Registrierung und die
+// Handbuchseite „Schnittstellen“ (tools/gen-config-docs). Eine Route ohne Beschreibung besteht den
+// Test nicht. Die Weboberfläche wird als statische Dateien aus demselben Programm ausgeliefert.
 package httpapi
 
 import (
 	"encoding/json"
+	"io/fs"
+	"log/slog"
 	"net/http"
+	"strings"
 
+	"shipit-connect/internal/accounts"
 	"shipit-connect/internal/buildinfo"
 	"shipit-connect/internal/config"
 )
@@ -23,48 +24,76 @@ type Route struct {
 	Summary string // ein Satz für das Handbuch
 	Auth    string // "keine" oder Beschreibung der nötigen Anmeldung
 	Since   string // Meilenstein
-	handler func(c *config.Config) http.HandlerFunc
+	handler http.HandlerFunc
 }
 
-func routes() []Route {
-	return []Route{
+// Server hält alles, was die Routen brauchen.
+type Server struct {
+	cfg      *config.Config
+	accounts *accounts.Service
+	log      *slog.Logger
+	ui       fs.FS // Weboberfläche (kann leer sein)
+}
+
+// Deps sind die Abhängigkeiten des Servers.
+type Deps struct {
+	Config   *config.Config
+	Accounts *accounts.Service
+	Log      *slog.Logger
+	UI       fs.FS
+}
+
+// NewServer erzeugt den Server. Für die Dokumentation genügt Deps mit leerer Konfiguration.
+func NewServer(d Deps) *Server {
+	l := d.Log
+	if l == nil {
+		l = slog.New(slog.NewTextHandler(nopWriter{}, nil))
+	}
+	cfg := d.Config
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	return &Server{cfg: cfg, accounts: d.Accounts, log: l, ui: d.UI}
+}
+
+type nopWriter struct{}
+
+func (nopWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+func (s *Server) routes() []Route {
+	base := []Route{
 		{
 			Method: "GET", Path: "/healthz", Auth: "keine", Since: "M1",
 			Summary: "Lebenszeichen für Reverse-Proxy und Überwachung. Verrät keine Konfiguration.",
-			handler: func(*config.Config) http.HandlerFunc {
-				return func(w http.ResponseWriter, r *http.Request) {
-					writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-				}
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 			},
 		},
 		{
 			Method: "GET", Path: "/config", Auth: "keine", Since: "M1",
 			Summary: "Client-Konfiguration: Servername, öffentliche Adresse und Versionen. Hier holt jeder Client alles, was nicht im Build steht (keine Geheimnisse).",
-			handler: func(c *config.Config) http.HandlerFunc {
-				return func(w http.ResponseWriter, r *http.Request) {
-					writeJSON(w, http.StatusOK, map[string]any{
-						"server_name":     c.ServerName,
-						"public_base_url": c.PublicBaseURL,
-						"api_version":     buildinfo.APIVersion,
-						"server_version":  buildinfo.Version,
-					})
-				}
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"server_name":     s.cfg.ServerName,
+					"public_base_url": s.cfg.PublicBaseURL,
+					"api_version":     buildinfo.APIVersion,
+					"server_version":  buildinfo.Version,
+				})
 			},
 		},
 		{
 			Method: "GET", Path: "/.well-known/shipit/server", Auth: "keine", Since: "M1",
 			Summary: "Erkennungsdokument: Clients und später andere Server erfahren hier, wer hinter einem Servernamen steckt und wo er erreichbar ist.",
-			handler: func(c *config.Config) http.HandlerFunc {
-				return func(w http.ResponseWriter, r *http.Request) {
-					writeJSON(w, http.StatusOK, map[string]string{
-						"server_name": c.ServerName,
-						"base_url":    c.PublicBaseURL,
-						"api_version": buildinfo.APIVersion,
-					})
-				}
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]string{
+					"server_name": s.cfg.ServerName,
+					"base_url":    s.cfg.PublicBaseURL,
+					"api_version": buildinfo.APIVersion,
+				})
 			},
 		},
 	}
+	return append(base, s.routesAuth()...)
 }
 
 // Doc ist die für das Handbuch nötige Sicht auf eine Route.
@@ -73,27 +102,47 @@ type Doc struct{ Method, Path, Summary, Auth, Since string }
 // Docs liefert alle Routen für die Dokumentationserzeugung.
 func Docs() []Doc {
 	var out []Doc
-	for _, r := range routes() {
+	for _, r := range NewServer(Deps{}).routes() {
 		out = append(out, Doc{r.Method, r.Path, r.Summary, r.Auth, r.Since})
 	}
 	return out
 }
 
-// New baut den Router. Alle Antworten sind JSON und werden nicht zwischengespeichert.
-func New(c *config.Config) http.Handler {
+// Handler baut den Router.
+func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	for _, r := range routes() {
-		mux.HandleFunc(r.Method+" "+r.Path, r.handler(c))
+	for _, r := range s.routes() {
+		mux.HandleFunc(r.Method+" "+r.Path, r.handler)
 	}
-	return secureHeaders(mux)
+	// Unbekannte Pfade unter /api sind JSON-404, alles andere gehört der Weboberfläche.
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, http.StatusNotFound, "not_found", "Diesen Endpunkt gibt es nicht.")
+	})
+	mux.Handle("/", s.uiHandler())
+	return s.secureHeaders(mux)
 }
 
-func secureHeaders(next http.Handler) http.Handler {
+// Content-Security-Policy der Weboberfläche: nur eigene Skripte und Stile, keine fremden Quellen,
+// keine Einbettung in fremde Seiten. Medienverbindungen (M1, später) kommen vom Server selbst.
+const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+	"base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
+
+func (s *Server) secureHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Security-Policy", csp)
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(self), display-capture=(self), geolocation=()")
+		if strings.HasPrefix(s.cfg.PublicBaseURL, "https://") {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		// Programmschnittstellen nie zwischenspeichern; die Oberfläche setzt ihre eigenen Regeln.
+		if !strings.HasPrefix(r.URL.Path, "/assets/") && r.URL.Path != "/" && !strings.HasSuffix(r.URL.Path, ".html") {
+			h.Set("Cache-Control", "no-store")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

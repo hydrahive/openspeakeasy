@@ -28,7 +28,10 @@ func kategorieVon(rel string) kategorie {
 	case strings.HasPrefix(p, "docs/"), strings.HasSuffix(p, ".md"), p == "LICENSE", strings.HasPrefix(p, "LICENSES/"):
 		return docs
 	case strings.HasSuffix(p, "_test.go"), strings.Contains(p, "/testdata/"), strings.HasPrefix(p, "testdata/"),
-		strings.Contains(p, "/tests/"), strings.Contains(base, ".test."), strings.Contains(base, ".spec."):
+		strings.Contains(p, "/tests/"), strings.Contains(p, "/e2e/"), strings.Contains(base, ".test."), strings.Contains(base, ".spec."),
+		strings.HasPrefix(p, ".github/workflows/"):
+		// Ende-zu-Ende-Tests und CI-Abläufe sind Testumgebung: reservierte Namen und Loopback sind dort erlaubt,
+		// echte Adressen weiterhin nicht.
 		return test
 	case strings.HasPrefix(p, "deploy/dev/"), strings.Contains(base, ".dev."):
 		return devcfg
@@ -115,6 +118,10 @@ func platzhalter(h string) bool {
 // scanZeile liefert alle Verstöße einer Zeile.
 func scanZeile(rel string, n int, line string, k kategorie) []Treffer {
 	var out []Treffer
+	// Go-Importpfade (github.com/…, golang.org/x/…) sind Modulnamen, keine Betreiberadressen.
+	if strings.HasSuffix(rel, ".go") && istImportZeile(line) {
+		return nil
+	}
 	gesehen := map[string]bool{}
 	add := func(wert, grund string) {
 		if !gesehen[wert] {
@@ -181,7 +188,12 @@ func scanZeile(rel string, n int, line string, k kategorie) []Treffer {
 		}
 	}
 	// 4. Domainnamen ohne URL-Schema
-	for _, s := range domainRE.FindAllString(line, -1) {
+	for _, loc := range domainRE.FindAllStringIndex(line, -1) {
+		s := line[loc[0]:loc[1]]
+		// Funktions- und Methodenaufruf (api.me(), obj.io(…)): keine Domain
+		if loc[1] < len(line) && line[loc[1]] == '(' {
+			continue
+		}
 		if reservierterName(s) {
 			continue
 		}
@@ -304,4 +316,23 @@ func istBinaer(b []byte) bool {
 		}
 	}
 	return false
+}
+
+// importRE erkennt eine Importzeile in Go: optional `import`, optionaler Alias, genau ein Literal.
+// Nur Modulquellen aus der Liste importQuellen gelten als Import; jede andere Domain bleibt ein Verstoß,
+// auch in Importzeilen. Schlüsselwörter (return, case …) zählen nie als Alias.
+var importRE = regexp.MustCompile(`^\s*(?:import\s+)?(?:([A-Za-z_.][A-Za-z0-9_]*)\s+)?"([A-Za-z0-9._~-]+)/[A-Za-z0-9._~/-]+"\s*(?://.*)?$`)
+
+var importQuellen = map[string]bool{"github.com": true, "golang.org": true, "google.golang.org": true, "gopkg.in": true}
+
+func istImportZeile(line string) bool {
+	m := importRE.FindStringSubmatch(line)
+	if m == nil || !importQuellen[m[2]] {
+		return false
+	}
+	switch m[1] {
+	case "return", "case", "const", "var", "default", "go", "defer":
+		return false
+	}
+	return true
 }

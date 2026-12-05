@@ -16,3 +16,13 @@ Alle Antworten sind JSON und werden nicht zwischengespeichert. Diese Liste entst
 | GET | `/healthz` | keine | M1 | Lebenszeichen für Reverse-Proxy und Überwachung. Verrät keine Konfiguration. |
 | GET | `/config` | keine | M1 | Client-Konfiguration: Servername, öffentliche Adresse und Versionen. Hier holt jeder Client alles, was nicht im Build steht (keine Geheimnisse). |
 | GET | `/.well-known/shipit/server` | keine | M1 | Erkennungsdokument: Clients und später andere Server erfahren hier, wer hinter einem Servernamen steckt und wo er erreichbar ist. |
+| POST | `/api/v1/register` | keine (Einladung nötig) | M1 | Legt mit einer Einladung ein Konto an und meldet das Gerät an (setzt das Sitzungs-Cookie). |
+| POST | `/api/v1/login` | keine | M1 | Meldet mit Benutzername und Passwort an (setzt das Sitzungs-Cookie). Nach 10 Fehlversuchen in 10 Minuten je Benutzername und je Adresse Sperre (HTTP 429, Kopfzeile Retry-After). |
+| POST | `/api/v1/logout` | Sitzung | M1 | Beendet die aktuelle Sitzung sofort und löscht das Cookie. |
+| GET | `/api/v1/me` | Sitzung | M1 | Liefert das angemeldete Konto. Der Client nutzt das beim Start, um zu erfahren, ob eine Anmeldung besteht. |
+| GET | `/api/v1/sessions` | Sitzung | M1 | Listet die angemeldeten Geräte des Kontos. |
+| DELETE | `/api/v1/sessions/{id}` | Sitzung | M1 | Meldet ein eigenes Gerät ab. Wirkt sofort. Fremde Sitzungen lassen sich nicht beenden (404). |
+| POST | `/api/v1/password` | Sitzung | M1 | Ändert das Passwort. Alle anderen Geräte werden dabei abgemeldet. |
+| GET | `/api/v1/invites` | Sitzung, Rolle Besitzer | M1 | Listet alle Einladungen mit Zustand (offen, verbraucht, abgelaufen, zurückgezogen). Die Token selbst sind nicht abrufbar. |
+| POST | `/api/v1/invites` | Sitzung, Rolle Besitzer | M1 | Erstellt eine Einladung und liefert den Einladungslink genau einmal. Das Token wird nur als Hash gespeichert. |
+| DELETE | `/api/v1/invites/{id}` | Sitzung, Rolle Besitzer | M1 | Zieht eine Einladung zurück. Schon angelegte Konten bleiben bestehen. |

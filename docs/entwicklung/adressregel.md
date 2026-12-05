@@ -13,7 +13,7 @@ seit: M1
 ## Die Regeln
 
 1. **Alle Adressen sind Konfiguration.** Sie kommen aus Umgebungsvariablen oder der Konfigurationsdatei, nie aus dem Code.
-2. **Pflichtwerte haben keinen Standardwert** (`SHIPIT_SERVER_NAME`, `SHIPIT_PUBLIC_BASE_URL`, `SHIPIT_DATA_DIR`). Fehlt einer, bricht der Start ab. Standardwerte gibt es nur für Grenzen, Zeiten und Ports.
+2. **Pflichtwerte haben keinen Standardwert** (`SHIPIT_SERVER_NAME`, `SHIPIT_PUBLIC_BASE_URL`, `SHIPIT_DATA_DIR`, `SHIPIT_DATABASE_URL`). Fehlt einer, bricht der Start ab. Standardwerte gibt es nur für Grenzen, Zeiten und Ports.
 3. **Servername und Adresse sind getrennt.** Der Servername ist die Identität (steckt in Kennungen, danach fest), die Adresse darf sich ändern.
 4. **Web-Client:** relative Adressen; alles Übrige holt er beim Start von `GET /config`. Ein Build gilt für alle Betreiber.
 5. **Desktop- und Mobil-Clients:** kein eingebauter Server. Der Nutzer gibt eine Adresse ein oder öffnet einen Einladungslink. Die Serverliste sind Nutzerdaten.
@@ -24,11 +24,13 @@ seit: M1
 
 | Wo | Was ist erlaubt |
 |---|---|
-| Tests, Dokumentation, Beispiele | reservierte Namen: `example.org`, `example.com`, `example.net`, `*.example`, `*.invalid`, `*.test` |
-| Tests, Dokumentation, Entwicklungskonfiguration (`deploy/dev/`) | Loopback (`localhost`, `127.0.0.1`, `::1`) |
+| Tests, Dokumentation, Beispiele, **Ende-zu-Ende-Tests (`e2e/`) und CI-Abläufe (`.github/workflows/`)** | reservierte Namen: `example.org`, `example.com`, `example.net`, `*.example`, `*.invalid`, `*.test` |
+| Tests, Dokumentation, Entwicklungskonfiguration (`deploy/dev/`), Ende-zu-Ende-Tests, CI-Abläufe | Loopback (`localhost`, `127.0.0.1`, `::1`) |
 | Tests, Dokumentation | Dokumentationsbereiche für IP-Adressen: `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32` |
 | Anwendungscode, Betriebsdateien, Client-Quellen | **nichts**; auch kein Loopback |
-| Sonderfälle | Einzeln begründete Zeile in `tools/check-addresses/ausnahmen.txt` |
+| Go-Importzeilen der Modulquellen, die in `importQuellen` in `tools/check-addresses/scan.go` stehen | Modulpfade sind keine Betreiberadressen. Nur genau in einer Importzeile und nur für diese Quellen; dieselbe Zeichenkette an anderer Stelle bleibt ein Verstoß |
+| Funktionsaufrufe wie `api.me()` | Ein Name direkt vor `(` gilt nicht als Domain. Eine URL mit Schema innerhalb eines Aufrufs wird weiterhin gefunden (Gegenprobe in `scan_test.go`) |
+| Sonderfälle | Einzeln begründete Zeile in `tools/check-addresses/ausnahmen.txt` (derzeit u. a. Abhängigkeits-Manifeste `go.mod`, `go.sum`, `package-lock.json`, `THIRD_PARTY.md`: Paketquellen, keine Betreiberadressen) |
 
 ## Wie die Regel durchgesetzt wird
 
@@ -42,6 +44,7 @@ seit: M1
 ### Grenzen der Prüfung
 
 - Der Prüfer kennt eine **Liste häufiger Domain-Endungen**. Eine ungewöhnliche Endung (z. B. `.shop`) würde nicht erkannt. Bewusst nicht in der Liste sind `.name`, `.pro` und `.int`, weil sie als Feldnamen im Code ständig vorkommen (`i.name`). Die Liste steht in `tools/check-addresses/scan.go` und lässt sich erweitern; URLs mit Schema und alle IP-Adressen werden unabhängig davon immer erkannt.
+- Die Importregel erkennt eine Importzeile an ihrer Form (ein einzelner Pfad in Anführungszeichen, optional mit Alias). Eine ungewöhnlich formatierte Importzeile würde als Verstoß gemeldet, nicht stillschweigend durchgelassen; der sichere Fehler ist die Meldung. Gegenproben dafür stehen in `scan_test.go`.
 - Sehr kurze IPv6-Schreibweisen wie `a::b` gelten nicht als Adresse, damit Bezeichner keine Fehlalarme auslösen.
 - Der Prüfer kann **zusammengesetzte** Adressen nicht sehen (Teile einer Adresse, die erst zur Laufzeit zusammengesetzt werden). Das fällt im Review auf; die Regel gilt trotzdem.
 - Binärdateien werden nicht geprüft. Der Client-Build wird mit dem Test T18 gesondert auf feste Adressen untersucht, sobald es einen gibt.

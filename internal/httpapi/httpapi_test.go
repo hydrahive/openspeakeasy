@@ -11,7 +11,11 @@ import (
 )
 
 func testConfig(name string) *config.Config {
-	return &config.Config{ServerName: name, PublicBaseURL: "https://" + name, DataDir: "/tmp/x", Listen: ":0", LogLevel: "info"}
+	return &config.Config{ServerName: name, PublicBaseURL: "https://" + name, DataDir: "/tmp/x", Listen: ":0", LogLevel: "info", SessionDays: 30}
+}
+
+func newTestHandler(c *config.Config) http.Handler {
+	return NewServer(Deps{Config: c}).Handler()
 }
 
 func get(t *testing.T, h http.Handler, path string) (int, map[string]any, http.Header) {
@@ -24,7 +28,7 @@ func get(t *testing.T, h http.Handler, path string) (int, map[string]any, http.H
 }
 
 func TestEndpoints(t *testing.T) {
-	h := New(testConfig("a.example.org"))
+	h := newTestHandler(testConfig("a.example.org"))
 	code, m, hdr := get(t, h, "/healthz")
 	if code != 200 || m["status"] != "ok" || hdr.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("healthz: %d %v %v", code, m, hdr)
@@ -44,7 +48,7 @@ func TestEndpoints(t *testing.T) {
 
 // T17 im Kleinen: Derselbe Code mit zwei Konfigurationen liefert zwei getrennte Identitäten.
 func TestTwoInstancesOneBuild(t *testing.T) {
-	a, b := New(testConfig("a.example.org")), New(testConfig("b.example.org"))
+	a, b := newTestHandler(testConfig("a.example.org")), newTestHandler(testConfig("b.example.org"))
 	_, ma, _ := get(t, a, "/config")
 	_, mb, _ := get(t, b, "/config")
 	if ma["server_name"] == mb["server_name"] {
@@ -55,7 +59,7 @@ func TestTwoInstancesOneBuild(t *testing.T) {
 // /config darf keine Geheimnisse enthalten (Feldnamen aus dem Register mit Secret=true).
 func TestConfigHasNoSecrets(t *testing.T) {
 	rec := httptest.NewRecorder()
-	New(testConfig("a.example.org")).ServeHTTP(rec, httptest.NewRequest("GET", "/config", nil))
+	newTestHandler(testConfig("a.example.org")).ServeHTTP(rec, httptest.NewRequest("GET", "/config", nil))
 	for _, f := range config.Fields {
 		if f.Secret && strings.Contains(rec.Body.String(), f.Env) {
 			t.Errorf("/config enthält Geheimnis %s", f.Env)

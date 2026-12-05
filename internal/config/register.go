@@ -54,6 +54,38 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
+		Env:      "SHIPIT_DATABASE_URL",
+		Required: true,
+		Secret:   true,
+		Example:  "postgres://shipit:CHANGE-ME@db.example.org/shipit",
+		Summary:  "Adresse der PostgreSQL-Datenbank (enthält das Datenbankpasswort).",
+		Details: "Üblicher Aufbau: `postgres://<benutzer>:<passwort>@<host>/<datenbank>`. Der Server legt beim Start fehlende Tabellen an und " +
+			"führt neue Schema-Änderungen selbst aus (Migrationen). Die Adresse enthält ein Geheimnis: Sie steht nur in deiner `.env`, " +
+			"wird nie ausgegeben oder protokolliert und gehört nicht in Git. Die Datenbank gehört in die Datensicherung. " +
+			"Eine Datenbank gehört genau zu einem Servernamen: Wird sie unter einem anderen Namen betrieben, startet der Server nicht.",
+		Since: "M1",
+	},
+	{
+		Env:     "SHIPIT_SESSION_DAYS",
+		Default: "30",
+		Example: "30",
+		Summary: "Wie lange eine Anmeldung auf einem Gerät gültig bleibt, in Tagen (1 bis 365).",
+		Details: "Danach muss sich der Nutzer auf diesem Gerät neu anmelden. Nutzer können Geräte jederzeit selbst abmelden; " +
+			"das wirkt sofort. Ein Zurücksetzen des Passworts beendet alle Anmeldungen.",
+		Since: "M1",
+	},
+	{
+		Env:     "SHIPIT_TRUSTED_PROXY_HEADER",
+		Default: "",
+		Example: "X-Forwarded-For",
+		Summary: "Kopfzeile, aus der die Adresse des Besuchers gelesen wird, wenn ein Reverse-Proxy davor steht.",
+		Details: "Leer (Standard): Es zählt die Adresse der Verbindung. Hinter einem Reverse-Proxy ist das die Adresse des Proxys, " +
+			"und die Sperre nach Fehlversuchen würde alle Besucher gemeinsam treffen. Setze dann den Namen der Kopfzeile, die dein Proxy setzt " +
+			"(bei Caddy `X-Forwarded-For`). **Nur setzen, wenn ausschließlich der Proxy den Server erreichen kann**, sonst kann jeder " +
+			"die Zeile fälschen und die Sperre umgehen. Es wird der letzte Eintrag der Zeile verwendet (der vom Proxy angefügte).",
+		Since: "M1",
+	},
+	{
 		Env:     "SHIPIT_LISTEN",
 		Default: ":8080",
 		Example: ":8080",

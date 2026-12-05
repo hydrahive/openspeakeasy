@@ -20,6 +20,7 @@ func valid() map[string]string {
 		"SHIPIT_SERVER_NAME":     "chat.example.org",
 		"SHIPIT_PUBLIC_BASE_URL": "https://chat.example.org/",
 		"SHIPIT_DATA_DIR":        "/tmp/x",
+		"SHIPIT_DATABASE_URL":    "postgres://u:geheim@db.example.org/x",
 	}
 }
 
@@ -31,7 +32,7 @@ func TestLoadOK(t *testing.T) {
 	if c.PublicBaseURL != "https://chat.example.org" {
 		t.Errorf("Basisadresse nicht normalisiert: %q", c.PublicBaseURL)
 	}
-	if c.Listen != ":8080" || c.LogLevel != "info" || c.AllowInsecureHTTP {
+	if c.Listen != ":8080" || c.LogLevel != "info" || c.AllowInsecureHTTP || c.SessionDays != 30 || c.ProxyHeader != "" {
 		t.Errorf("Standardwerte falsch: %+v", c)
 	}
 }
@@ -77,6 +78,9 @@ func TestRejects(t *testing.T) {
 		"Tippfehler":           {"SHIPIT_SERVER_NAMEE": "x"},
 		"Loglevel":             {"SHIPIT_LOG_LEVEL": "laut"},
 		"Bool":                 {"SHIPIT_ALLOW_INSECURE_HTTP": "vielleicht"},
+		"Datenbank Schema":     {"SHIPIT_DATABASE_URL": "mysql://u@db.invalid/x"},
+		"Sitzungstage null":    {"SHIPIT_SESSION_DAYS": "0"},
+		"Sitzungstage Text":    {"SHIPIT_SESSION_DAYS": "viele"},
 	}
 	for name, over := range cases {
 		m := valid()
@@ -97,7 +101,7 @@ func TestRejects(t *testing.T) {
 
 func TestConfigFileAndPrecedence(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "c.env")
-	body := "# Kommentar\nSHIPIT_SERVER_NAME=file.example.org\nSHIPIT_PUBLIC_BASE_URL=\"https://file.example.org\"\nSHIPIT_DATA_DIR=/tmp/y\n"
+	body := "# Kommentar\nSHIPIT_SERVER_NAME=file.example.org\nSHIPIT_PUBLIC_BASE_URL=\"https://file.example.org\"\nSHIPIT_DATA_DIR=/tmp/y\nSHIPIT_DATABASE_URL=postgres://u:p@db.example.org/y\n"
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -111,5 +115,23 @@ func TestConfigFileAndPrecedence(t *testing.T) {
 	}
 	if _, err := Load(env(map[string]string{ConfigFileEnv: p + ".fehlt"})); err == nil {
 		t.Fatal("fehlende Datei muss melden")
+	}
+}
+
+// Das Datenbankpasswort darf in keiner Ausgabe der Konfiguration auftauchen.
+func TestSecretsNotInRedacted(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range c.Redacted() {
+		if strings.Contains(v, "geheim") || strings.Contains(v, "postgres://") {
+			t.Errorf("Redacted()[%s] enthält ein Geheimnis: %q", k, v)
+		}
+	}
+	m := valid()
+	m["SHIPIT_DATABASE_URL"] = "mysql://u:geheim@db.invalid/x"
+	if _, err := Load(env(m)); err == nil || strings.Contains(err.Error(), "geheim") {
+		t.Errorf("Fehlermeldung darf das Passwort nicht enthalten: %v", err)
 	}
 }

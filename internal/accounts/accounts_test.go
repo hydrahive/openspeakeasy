@@ -1,0 +1,407 @@
+package accounts
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"shipit-connect/internal/db/dbtest"
+	"shipit-connect/internal/password"
+)
+
+// Schwache Hash-Parameter nur für schnelle Tests; das Verhalten ist dasselbe.
+var fast = password.Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 32, SaltLen: 16}
+
+func newSvc(t *testing.T) *Service {
+	t.Helper()
+	s, err := New(dbtest.New(t), Options{Params: fast})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+const pw = "korrektes pferd batterie"
+
+func invite(t *testing.T, s *Service, uses int, ttl time.Duration) string {
+	t.Helper()
+	_, tok, err := s.CreateInvite(context.Background(), nil, RoleMember, uses, ttl, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+func reg(s *Service, tok, name string) (User, string, error) {
+	return s.Register(context.Background(), tok, name, "Anna", pw, "Browser", "ua", "198.51.100.1")
+}
+
+func TestRegisterLoginAuthenticate(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	u, sess, err := reg(s, invite(t, s, 1, time.Hour), "Anna ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Username != "anna" || u.Role != RoleMember {
+		t.Fatalf("Benutzer: %+v", u)
+	}
+	got, se, err := s.Authenticate(ctx, sess)
+	if err != nil || got.ID != u.ID || se.DeviceName != "Browser" {
+		t.Fatalf("Authenticate nach Registrierung: %v %+v", err, got)
+	}
+	u2, tok2, err := s.Login(ctx, "ANNA", pw, "Zweites Gerät", "ua2", "198.51.100.1")
+	if err != nil || u2.ID != u.ID || tok2 == sess {
+		t.Fatalf("Login: %v", err)
+	}
+	if list, _ := s.ListSessions(ctx, u.ID); len(list) != 2 {
+		t.Fatalf("zwei Sitzungen erwartet, %d", len(list))
+	}
+}
+
+func TestInviteRules(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	// verbraucht
+	tok := invite(t, s, 1, time.Hour)
+	if _, _, err := reg(s, tok, "eins"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reg(s, tok, "zwei"); !errors.Is(err, ErrInviteUnusable) {
+		t.Fatalf("verbrauchte Einladung: %v", err)
+	}
+	// mehrfach verwendbar
+	tok3 := invite(t, s, 2, time.Hour)
+	for _, n := range []string{"drei", "vier"} {
+		if _, _, err := reg(s, tok3, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := reg(s, tok3, "fuenf"); !errors.Is(err, ErrInviteUnusable) {
+		t.Fatalf("dritte Verwendung: %v", err)
+	}
+	// zurückgezogen
+	inv, tok4, _ := s.CreateInvite(ctx, nil, RoleMember, 1, time.Hour, "")
+	if err := s.RevokeInvite(ctx, inv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reg(s, tok4, "sechs"); !errors.Is(err, ErrInviteUnusable) {
+		t.Fatalf("zurückgezogene Einladung: %v", err)
+	}
+	// abgelaufen
+	tok5 := invite(t, s, 1, time.Hour)
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE invites SET expires_at = now() - interval '1 second' WHERE token_hash = $1", HashToken(tok5)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reg(s, tok5, "sieben"); !errors.Is(err, ErrInviteUnusable) {
+		t.Fatalf("abgelaufene Einladung: %v", err)
+	}
+	// unbekannt
+	if _, _, err := reg(s, "gibt-es-nicht", "acht"); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("unbekannte Einladung: %v", err)
+	}
+	// Eine abgewiesene Registrierung legt kein Konto an
+	var n int
+	_ = s.db.Pool.QueryRow(ctx, "SELECT count(*) FROM users WHERE username IN ('zwei','fuenf','sechs','sieben','acht')").Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d Konten trotz abgewiesener Einladung", n)
+	}
+}
+
+// Zehn gleichzeitige Registrierungen mit einer Einladung für eine Verwendung: genau eine gelingt.
+func TestInviteCannotBeUsedTwiceConcurrently(t *testing.T) {
+	s := newSvc(t)
+	tok := invite(t, s, 1, time.Hour)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok := 0
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			name := "nutzer" + string(rune('a'+i))
+			if _, _, err := reg(s, tok, name); err == nil {
+				mu.Lock()
+				ok++
+				mu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+	if ok != 1 {
+		t.Fatalf("genau eine Registrierung erwartet, %d gelungen", ok)
+	}
+	var users, uses int
+	_ = s.db.Pool.QueryRow(context.Background(), "SELECT (SELECT count(*) FROM users), (SELECT uses FROM invites)").Scan(&users, &uses)
+	if users != 1 || uses != 1 {
+		t.Fatalf("Konten=%d Verwendungen=%d", users, uses)
+	}
+}
+
+func TestUsernameTakenKeepsInvite(t *testing.T) {
+	s := newSvc(t)
+	if _, _, err := reg(s, invite(t, s, 1, time.Hour), "anna"); err != nil {
+		t.Fatal(err)
+	}
+	tok := invite(t, s, 1, time.Hour)
+	if _, _, err := reg(s, tok, "ANNA"); !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("vergebener Name: %v", err)
+	}
+	if _, _, err := reg(s, tok, "berta"); err != nil {
+		t.Fatalf("Einladung muss nach Namenskonflikt noch gelten: %v", err)
+	}
+}
+
+func TestInputValidation(t *testing.T) {
+	s := newSvc(t)
+	tok := invite(t, s, 10, time.Hour)
+	for name, f := range map[string]func() error{
+		"Name zu kurz":     func() error { _, _, e := reg(s, tok, "ab"); return e },
+		"Name mit Zeichen": func() error { _, _, e := reg(s, tok, "a b!c"); return e },
+		"Passwort kurz": func() error {
+			_, _, e := s.Register(context.Background(), tok, "pwkurz", "A", "kurz", "d", "u", "198.51.100.1")
+			return e
+		},
+		"Anzeigename leer": func() error {
+			_, _, e := s.Register(context.Background(), tok, "leerername", "  ", pw, "d", "u", "198.51.100.1")
+			return e
+		},
+		"Anzeigename Steuerzeichen": func() error {
+			_, _, e := s.Register(context.Background(), tok, "steuername", "A\u202eB", pw, "d", "u", "198.51.100.1")
+			return e
+		},
+	} {
+		var ie ErrInput
+		if err := f(); !errors.As(err, &ie) {
+			t.Errorf("%s: ErrInput erwartet, war %v", name, err)
+		}
+	}
+}
+
+func TestLoginThrottleAndUnknownUserSameTreatment(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	if _, _, err := reg(s, invite(t, s, 1, time.Hour), "anna"); err != nil {
+		t.Fatal(err)
+	}
+	ip := "198.51.100.77"
+	for i := 0; i < ThrottleMax; i++ {
+		name := "anna"
+		if i%2 == 0 {
+			name = "gibtsnicht" // unbekannt und falsches Passwort werden gleich gezählt
+		}
+		if _, _, err := s.Login(ctx, name, "falsch-falsch-falsch", "d", "u", ip); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("Versuch %d: %v", i, err)
+		}
+	}
+	// Jetzt ist die Adresse gesperrt, auch mit dem richtigen Passwort
+	var th ErrThrottled
+	if _, _, err := s.Login(ctx, "anna", pw, "d", "u", ip); !errors.As(err, &th) || th.RetryAfter <= 0 || th.RetryAfter > ThrottleWindow {
+		t.Fatalf("Sperre erwartet: %v", err)
+	}
+	// Anna hat von dieser Adresse 5 Fehlversuche (unter der Grenze von 10): Von einer anderen Adresse darf sie hinein.
+	if _, _, err := s.Login(ctx, "anna", pw, "d", "u", "198.51.100.79"); err != nil {
+		t.Fatalf("anna darf von anderer Adresse hinein: %v", err)
+	}
+	// Sperre je Benutzername: 10 Fehlversuche gegen "opfer" von 10 verschiedenen Adressen sperren den Namen
+	for i := 0; i < ThrottleMax; i++ {
+		ipx := "203.0.113." + string(rune('0'+i))
+		if _, _, err := s.Login(ctx, "opfer", "falsch-falsch-falsch", "d", "u", ipx); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("Versuch %d gegen opfer: %v", i, err)
+		}
+	}
+	if _, _, err := s.Login(ctx, "opfer", pw, "d", "u", "203.0.113.99"); !errors.As(err, &th) {
+		t.Fatalf("Sperre je Benutzername erwartet (neue Adresse, gleicher Name): %v", err)
+	}
+	// Nach Ablauf des Fensters ist die Sperre weg
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE login_failures SET at = now() - interval '11 minutes'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Login(ctx, "anna", pw, "d", "u", ip); err != nil {
+		t.Fatalf("nach Ablauf muss der Login gehen: %v", err)
+	}
+}
+
+func TestSessionRevokeExpiryAndOwnership(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	u1, t1, _ := reg(s, invite(t, s, 1, time.Hour), "anna")
+	u2, t2, _ := reg(s, invite(t, s, 1, time.Hour), "bob")
+	_, se1, _ := s.Authenticate(ctx, t1)
+	// Fremde Sitzung beenden geht nicht
+	if err := s.RevokeSession(ctx, u2.ID, se1.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("fremde Sitzung: %v", err)
+	}
+	if _, _, err := s.Authenticate(ctx, t1); err != nil {
+		t.Fatal("Sitzung von anna muss noch gelten")
+	}
+	// Eigene beenden: sofort wirksam
+	if err := s.RevokeSession(ctx, u1.ID, se1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Authenticate(ctx, t1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("beendete Sitzung muss sofort ungültig sein: %v", err)
+	}
+	// Abgelaufene Sitzung
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE sessions SET expires_at = now() - interval '1 second' WHERE user_id = $1", u2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Authenticate(ctx, t2); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("abgelaufene Sitzung: %v", err)
+	}
+	// Deaktiviertes Konto
+	_, t3, _ := s.Login(ctx, "anna", pw, "d", "u", "198.51.100.1")
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE users SET disabled_at = now() WHERE id = $1", u1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Authenticate(ctx, t3); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Sitzung eines deaktivierten Kontos: %v", err)
+	}
+	if _, _, err := s.Login(ctx, "anna", pw, "d", "u", "198.51.100.1"); !errors.Is(err, ErrDisabled) {
+		t.Fatalf("Login deaktiviertes Konto: %v", err)
+	}
+}
+
+func TestTokensStoredOnlyAsHash(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	inv, itok, _ := s.CreateInvite(ctx, nil, RoleMember, 1, time.Hour, "")
+	_, stok, _ := reg(s, itok, "anna")
+	for _, q := range []string{"SELECT encode(token_hash,'escape') FROM invites WHERE id = " + "$1", "SELECT encode(token_hash,'escape') FROM sessions WHERE id = (SELECT max(id) FROM sessions) AND $1 > 0"} {
+		var v string
+		if err := s.db.Pool.QueryRow(ctx, q, inv.ID).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		if v == itok || v == stok || strings.Contains(v, itok) || strings.Contains(v, stok) {
+			t.Fatal("Token im Klartext gespeichert")
+		}
+	}
+	var dump string
+	_ = s.db.Pool.QueryRow(ctx, "SELECT string_agg(password_hash, ',') FROM users").Scan(&dump)
+	if strings.Contains(dump, pw) || !strings.HasPrefix(dump, "$argon2id$") {
+		t.Fatal("Passwort nicht als Argon2id-Hash gespeichert")
+	}
+}
+
+func TestChangeAndResetPassword(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	u, t1, _ := reg(s, invite(t, s, 1, time.Hour), "anna")
+	_, t2, _ := s.Login(ctx, "anna", pw, "zweites", "u", "198.51.100.1")
+	_, se1, _ := s.Authenticate(ctx, t1)
+	var ie ErrInput
+	if err := s.ChangePassword(ctx, u.ID, "falsch", "ein neues langes Passwort", se1.ID); !errors.As(err, &ie) {
+		t.Fatalf("falsches aktuelles Passwort: %v", err)
+	}
+	if err := s.ChangePassword(ctx, u.ID, pw, "ein neues langes Passwort", se1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Authenticate(ctx, t1); err != nil {
+		t.Fatal("die eigene Sitzung bleibt bestehen")
+	}
+	if _, _, err := s.Authenticate(ctx, t2); err == nil {
+		t.Fatal("andere Sitzungen müssen beendet sein")
+	}
+	if _, _, err := s.Login(ctx, "anna", pw, "d", "u", "198.51.100.1"); err == nil {
+		t.Fatal("altes Passwort darf nicht mehr gehen")
+	}
+	neu, err := s.ResetPassword(ctx, "anna")
+	if err != nil || len(neu) < 16 {
+		t.Fatalf("Reset: %q %v", neu, err)
+	}
+	if _, _, err := s.Authenticate(ctx, t1); err == nil {
+		t.Fatal("nach dem Reset sind alle Sitzungen beendet")
+	}
+	if _, _, err := s.Login(ctx, "anna", neu, "d", "u", "198.51.100.1"); err != nil {
+		t.Fatalf("Login mit Reset-Passwort: %v", err)
+	}
+	if _, err := s.ResetPassword(ctx, "gibtsnicht"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Reset unbekannter Benutzer: %v", err)
+	}
+}
+
+func TestInviteValidation(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	for name, f := range map[string]func() error{
+		"Rolle":   func() error { _, _, e := s.CreateInvite(ctx, nil, "root", 1, time.Hour, ""); return e },
+		"Anzahl":  func() error { _, _, e := s.CreateInvite(ctx, nil, RoleMember, 0, time.Hour, ""); return e },
+		"zu kurz": func() error { _, _, e := s.CreateInvite(ctx, nil, RoleMember, 1, time.Minute, ""); return e },
+		"zu lang": func() error { _, _, e := s.CreateInvite(ctx, nil, RoleMember, 1, 100*24*time.Hour, ""); return e },
+		"Notiz": func() error {
+			_, _, e := s.CreateInvite(ctx, nil, RoleMember, 1, time.Hour, strings.Repeat("x", 201))
+			return e
+		},
+	} {
+		var ie ErrInput
+		if err := f(); !errors.As(err, &ie) {
+			t.Errorf("%s: ErrInput erwartet: %v", name, err)
+		}
+	}
+	list, err := s.ListInvites(ctx)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("keine Einladung darf entstanden sein: %v %v", list, err)
+	}
+}
+
+// Deterministische Prüfung der Zeilensperre: Hält eine andere Transaktion die Einladung gesperrt,
+// muss eine Registrierung warten und danach „verbraucht“ melden. Ohne Sperre würde sie sofort
+// durchlaufen und ein zweites Konto anlegen.
+func TestInviteRowIsLockedDuringRegistration(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	tok := invite(t, s, 1, time.Hour)
+
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := s.inviteUsable(ctx, tx, HashToken(tok), true); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := reg(s, tok, "wartender")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("die Registrierung hätte auf die Sperre warten müssen, endete aber sofort: %v", err)
+	case <-time.After(400 * time.Millisecond):
+	}
+	// Die erste Transaktion verbraucht die Einladung
+	if _, err := tx.Exec(ctx, "UPDATE invites SET uses = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrInviteUnusable) {
+			t.Fatalf("nach der Sperre muss „verbraucht“ gemeldet werden: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("die Registrierung blieb hängen")
+	}
+	var n int
+	_ = s.db.Pool.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&n)
+	if n != 0 {
+		t.Fatalf("es darf kein Konto entstanden sein, sind %d", n)
+	}
+}
+
+// Zweite Absicherung: Auch wenn die Zeilensperre fehlte, lässt die Datenbank nie mehr Verwendungen zu.
+func TestDatabaseNeverAllowsMoreUsesThanAllowed(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	invite(t, s, 1, time.Hour)
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE invites SET uses = uses + 2"); err == nil {
+		t.Fatal("die CHECK-Bedingung uses <= max_uses muss greifen")
+	}
+}

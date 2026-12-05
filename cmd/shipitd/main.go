@@ -16,10 +16,13 @@ import (
 	"syscall"
 	"time"
 
+	"shipit-connect/internal/accounts"
 	"shipit-connect/internal/buildinfo"
 	"shipit-connect/internal/config"
+	"shipit-connect/internal/db"
 	"shipit-connect/internal/httpapi"
 	"shipit-connect/internal/servername"
+	"shipit-connect/internal/webui"
 )
 
 func main() {
@@ -52,16 +55,39 @@ func main() {
 	if first {
 		log.Info("Servername festgeschrieben", "server_name", cfg.ServerName)
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	database, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Error("Datenbank", "fehler", err.Error())
+		os.Exit(2)
+	}
+	defer database.Close()
+	if err := database.Migrate(ctx); err != nil {
+		log.Error("Datenbank-Migration", "fehler", err)
+		os.Exit(2)
+	}
+	if _, err := database.PinServerName(ctx, cfg.ServerName); err != nil {
+		log.Error("Servername in der Datenbank", "fehler", err)
+		os.Exit(2)
+	}
+	acc, err := accounts.New(database, accounts.Options{SessionTTL: time.Duration(cfg.SessionDays) * 24 * time.Hour})
+	if err != nil {
+		log.Error("Konten", "fehler", err)
+		os.Exit(2)
+	}
+	if len(os.Args) > 1 && os.Args[1] != "" && os.Args[1][0] != '-' {
+		os.Exit(runCommand(ctx, os.Args[1:], cfg, acc))
+	}
 	log.Info("Start", "version", buildinfo.Version, "commit", buildinfo.Commit, "konfiguration", cfg.Redacted())
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           httpapi.New(cfg),
+		Handler:           httpapi.NewServer(httpapi.Deps{Config: cfg, Accounts: acc, Log: log, UI: webui.FS()}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

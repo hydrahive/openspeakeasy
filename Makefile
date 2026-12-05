@@ -4,16 +4,29 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unbekannt)
 LDFLAGS := -X shipit-connect/internal/buildinfo.Version=$(VERSION) -X shipit-connect/internal/buildinfo.Commit=$(COMMIT)
 
-.PHONY: help build test vet fmt-check addresses docs docs-verify docs-check wiki-dry check hooks clean
+.PHONY: help web web-test e2e db build test vet fmt-check addresses docs docs-verify docs-check wiki-dry check hooks clean
 
 help: ## Diese Hilfe
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
+web: ## Weboberfläche bauen (clients/web -> internal/webui/dist, wird ins Programm eingebettet)
+	cd clients/web && npm ci && npm run build
+	@touch internal/webui/dist/.gitkeep
+
+web-test: ## Unit-Tests der Weboberfläche (Vitest)
+	cd clients/web && npm ci && npm test
+
+db: ## Private Test-Datenbank starten (tools/devdb), falls SHIPIT_TEST_DATABASE_URL nicht gesetzt ist
+	@if [ -z "$$SHIPIT_TEST_DATABASE_URL" ]; then tools/devdb/devdb.sh start >/dev/null; fi
+
+e2e: web build db ## Ende-zu-Ende-Tests im echten Browser (Playwright) gegen Programm und Datenbank
+	cd clients/web && SHIPIT_TEST_DATABASE_URL=$${SHIPIT_TEST_DATABASE_URL:-$$(../../tools/devdb/devdb.sh url)} npm exec -- playwright test
+
 build: ## Server bauen (bin/shipitd)
 	$(GO) build -ldflags "$(LDFLAGS)" -o bin/shipitd ./cmd/shipitd
 
-test: ## Alle Tests (inkl. Ende-zu-Ende-Tests T17/T18 mit echter Programmdatei)
-	$(GO) test ./...
+test: db ## Alle Go-Tests (inkl. Ende-zu-Ende-Tests T17/T18 mit echter Programmdatei und Datenbank)
+	SHIPIT_TEST_DATABASE_URL=$${SHIPIT_TEST_DATABASE_URL:-$$(tools/devdb/devdb.sh url)} $(GO) test ./...
 
 vet: ## Statische Prüfung
 	$(GO) vet ./...
@@ -36,7 +49,7 @@ docs-check: ## Handbuch prüfen: Kopfdaten, Links, Stand, Client-Gliederung
 wiki-dry: ## Wiki-Spiegelung als Probelauf (Namen, Links) ohne zu schreiben
 	$(GO) run ./tools/wiki-sync -dry-run -out . -repo-url https://repo.invalid
 
-check: fmt-check vet test addresses docs-verify docs-check wiki-dry ## Alles, was auch die CI prüft
+check: fmt-check vet test web-test e2e addresses docs-verify docs-check wiki-dry ## Alles, was auch die CI prüft
 	@echo "make check: alles in Ordnung"
 
 hooks: ## Git-Hooks einrichten (Handbuch-Abdeckung beim Commit)

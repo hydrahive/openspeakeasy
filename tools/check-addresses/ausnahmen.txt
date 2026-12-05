@@ -9,13 +9,25 @@ tools/check-addresses/scan.go | 198.51.100.0 | Reservierter Dokumentationsbereic
 tools/check-addresses/scan.go | 203.0.113.0  | Reservierter Dokumentationsbereich nach RFC 5737; Prüfer muss ihn erkennen
 tools/check-addresses/scan.go | ::1           | Loopback-Kennung des Prüfers selbst (Erkennung von IPv6-Loopback)
 tools/check-addresses/scan.go | 2001:db8::   | Reservierter Dokumentationsbereich nach RFC 3849; Prüfer muss ihn erkennen
+tools/check-addresses/scan.go | github.com        | Der Prüfer benennt die Modulquellen, die er in Go-Importzeilen zulässt
+tools/check-addresses/scan.go | golang.org        | Der Prüfer benennt die Modulquellen, die er in Go-Importzeilen zulässt
+tools/check-addresses/scan.go | google.golang.org | Der Prüfer benennt die Modulquellen, die er in Go-Importzeilen zulässt
 
 # Unveränderte Standard-Lizenztexte enthalten Verweise auf die Webseiten der Lizenzgeber.
 LICENSE | * | Unveränderter Lizenztext (GNU AGPL 3), enthält Verweise des Lizenzgebers
 LICENSES/** | * | Unveränderte Standard-Lizenztexte, enthalten Verweise der Lizenzgeber
+
+# Die Liste der Abhängigkeiten nennt Modulpfade.
+THIRD_PARTY.md | github.com  | Modulpfade der Go-Abhängigkeiten (Lizenzliste), keine Betreiberadressen
+THIRD_PARTY.md | golang.org  | Modulpfade der Go-Abhängigkeiten (Lizenzliste), keine Betreiberadressen
 
 # Quellenangabe im Plan: öffentliche Spezifikation, kein Betreiberserver.
 docs/plan/entwicklungsplan.md | w3c.github.io | Quellenangabe der gelesenen Screen-Capture-Spezifikation
 
 # Die Gegenproben des Prüfers müssen absichtlich feste Adressen und echt aussehende Domains enthalten.
 tools/check-addresses/scan_test.go | * | Gegenproben (Test T16) brauchen absichtlich verbotene Beispielwerte
+
+# Abhängigkeits-Manifeste: enthalten Paketquellen (Modulpfade, Registry-Adressen) und Prüfsummen, keine Betreiberadressen.
+go.mod | * | Modulpfade der Abhängigkeiten (github.com/…, golang.org/x/…), keine Betreiberadressen
+go.sum | * | Modulpfade und Prüfsummen der Abhängigkeiten
+clients/web/package-lock.json | * | Paketquellen und Prüfsummen der npm-Abhängigkeiten, von npm erzeugt

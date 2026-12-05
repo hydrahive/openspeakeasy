@@ -14,10 +14,17 @@ data/
 /bin/
 /dist/
 node_modules/
+# Gebaute Weboberfläche (make web); nur die Platzhalterdatei gehört ins Repo, damit go:embed ohne Web-Build läuft
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
+/clients/web/test-results/
+/clients/web/playwright-report/
 *.test
 coverage.out
 # Arbeitsbereich des Agenten (Scratch, Referenzklone, Logs): nicht Teil des Projekts
 /_work/
+# Übergabe- und Arbeitsdateien der Entwicklungsplattform (enthalten Umgebungsdetails)
+/.hydrahive/
 # Editor/OS
 .DS_Store
 *.swp

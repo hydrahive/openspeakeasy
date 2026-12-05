@@ -1,47 +1,107 @@
 ---
 titel: Web-Client (Desktopbrowser)
 zielgruppe: Nutzer
-stand: geplant
+stand: aktuell
+geprüft: 2026-12-05
 seit: M1
 vorlage: client
 ---
 
 # Web-Client (Desktopbrowser)
 
-> **Status: geplant** – Der Web-Client ist noch nicht gebaut (Meilenstein M1). Diese Anleitung beschreibt, was der Client **nach seiner Fertigstellung** können soll, und ist bis dahin eine Absichtserklärung, keine Bedienungsanleitung. Sobald der Client existiert, wird jeder Abschnitt gegen die echte Software geprüft und der Stand auf `aktuell` gesetzt.
+Der Web-Client läuft im Browser und wird vom Server selbst ausgeliefert. Es gibt keinen zentralen Server: Jeder Betreiber liefert den Client von seiner eigenen Adresse aus, und der Client spricht immer nur mit dem Server, von dem er geladen wurde.
+
+> **Umfang heute (M1, Scheibe 1):** Du kannst ein Konto anlegen, dich anmelden, deine Geräte verwalten, dein Passwort ändern und (als Besitzer) Einladungen erstellen. **Kanäle, Nachrichten, Anrufe, Bildschirmfreigabe und Editor gibt es noch nicht.** Sie sind weiter unten ausdrücklich als *geplant* gekennzeichnet.
 
 ## Voraussetzungen
 
-Geplant: ein aktueller Desktopbrowser (Chrome, Edge, Firefox oder Safari) und ein Server, dessen Adresse du kennst. Für Mikrofon und Bildschirmfreigabe verlangen Browser eine `https`-Verbindung.
+- Ein aktueller Desktopbrowser. Geprüft ist bisher **nur Chromium** (automatische Browser-Tests). Firefox, Safari und Edge sind **nicht geprüft**.
+- Die Adresse deines Servers oder ein Einladungslink.
+- Der Server muss über `https` erreichbar sein. Das Anmelde-Cookie trägt das Präfix `__Host-`; Browser nehmen so ein Cookie nur über `https` an. Nur für lokale Entwicklung erlaubt der Server `http` ([Konfigurationsreferenz](../server/konfigurationsreferenz.md), `SHIPIT_ALLOW_INSECURE_HTTP`).
 
 ## Installation
 
-Keine Installation: Man öffnet die Adresse des Servers im Browser. Es gibt keinen zentralen Server; jeder Betreiber liefert den Client von seiner eigenen Adresse aus.
+Keine Installation: Öffne die Adresse des Servers im Browser.
 
 ## Erste Schritte
 
-Geplant: Einladungslink öffnen, Konto anlegen, Kanal wählen, erste Nachricht schreiben. Der Client hat keinen eingebauten Server.
+### Konto anlegen
+
+Ein Konto bekommst du nur mit einem **Einladungslink**. Er sieht so aus: `https://<server>/#/einladung/<langer Code>`. Den Link erstellt der Besitzer des Servers (siehe unten) oder, bei der allerersten Einrichtung, der Betreiber mit dem Befehl `shipitd invite -role owner` ([Server betreiben](../server/betrieb.md)).
+
+1. Öffne den Einladungslink. Es erscheint die Seite **Konto anlegen**.
+2. Wähle einen **Benutzernamen**: 3 bis 32 Zeichen, nur `a–z`, `0–9`, Punkt, Unterstrich und Bindestrich, am Anfang ein Buchstabe oder eine Ziffer. Groß- und Kleinschreibung wird nicht unterschieden (`Anna` wird `anna`). Darunter siehst du sofort deine Kennung, zum Beispiel `@anna:chat.example.org`.
+3. Wähle einen **Anzeigenamen** (1 bis 64 Zeichen) und ein **Passwort** (mindestens 10 Zeichen, höchstens 256 Bytes). Es gibt keine Pflicht zu Sonderzeichen; ein langer Satz ist besser als ein kurzes kompliziertes Passwort. Das Passwort darf nicht aus einem einzigen wiederholten Zeichen bestehen und nicht dem Benutzernamen ähneln.
+4. Wiederhole das Passwort und wähle **Konto anlegen**. Du bist danach angemeldet und siehst die Startseite („Hallo …“).
+
+Der Code verschwindet danach aus der Adresszeile des Browsers, damit er nicht im Verlauf oder in einer Bildschirmfreigabe stehen bleibt.
+
+Ist die Einladung abgelaufen, schon verbraucht oder zurückgezogen, erscheint „abgelaufen, schon verbraucht oder zurückgezogen“; es wird dann kein Konto angelegt. Ist der Benutzername vergeben, zeigt das Feld einen Fehler und **die Einladung bleibt gültig**: Wähle einen anderen Namen.
+
+### Anmelden
+
+Öffne die Adresse des Servers, gib Benutzername und Passwort ein und wähle **Anmelden**. Bei falschem Passwort **und** bei unbekanntem Benutzernamen erscheint dieselbe Meldung („Benutzername oder Passwort falsch.“). Das ist Absicht: Niemand soll herausfinden können, welche Konten es gibt.
+
+Nach **10 Fehlversuchen innerhalb von 10 Minuten** (je Benutzername und je Adresse) sperrt der Server die Anmeldung zeitweise und nennt, wie lange du warten musst.
 
 ## Bedienung
 
-Geplant: Nachrichten und Threads, Codeblöcke mit Hervorhebung, Direktnachrichten, privates Sprachgespräch (M1); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
+Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für Besitzer, **Einladungen**.
+
+### Geräte ansehen und abmelden
+
+Unter **Geräte** siehst du alle Geräte, auf denen du angemeldet bist, mit Anmelde- und letzter Aktivitätszeit. Das aktuelle Gerät ist mit „dieses Gerät“ markiert.
+
+- **Abmelden** bei einem anderen Gerät beendet dessen Anmeldung **sofort**; das Gerät muss sich neu anmelden.
+- **Hier abmelden** beendet die Anmeldung auf dem Gerät, an dem du sitzt, und führt zur Anmeldeseite.
+
+Kennst du ein Gerät nicht, melde es ab und ändere danach dein Passwort.
+
+### Passwort ändern
+
+Unter **Passwort**: aktuelles Passwort, neues Passwort, Wiederholung. Bei Erfolg erscheint „Dein Passwort wurde geändert.“ **Alle anderen Geräte werden abgemeldet**, das aktuelle bleibt angemeldet. Ein falsches aktuelles Passwort wird am Feld gemeldet; dann ändert sich nichts.
+
+Hast du dein Passwort vergessen, kann der Betreiber ein neues setzen ([Server betreiben](../server/betrieb.md)); dabei werden alle deine Geräte abgemeldet. Eine Funktion „Passwort per E-Mail zurücksetzen“ gibt es nicht.
+
+### Einladungen erstellen (nur Besitzer)
+
+Unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, **wie viele Tage** sie gilt und optional eine **Notiz** (nur für dich sichtbar). Nach **Einladung erstellen** erscheint der Einladungslink **genau einmal**; kopiere ihn sofort. Der Server speichert nur einen Hash, deshalb lässt sich der Link später nicht mehr anzeigen. In der Liste siehst du den Zustand jeder Einladung (offen, verbraucht, abgelaufen, zurückgezogen). **Zurückziehen** macht eine offene Einladung unbrauchbar; schon angelegte Konten bleiben bestehen. Mitglieder (keine Besitzer) sehen diesen Menüpunkt nicht und werden beim Aufruf der Seite abgewiesen („Kein Zugriff“).
+
+### Noch nicht gebaut (geplant)
+
+Direktnachrichten, Kanäle, Threads und Codeblöcke (M1, folgende Scheiben); privates Sprachgespräch (M1); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
 
 ## Einstellungen
 
-Geplant: Mikrofon und Lautsprecher wählen, Sprachaktivierung oder Push-to-Talk (nur bei fokussiertem Browser-Tab), Lautstärke je Teilnehmer, Benachrichtigungen.
+Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautsprecher, Push-to-Talk und Benachrichtigungen kommen mit den Anruf-Funktionen.
 
 ## Berechtigungen und Datenschutz
 
-Geplant: Der Browser fragt vor jedem Zugriff auf Mikrofon, Kamera und Bildschirm. Bildschirmfreigaben werden vom Browser nie dauerhaft gespeichert. **In M1 sind Nachrichten und Gespräche nicht Ende-zu-Ende verschlüsselt**; der Client zeigt das sichtbar an. Der Betreiber des Servers kann sie technisch lesen. Ende-zu-Ende folgt mit M2. Im Browser vertraust du außerdem dem Betreiber, dass er ehrlichen Client-Code ausliefert.
+- **Nicht Ende-zu-Ende verschlüsselt:** Die Fußzeile jeder Seite sagt es: Der Betreiber dieses Servers kann Inhalte technisch lesen. Ende-zu-Ende folgt mit M2. Im Browser vertraust du außerdem dem Betreiber, dass er ehrlichen Client-Code ausliefert.
+- **Anmeldung:** Der Browser bekommt ein Cookie, das für Skripte der Seite **nicht lesbar** ist (`HttpOnly`, im Test geprüft: `document.cookie` ist leer), nur über `https` gesendet wird und nicht an fremde Seiten mitgeschickt wird (`SameSite=Strict`). Es gilt standardmäßig 30 Tage (`SHIPIT_SESSION_DAYS`).
+- **Was der Server speichert:** dein Passwort nur als Argon2id-Hash, Anmelde- und Einladungscodes nur als SHA-256-Hash. Ein Abzug der Datenbank enthält keine nutzbaren Codes. Zu jedem Gerät speichert er einen Namen wie „Chrome auf Linux“ (aus der Browserkennung geraten) und die Zeiten.
+- **Schutz der Seite:** Der Server sendet strenge Sicherheits-Kopfzeilen (u. a. Content-Security-Policy ohne eingebettete Skripte, keine Einbettung in fremde Seiten). Im Browser-Test gab es keine Verstöße.
+- **Berechtigungen des Browsers:** In dieser Version verlangt der Client weder Mikrofon, Kamera noch Bildschirm.
 
 ## Fehlerbehebung
 
-Noch keine Meldungen, weil es noch keine Software gibt.
+| Meldung oder Verhalten | Ursache | Abhilfe |
+|---|---|---|
+| „Benutzername oder Passwort falsch.“ | Eingabe stimmt nicht (oder das Konto gibt es nicht) | Eingabe prüfen; Groß-/Kleinschreibung beim Passwort zählt |
+| „zu viele Fehlversuche, bitte in N Minuten erneut versuchen“ | 10 Fehlversuche in 10 Minuten | Warten; danach richtig eingeben |
+| „abgelaufen, schon verbraucht oder zurückgezogen“ | Einladung nicht mehr nutzbar | Neue Einladung beim Besitzer anfragen |
+| „Dieser Benutzername ist schon vergeben.“ | Name existiert | Anderen Namen wählen; die Einladung bleibt gültig |
+| Nach dem Öffnen des Links erscheint die Anmeldeseite statt „Konto anlegen“ | Der Teil ab `#` fehlt; ohne ihn öffnet der Server seine Startseite (laut Quelltext die Anmeldeseite, nicht eigens getestet) | Den ganzen Link inklusive `#/einladung/…` verwenden |
+| Du wirst plötzlich abgemeldet | Gerät von dir oder vom Betreiber abgemeldet, Passwort geändert oder Gültigkeit abgelaufen | Neu anmelden |
+| „Kein Zugriff“ | Die Seite ist nur für Besitzer | Einen Besitzer um Hilfe bitten |
 
 ## Bekannte Grenzen
 
-Geplante Grenzen (aus der Plattformrecherche des Plans, noch nicht an der fertigen Software geprüft): Der Browser kann **keine globalen Tastenkürzel** (Push-to-Talk bei fokussierter IDE braucht den Desktop-Client) und **keine Fernsteuerung** (dafür braucht der freigebende Rechner den [Fernhilfe-Helfer](fernhilfe-helfer.md)). Mobile Browser können keinen Bildschirm teilen.
+- **Chromium geprüft, andere Browser nicht.**
+- Der Browser kann **keine globalen Tastenkürzel** (Push-to-Talk bei fokussierter IDE braucht später den Desktop-Client) und **keine Fernsteuerung** (dafür braucht der freigebende Rechner den [Fernhilfe-Helfer](fernhilfe-helfer.md)). Mobile Browser können keinen Bildschirm teilen. Diese Grenzen stammen aus der Plattformrecherche des Plans und sind noch nicht an fertiger Software geprüft, weil es die Funktionen noch nicht gibt.
+- Es gibt **keine Passwort-Wiederherstellung per E-Mail**, keine Zwei-Faktor-Anmeldung und keine Anmeldung ohne Einladung.
+- Der Gerätename wird aus der Browserkennung geraten und kann ungenau sein.
 
 ## Änderungen
 
-Noch keine Version veröffentlicht.
+Noch keine Version veröffentlicht. Der Stand steht im [Änderungsprotokoll](../../../CHANGELOG.md).

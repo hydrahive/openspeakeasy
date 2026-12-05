@@ -1,0 +1,124 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, ApiError, type ServerConfig, type User } from "./api";
+import { navigate, replace, useRoute } from "./route";
+import { Devices } from "./pages/Devices";
+import { Invites } from "./pages/Invites";
+import { Login } from "./pages/Login";
+import { PasswordPage } from "./pages/Password";
+import { Register } from "./pages/Register";
+
+type Auth = { state: "loading" } | { state: "anonymous" } | { state: "user"; user: User } | { state: "error"; message: string };
+
+export function App() {
+  const route = useRoute();
+  const [cfg, setCfg] = useState<ServerConfig | null>(null);
+  const [auth, setAuth] = useState<Auth>({ state: "loading" });
+
+  const refresh = useCallback(async () => {
+    try {
+      const [c, me] = await Promise.all([
+        api.config(),
+        api.me().then(
+          (r) => r.user,
+          (e: unknown) => {
+            if (e instanceof ApiError && e.status === 401) return null;
+            throw e;
+          },
+        ),
+      ]);
+      setCfg(c);
+      setAuth(me ? { state: "user", user: me } : { state: "anonymous" });
+    } catch (e) {
+      setAuth({ state: "error", message: e instanceof ApiError ? e.message : "Der Server antwortet nicht." });
+    }
+  }, []);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const signedIn = (u: User) => {
+    setAuth({ state: "user", user: u });
+    // Nach Anmeldung oder Registrierung den Verlaufseintrag ersetzen: Er kann ein Einladungstoken enthalten,
+    // und der Zurück-Knopf soll nicht dorthin führen.
+    replace("/");
+  };
+  const signedOut = () => {
+    setAuth({ state: "anonymous" });
+    navigate("/anmelden");
+  };
+
+  if (auth.state === "loading") return <main className="center"><p>Lade …</p></main>;
+  if (auth.state === "error")
+    return (
+      <main className="center">
+        <section className="card">
+          <h1>Server nicht erreichbar</h1>
+          <p>{auth.message}</p>
+          <button className="btn primary" onClick={() => { setAuth({ state: "loading" }); void refresh(); }}>
+            Erneut versuchen
+          </button>
+        </section>
+      </main>
+    );
+
+  const serverName = cfg?.server_name ?? "";
+  const user = auth.state === "user" ? auth.user : null;
+
+  return (
+    <>
+      <header className="top">
+        <a href="#/" className="brand">shipit-connect</a>
+        <span className="server" title="Servername">{serverName}</span>
+        {user && (
+          <nav aria-label="Hauptmenü">
+            <a href="#/geraete">Geräte</a>
+            {user.role === "owner" && <a href="#/einladungen">Einladungen</a>}
+            <a href="#/passwort">Passwort</a>
+            <button className="linklike" onClick={() => void api.logout().then(signedOut)}>Abmelden</button>
+          </nav>
+        )}
+      </header>
+      <main>
+        {!user && route.name === "invite" && <Register token={route.token} serverName={serverName} onDone={signedIn} />}
+        {!user && route.name !== "invite" && <Login serverName={serverName} onDone={signedIn} />}
+        {user && route.name === "devices" && <Devices onEndedCurrent={signedOut} />}
+        {user && route.name === "invites" && (user.role === "owner" ? <Invites /> : <Forbidden />)}
+        {user && route.name === "password" && <PasswordPage />}
+        {user && (route.name === "home" || route.name === "login" || route.name === "invite") && <Home user={user} serverName={serverName} />}
+      </main>
+      <footer>
+        <span>Serverversion {cfg?.server_version}</span>
+        <span>Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann Inhalte technisch lesen.</span>
+      </footer>
+    </>
+  );
+}
+
+function Forbidden() {
+  return (
+    <section className="card">
+      <h1>Kein Zugriff</h1>
+      <p>Diese Seite ist nur für Besitzer dieses Servers.</p>
+    </section>
+  );
+}
+
+function Home({ user, serverName }: { user: User; serverName: string }) {
+  return (
+    <section className="card">
+      <h1>Hallo {user.display_name}</h1>
+      <p className="lead">
+        Du bist angemeldet als <code>{user.id}</code> auf <strong>{serverName}</strong>.
+      </p>
+      <p>
+        Kanäle, Nachrichten und Anrufe kommen mit den nächsten Schritten dieses Meilensteins. Heute kannst du deine <a href="#/geraete">Geräte</a> verwalten und dein <a href="#/passwort">Passwort</a> ändern.
+        {user.role === "owner" && (
+          <>
+            {" "}
+            Als Besitzer kannst du <a href="#/einladungen">Einladungen</a> erstellen.
+          </>
+        )}
+      </p>
+    </section>
+  );
+}

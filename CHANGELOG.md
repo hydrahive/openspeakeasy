@@ -6,6 +6,12 @@ Handbuchseiten, die betroffen sind, werden im selben Eintrag genannt.
 ## [Unveröffentlicht] – M1 Fundament
 
 ### Neu
+- **Konten, Anmeldung und Einladungen (M1, Scheibe 1):** Anmeldung nur mit Einladungslink; erster Besitzer über `shipitd invite -role owner`; Geräteliste mit sofortigem Abmelden; Passwort ändern (meldet andere Geräte ab); `shipitd reset-password`. Passwörter als Argon2id-Hash, Codes nur als SHA-256-Hash, Sperre nach 10 Fehlversuchen in 10 Minuten, Cookie `__Host-` mit `HttpOnly` und `SameSite=Strict`, Origin-Prüfung.
+- **PostgreSQL ist Pflicht:** neue Pflichteinstellung `SHIPIT_DATABASE_URL` (geheim); neue Einstellung `SHIPIT_SESSION_DAYS` (Standard 30) und `SHIPIT_TRUSTED_PROXY_HEADER`. Der Server legt Tabellen beim Start selbst an (Migrationen).
+- **Web-Client** (`clients/web`, React/TypeScript): Anmelden, Registrieren, Geräte, Passwort, Einladungen; wird ins Serverprogramm eingebettet (`make web`).
+- Neue Schnittstellen unter `/api/v1/` (siehe Schnittstellen im Handbuch).
+- Tests: Datenbanktests mit privater Testdatenbank (`tools/devdb`), 18 Web-Tests (Vitest), 10 Browser-Tests (Playwright, Chromium); `make check` führt alles aus.
+- Adressprüfung: Go-Importpfade und Funktionsaufrufe (`api.me()`) gelten nicht mehr als Domains; E2E-Tests und CI-Abläufe zählen als Testumgebung.
 - Server `shipitd`: Start mit geprüfter Konfiguration, festgeschriebener Servername, Endpunkte `/healthz`, `/config`, `/.well-known/shipit/server`.
 - Konfiguration nur über Umgebungsvariablen und optionale Datei; Pflichtwerte ohne Standard; Tippfehler in `SHIPIT_*`-Namen werden gemeldet.
 - Kennungen `@name:servername` und `!zufall:servername`.
@@ -14,3 +20,7 @@ Handbuchseiten, die betroffen sind, werden im selben Eintrag genannt.
 
 ### Handbuch
 - [Server betreiben](docs/manual/server/betrieb.md), [Konfigurationsreferenz](docs/manual/server/konfigurationsreferenz.md), [Schnittstellen](docs/manual/server/schnittstellen.md), [Kennungen und Begriffe](docs/manual/konzepte/kennungen.md).
+
+### Für Betreiber: Umstellung
+- `SHIPIT_DATABASE_URL` muss gesetzt sein, sonst startet der Server nicht. Eine Datenbank gehört genau zu einem Servernamen.
+- Betroffene Handbuchseiten: [Server betreiben](docs/manual/server/betrieb.md), [Server installieren](docs/manual/server/installation.md), [Web-Client](docs/manual/clients/web.md), [Schnittstellen](docs/manual/server/schnittstellen.md), [Konfigurationsreferenz](docs/manual/server/konfigurationsreferenz.md).
