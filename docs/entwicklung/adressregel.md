@@ -47,7 +47,8 @@ seit: M1
 - Die Importregel erkennt eine Importzeile an ihrer Form (ein einzelner Pfad in Anführungszeichen, optional mit Alias). Eine ungewöhnlich formatierte Importzeile würde als Verstoß gemeldet, nicht stillschweigend durchgelassen; der sichere Fehler ist die Meldung. Gegenproben dafür stehen in `scan_test.go`.
 - Sehr kurze IPv6-Schreibweisen wie `a::b` gelten nicht als Adresse, damit Bezeichner keine Fehlalarme auslösen.
 - Der Prüfer kann **zusammengesetzte** Adressen nicht sehen (Teile einer Adresse, die erst zur Laufzeit zusammengesetzt werden). Das fällt im Review auf; die Regel gilt trotzdem.
-- Binärdateien werden nicht geprüft. Der Client-Build wird mit dem Test T18 gesondert auf feste Adressen untersucht, sobald es einen gibt.
+- Binärdateien werden nicht geprüft.
+- **Der gebaute Web-Client wird mitgeprüft** (Plan T16 und T18): `make addresses` baut den Client (`make web`) und ruft `check-addresses -build internal/webui/dist` auf. Der Build hat eine **eigene Ausnahmeliste** (`tools/check-addresses/ausnahmen-build.txt`), damit eine Ausnahme für den Build nie den Quellcode freistellt. Ohne Build bricht der Prüfer mit Fehler ab, statt still zu bestehen. Die Liste nennt vier Treffer, alle aus gebündelten Bibliotheken: die XML-Namensräume des W3C (SVG, MathML) und der Verweis in Reacts Fehlertexten auf die Fehlerseite der React-Entwickler sowie zwei Fehlalarme in minimiertem Code (Eigenschaftsnamen, die wie Domains aussehen). Die genauen Werte stehen mit Begründung in der Liste selbst. **Das sind Kennungen und Texte, keine Verbindungsziele**; der Build enthält keine Serveradresse. Aktualisierst du React oder fügst eine Bibliothek hinzu, kann ein neuer Treffer erscheinen: Dann den Treffer ansehen und nur bei einer Kennung oder einem Text mit Begründung eintragen, sonst die Ursache beheben. Der Pre-Commit-Hook prüft den Build nicht (er wäre dafür zu langsam), die CI schon.
 
 ## Neue Einstellung hinzufügen
 

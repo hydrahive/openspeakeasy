@@ -148,3 +148,59 @@ func TestEndeZuEndeUndCIDateienDuerfenLoopback(t *testing.T) {
 		}
 	}
 }
+
+// Plan T16/T18: Der gebaute Web-Client wird geprüft. Eine Prüfung, die bei fehlendem Build nichts prüft, wäre blind.
+func TestBuildOhneIndexIstEinFehler(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := BuildDateien(dir, "dist"); err == nil {
+		t.Fatal("fehlender Build muss ein Fehler sein")
+	}
+	_ = os.MkdirAll(filepath.Join(dir, "dist"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "dist", ".gitkeep"), nil, 0o644)
+	if _, err := BuildDateien(dir, "dist"); err == nil {
+		t.Fatal("Build nur mit Platzhalter muss ein Fehler sein")
+	}
+}
+
+// Gegenprobe: Eine feste Adresse im Build wird gefunden, auch wenn bekannte Bibliothekskennungen erlaubt sind,
+// und die Ausnahme gilt nur für den eingetragenen Wert und nur in den passenden Dateien.
+func TestBuildGegenprobeUndBegrenzteAusnahme(t *testing.T) {
+	dir := t.TempDir()
+	assets := filepath.Join(dir, "dist", "assets")
+	_ = os.MkdirAll(assets, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "dist", "index.html"), []byte("<html></html>\n"), 0o644)
+	ok := `var n="http://www.w3.org/2000/svg";var m="https://react.dev/errors/"+x;` + "\n"
+	_ = os.WriteFile(filepath.Join(assets, "ok.js"), []byte(ok), 0o644)
+	liste := filepath.Join(dir, "build.txt")
+	_ = os.WriteFile(liste, []byte("dist/assets/*.js | www.w3.org | Kennung\ndist/assets/*.js | react.dev | Fehlertext\n"), 0o644)
+	ausn, err := LadeAusnahmen(liste)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dateien, err := BuildDateien(dir, "dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, alt, err := Pruefen(dir, dateien, ausn); err != nil || len(v) != 0 || len(alt) != 0 {
+		t.Fatalf("bekannte Kennungen sollen erlaubt sein: %v %v %v", v, alt, err)
+	}
+	// Eine eingeschleuste feste Adresse (IP, Domain, URL) im Build wird gefunden.
+	for name, inhalt := range map[string]string{
+		"IP":     `fetch("http://203.0.113.9/api")`,
+		"Domain": `const s="chat.mein-server.de"`,
+		"URL":    `location="https://shipit.mein-server.de/x"`,
+	} {
+		_ = os.WriteFile(filepath.Join(assets, "boese.js"), []byte(inhalt+"\n"), 0o644)
+		dateien, _ = BuildDateien(dir, "dist")
+		v, _, err := Pruefen(dir, dateien, ausn)
+		if err != nil || len(v) == 0 {
+			t.Errorf("%s im Build wurde nicht gefunden: %v %v", name, v, err)
+		}
+	}
+	// Eine Ausnahme für react.dev erlaubt keine andere Domain, auch nicht eine, die damit endet oder beginnt.
+	_ = os.WriteFile(filepath.Join(assets, "boese.js"), []byte(`a="evilreact.dev";b="react.dev.mein-server.de"`+"\n"), 0o644)
+	dateien, _ = BuildDateien(dir, "dist")
+	if v, _, _ := Pruefen(dir, dateien, ausn); len(v) == 0 {
+		t.Error("ähnlich klingende Domains dürfen von der Ausnahme nicht erfasst werden")
+	}
+}

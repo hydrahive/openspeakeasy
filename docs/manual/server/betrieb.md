@@ -138,6 +138,12 @@ Das Skript prüft zuerst die Prüfsummen und **bricht ab**, wenn die Sicherung b
 - **Verschlüsselung der Sicherung.** Sie liegt im Klartext. Sie enthält den **privaten Signaturschlüssel** des Servers und **alle Nachrichten im Klartext**: Lege sie nur dort ab, wo nur du lesen darfst, und kopiere sie nicht ungeschützt auf fremde Speicher.
 - **Gelöschte Nachrichten** stehen in älteren Sicherungen weiter (siehe oben).
 
+## Ein Build für alle Betreiber
+
+Die Programmdatei und der darin eingebettete Web-Client sind für alle Server **dieselben Bytes**. Name und Adresse kommen allein aus der Konfiguration. **Belegt** (Test T17 mit der echten Programmdatei): Zwei Server mit verschiedenen Namen liefern die Startseite und beide Dateien des Web-Clients **Byte für Byte gleich** aus, und in den Dateien steht **keiner der beiden Servernamen**. Der Client holt Namen und Adresse beim Start von `GET /config`. Außerdem prüft `make check` den gebauten Web-Client auf feste IP-Adressen und Domains (Prüfer `check-addresses -build`). Die vier Treffer, die er erlaubt, stammen aus der eingebundenen Bibliothek React (Kennungen und ein Fehlertext, keine Verbindungsziele) und stehen mit Begründung in [Adressregel](../../entwicklung/adressregel.md).
+
+**Nicht belegt:** dass auch ein auf einem anderen Rechner gebauter Client dieselben Bytes ergibt (der Build ist nicht reproduzierbar festgelegt), und dass keine Bibliothek zur Laufzeit eine fremde Adresse aufruft. Geprüft ist nur der Text der Dateien.
+
 ## Der Servername ist fest
 
 Beim **ersten Start** schreibt der Server `SHIPIT_SERVER_NAME` in die Datei `identity.json` im Datenverzeichnis. Ab dann vergleicht er bei jedem Start:

@@ -136,6 +136,49 @@ func TestT17_ZweiServerEinBuild(t *testing.T) {
 	if a, _ := os.ReadFile(filepath.Join(is[0].dir, "identity.json")); strings.Contains(string(a), is[1].name) {
 		t.Error("Instanz A darf nichts von Instanz B kennen")
 	}
+
+	// Ein Build für alle (Plan T17/T18): Beide Server liefern den Web-Client Byte für Byte gleich aus, und darin
+	// steht keiner der beiden Servernamen. Adresse und Name holt der Client beim Start von GET /config.
+	// Ist kein Web-Client eingebettet (nur API), entfällt der Teil; `make check` baut ihn vorher.
+	holen := func(port, pfad string) (int, []byte) {
+		resp, err := http.Get("http://127.0.0.1:" + port + pfad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, b
+	}
+	codeA, indexA := holen(is[0].port, "/")
+	if codeA == http.StatusOK && strings.Contains(strings.ToLower(string(indexA)), "<html") {
+		_, indexB := holen(is[1].port, "/")
+		if !bytes.Equal(indexA, indexB) {
+			t.Error("beide Server müssen dieselbe Startseite ausliefern")
+		}
+		for _, teil := range skriptePfade(string(indexA)) {
+			_, a := holen(is[0].port, teil)
+			_, b := holen(is[1].port, teil)
+			if len(a) == 0 || !bytes.Equal(a, b) {
+				t.Errorf("%s: beide Server müssen dieselben Bytes liefern (Länge %d und %d)", teil, len(a), len(b))
+			}
+			for _, i := range is {
+				if bytes.Contains(a, []byte(i.name)) {
+					t.Errorf("%s enthält den Servernamen %s: Der Client-Build darf keine Serveradresse kennen", teil, i.name)
+				}
+			}
+		}
+	}
+}
+
+// skriptePfade liefert die Pfade der Dateien unter /assets/, auf die die Startseite verweist.
+func skriptePfade(html string) []string {
+	var out []string
+	for _, teil := range strings.Split(html, `"`) {
+		if strings.HasPrefix(teil, "/assets/") {
+			out = append(out, teil)
+		}
+	}
+	return out
 }
 
 // T18: Pflichtwerte, Tippfehler und festgeschriebener Servername.

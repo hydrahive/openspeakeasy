@@ -1,0 +1,14 @@
+# Ausnahmen von der Adressregel für den GEBAUTEN Web-Client (Plan T16 und T18, Entscheidung O13).
+# Format:  Pfadmuster | Wert | Begründung. Das Pfadmuster gilt relativ zum Repository-Wurzelordner.
+# Diese Liste gilt nur für den Build (internal/webui/dist) und stellt den Quellcode nicht frei, und die Liste
+# für den Quellcode stellt den Build nicht frei. Jede Zeile braucht eine Begründung. Eine Ausnahme, die auf nichts
+# mehr wirkt, lässt die Prüfung scheitern (zum Beispiel nach einem Update von React): Dann Treffer erneut ansehen.
+#
+# Alle Einträge stammen aus gebündelten Bibliotheken (React, React Router), nicht aus eigenem Code. Der Build
+# enthält keine Serveradresse. Belegt am Build vom 2026-12-06: Der Client holt Adresse und Servername beim Start
+# von GET /config. Die Namen stehen als Wert, die Prüfung erlaubt danach jede URL auf genau diesem Host.
+
+internal/webui/dist/assets/*.js | www.w3.org | XML-Namensräume (SVG, MathML, XHTML) in React-DOM. Das sind Kennungen, die der Browser nie aufruft, keine Verbindungsziele
+internal/webui/dist/assets/*.js | react.dev  | Verweis in Reacts Fehlermeldungstext (https://react.dev/errors/<Nummer>). Er wird nur als Text ausgegeben und nie abgerufen
+internal/webui/dist/assets/*.js | e.info     | Fehlalarm: Eigenschaft `info` einer minimierten Variable (e.info === "react-transition" in React Router), kein Domainname
+internal/webui/dist/assets/*.js | t.online   | Fehlalarm: Eigenschaft `online` einer minimierten Variable, kein Domainname

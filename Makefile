@@ -34,8 +34,8 @@ vet: ## Statische Prüfung
 fmt-check: ## Formatierung prüfen (gofmt)
 	@out=$$(gofmt -l cmd internal tools); if [ -n "$$out" ]; then echo "Nicht formatiert:"; echo "$$out"; exit 1; fi
 
-addresses: ## Adressregel prüfen (T16): keine festen IPs/Domains
-	$(GO) run ./tools/check-addresses
+addresses: web ## Adressregel prüfen (T16, T18): keine festen IPs/Domains, auch nicht im gebauten Web-Client
+	$(GO) run ./tools/check-addresses -build internal/webui/dist
 
 thirdparty: ## Abhängigkeiten prüfen (T15): THIRD_PARTY.md nennt jedes Modul und jedes Paket
 	$(GO) run ./tools/check-thirdparty
