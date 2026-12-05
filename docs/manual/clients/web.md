@@ -54,9 +54,15 @@ Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für B
 
 - **Schreiben:** Text ins Feld „Nachricht“ eingeben. **Enter** sendet, **Umschalt+Enter** macht eine neue Zeile. Zeilenumbrüche und Einrückungen bleiben erhalten. Eine Nachricht darf höchstens 16 384 Bytes lang sein und nicht leer sein.
 - **Lesen:** Neue Nachrichten erscheinen in allen offenen Fenstern sofort, ohne dass du neu laden musst. Beim Öffnen siehst du die jüngsten 50 Nachrichten; **Ältere Nachrichten laden** holt die davor, bis zum Anfang des Raums.
-- **Anzeige:** Nachrichten werden **immer als Text** gezeigt. HTML und Skripte darin werden nie ausgeführt (Browser-Test mit `<script>` und `<img onerror>`).
+- **Anzeige:** Nachrichten werden **immer als Text** gezeigt. HTML und Skripte darin werden nie ausgeführt (Browser-Test mit `<script>`, `<img onerror>`, `javascript:`-Adressen sowie HTML in Codeblöcken und in Bearbeitungen). Adressen im Text werden **nicht** zu Links.
 - **Verbindung:** Reißt die Verbindung ab, zeigt der Raum „Keine Verbindung, wird erneut versucht“ und verbindet sich selbstständig neu (nach 1 s, dann 2 s, 4 s … höchstens 15 s Wartezeit). Danach werden verpasste Nachrichten nachgeholt, ohne Lücke und ohne Doppelte.
 - **Nicht gesendet:** Scheitert das Senden, bleibt die Nachricht grau markiert mit „Erneut senden“. Sie geht mit derselben Kennung hinaus: Kam die erste Sendung doch an, entsteht trotzdem nur **eine** Nachricht.
+- **Bearbeiten:** Unter **deiner eigenen** Nachricht steht **Bearbeiten**. Du siehst ein Eingabefeld mit dem bisherigen Text; **Speichern** ersetzt die Anzeige für alle durch den neuen Text und setzt den Vermerk „bearbeitet“. **Abbrechen** verwirft die Eingabe, ein leerer Text lässt sich nicht speichern. **Achtung:** Der alte Text bleibt gespeichert und über die Schnittstelle abrufbar, bis die Nachricht gelöscht wird. Bearbeiten ist kein Weg, ein Geheimnis zu entfernen; das Eingabefeld weist darauf hin.
+- **Löschen:** Unter deiner eigenen Nachricht steht **Löschen**. Es kommt zuerst eine Rückfrage („Endgültig löschen“ oder „Abbrechen“). Danach steht bei allen „Diese Nachricht wurde gelöscht.“, auch nach dem Neuladen. Der Text wird **auf dem Server entfernt, einschließlich aller früheren Fassungen**; die Platzhalterzeile bleibt, damit der Verlauf lückenlos bleibt. Wer den Text vorher gelesen hat, behält ihn, und Datenbanksicherungen von vor der Löschung enthalten ihn weiter.
+- **Nur der Verfasser:** Bearbeiten und Löschen sieht und darf nur, wer die Nachricht geschrieben hat. **Auch ein Besitzer** kann fremde Nachrichten nicht ändern oder löschen (Server antwortet 403, im Browser-Test über die Schnittstelle geprüft). Moderation folgt mit M4.
+- **Fäden (Antworten):** Unter jeder Nachricht steht **Antworten** (oder „1 Antwort“, „N Antworten“). Ein Klick öffnet rechts den **Faden** mit der Ursprungsnachricht, den Antworten und einem eigenen Feld „Antwort“. Antworten erscheinen **nicht im Hauptverlauf**; am Ursprung steht der Zähler, und er zählt gelöschte Antworten nicht mit. Auf eine Antwort lässt sich nicht antworten (keine Fäden in Fäden). Wird die Ursprungsnachricht gelöscht, bleiben die Antworten sichtbar, neue sind nicht mehr möglich. Der Faden lässt sich mit **Faden schließen** schließen.
+- **Codeblöcke:** Text zwischen zwei Zeilen mit je drei Gravis-Zeichen (```) ist ein Codeblock; hinter dem öffnenden Zaun steht optional die Sprache (zum Beispiel ```go). Die Darstellung hat feste Schrift, **Hervorhebung** (Schlüsselwörter, Zeichenketten, Zahlen, Kommentare) für Go, JavaScript/TypeScript, Python, Shell, JSON, SQL und Rust und eine Schaltfläche **Kopieren**. Kopieren liefert **genau den Quelltext** (Zeilenumbrüche, Tabs und Leerzeichen am Zeilenende bleiben, im Browser-Test geprüft). Unbekannte Sprachen werden ohne Färbung gezeigt. Fehlt der schließende Zaun, reicht der Block bis zum Ende der Nachricht. Code im Text steht zwischen einzelnen Gravis-Zeichen (`so`). Die Hervorhebung ist **einfach** und kein Ersatz für die Farben eines Editors; bei Sonderfällen kann sie falsch färben, der Text selbst bleibt unverändert.
+- **Diff:** Ein Block mit der Sprache `diff` oder `patch` färbt hinzugefügte Zeilen (`+`), entfernte (`-`), Kopfzeilen und Abschnittsmarken. Der Text bleibt unverändert und lässt sich kopieren.
 - **Hinweis:** Über jedem Raum steht, dass die Nachrichten **nicht Ende-zu-Ende verschlüsselt** sind und der Betreiber sie technisch lesen kann.
 
 ### Räume anlegen und Mitglieder verwalten (nur Besitzer)
@@ -84,7 +90,7 @@ Unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, *
 
 ### Noch nicht gebaut (geplant)
 
-Threads, Codeblöcke und Diff-Darstellung, Bearbeiten und Löschen, Erwähnungen, Ungelesen-Zähler, Direktnachrichten, Anhänge und Anwesenheit (M1, folgende Scheiben); privates Sprachgespräch (M1); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
+Erwähnungen, Ungelesen-Zähler, Direktnachrichten, Anhänge und Anwesenheit (M1, folgende Scheiben); privates Sprachgespräch (M1); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
 
 ## Einstellungen
 
@@ -94,7 +100,7 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 
 - **Nicht Ende-zu-Ende verschlüsselt:** Die Fußzeile jeder Seite sagt es: Der Betreiber dieses Servers kann Inhalte technisch lesen. Ende-zu-Ende folgt mit M2. Im Browser vertraust du außerdem dem Betreiber, dass er ehrlichen Client-Code ausliefert.
 - **Anmeldung:** Der Browser bekommt ein Cookie, das für Skripte der Seite **nicht lesbar** ist (`HttpOnly`, im Test geprüft: `document.cookie` ist leer), nur über `https` gesendet wird und nicht an fremde Seiten mitgeschickt wird (`SameSite=Strict`). Es gilt standardmäßig 30 Tage (`SHIPIT_SESSION_DAYS`).
-- **Was der Server speichert:** dein Passwort nur als Argon2id-Hash, Anmelde- und Einladungscodes nur als SHA-256-Hash. Ein Abzug der Datenbank enthält keine nutzbaren Codes. **Nachrichten stehen im Klartext in der Datenbank** und werden nie gelöscht (Löschen kommt als eigenes Ereignis). Jede Nachricht trägt die Signatur des Servers; sie macht nachträgliche Änderungen an gespeicherten Nachrichten sichtbar (Näheres im [Protokoll](../konzepte/protokoll.md)). Zu jedem Gerät speichert er einen Namen wie „Chrome auf Linux“ (aus der Browserkennung geraten) und die Zeiten.
+- **Was der Server speichert:** dein Passwort nur als Argon2id-Hash, Anmelde- und Einladungscodes nur als SHA-256-Hash. Ein Abzug der Datenbank enthält keine nutzbaren Codes. **Nachrichten stehen im Klartext in der Datenbank.** Löschst du eine Nachricht, entfernt der Server ihren Text und den aller Bearbeitungen aus der Datenbank (am laufenden Server geprüft); Datenbanksicherungen von vorher behalten ihn. Jede Nachricht trägt die Signatur des Servers; sie macht nachträgliche Änderungen an gespeicherten Nachrichten sichtbar (Näheres im [Protokoll](../konzepte/protokoll.md)). Zu jedem Gerät speichert er einen Namen wie „Chrome auf Linux“ (aus der Browserkennung geraten) und die Zeiten.
 - **Schutz der Seite:** Der Server sendet strenge Sicherheits-Kopfzeilen (u. a. Content-Security-Policy ohne eingebettete Skripte, keine Einbettung in fremde Seiten). Im Browser-Test gab es keine Verstöße.
 - **Berechtigungen des Browsers:** In dieser Version verlangt der Client weder Mikrofon, Kamera noch Bildschirm.
 
@@ -112,6 +118,8 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 | „Raum nicht verfügbar“ | Den Raum gibt es nicht, oder er ist privat und du bist kein Mitglied | Einen Besitzer bitten, dich einzutragen |
 | „Keine Verbindung, wird erneut versucht“ | Verbindung zum Server unterbrochen | Warten; der Client verbindet sich selbst neu. Bleibt es, Netzwerk und Server prüfen |
 | „Du bist in diesem Raum nicht mehr Mitglied.“ | Ein Besitzer hat dich entfernt | Einen Besitzer fragen |
+| „Diese Nachricht wurde schon gelöscht.“ beim Bearbeiten | Die Nachricht wurde inzwischen (auch in einem anderen Fenster) gelöscht | Nichts; sie lässt sich nicht wiederherstellen |
+| „Auf eine Antwort lässt sich nicht antworten …“ | Antworten gehen nur an die Ursprungsnachricht eines Fadens | Im Faden der Ursprungsnachricht antworten |
 | „Nicht gesendet: …“ | Der Server hat die Nachricht abgelehnt (z. B. fehlende Berechtigung) oder die Verbindung riss | „Erneut senden“ oder Text kopieren |
 | „Der Server hat weniger Verlauf als du“ | Der Server wurde aus einer älteren Sicherung wiederhergestellt | Seite neu laden |
 
@@ -120,7 +128,9 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 - **Chromium geprüft, andere Browser nicht.**
 - Der Browser kann **keine globalen Tastenkürzel** (Push-to-Talk bei fokussierter IDE braucht später den Desktop-Client) und **keine Fernsteuerung** (dafür braucht der freigebende Rechner den [Fernhilfe-Helfer](fernhilfe-helfer.md)). Mobile Browser können keinen Bildschirm teilen. Diese Grenzen stammen aus der Plattformrecherche des Plans und sind noch nicht an fertiger Software geprüft, weil es die Funktionen noch nicht gibt.
 - **Keine Begrenzung der Sendehäufigkeit:** Ein Konto kann beliebig schnell Nachrichten senden. Das ist vor einem öffentlichen Betrieb zu ergänzen.
-- Nachrichten lassen sich **nicht bearbeiten oder löschen**.
+- **Gelöschtes lässt sich nicht wiederherstellen**, und der **alte Text einer Bearbeitung bleibt abrufbar**, bis die Nachricht gelöscht wird. Fremde Nachrichten kann niemand löschen, auch kein Besitzer (bis M4).
+- Fäden sind **eine Ebene tief**; es gibt keinen Zähler für ungelesene Antworten und keine Benachrichtigung.
+- Die **Hervorhebung** von Code deckt nur die genannten Sprachen ab und ist bewusst einfach.
 - Es gibt **keine Passwort-Wiederherstellung per E-Mail**, keine Zwei-Faktor-Anmeldung und keine Anmeldung ohne Einladung.
 - Der Gerätename wird aus der Browserkennung geraten und kann ungenau sein.
 

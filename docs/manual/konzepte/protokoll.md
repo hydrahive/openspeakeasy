@@ -8,7 +8,7 @@ seit: M1
 
 # Protokoll und Schnittstellen im Überblick
 
-Die Planung legt sechs Nahtstellen fest, die früh feststehen müssen, damit spätere Funktionen eigenständig hinzukommen können. Begründung und Einzelheiten stehen im [Entwicklungsplan](../../plan/entwicklungsplan.md) (Abschnitt 5.7), die Entscheidungen zu N2 bis N4 in [ADR 0004](../../adr/0004-ereignisse-rechte-echtzeit.md).
+Die Planung legt sechs Nahtstellen fest, die früh feststehen müssen, damit spätere Funktionen eigenständig hinzukommen können. Begründung und Einzelheiten stehen im [Entwicklungsplan](../../plan/entwicklungsplan.md) (Abschnitt 5.7), die Entscheidungen zu N2 bis N4 in [ADR 0004](../../adr/0004-ereignisse-rechte-echtzeit.md) und [ADR 0005](../../adr/0005-loeschen-bearbeiten-threads.md).
 
 | Nr. | Nahtstelle | Stand |
 |---|---|---|
@@ -26,7 +26,9 @@ Die maschinenlesbaren Schemas liegen im Repository unter `protocol/schemas/` (JS
 | Datei | Beschreibt |
 |---|---|
 | `event.v1.schema.json` | die Ereignis-Hülle |
-| `content-chat-message.v1.schema.json` | Inhalt von `chat.message.v1` |
+| `content-chat-message.v1.schema.json` | Inhalt von `chat.message.v1` (auch als Antwort im Faden) |
+| `content-chat-edit.v1.schema.json` | Inhalt von `chat.edit.v1` |
+| `content-chat-delete.v1.schema.json` | Inhalt von `chat.delete.v1` |
 | `content-room-created.v1.schema.json` | Inhalt von `room.created.v1` |
 | `ws.client.v1.schema.json` | Nachrichten des Clients im Echtzeit-Kanal |
 | `ws.server.v1.schema.json` | Nachrichten des Servers im Echtzeit-Kanal |
@@ -44,6 +46,10 @@ Jede Nachricht und jede Änderung in einem Raum ist ein **Ereignis**. Beispiel, 
   "device_id": "D3fd7e80ca838a59f",
   "type": "chat.message.v1",
   "content": { "body": "Hallo" },
+  "content_hash": "hItsOT3rIN1w-UEz2IX9XXe9K6YoW1KAdVsicUmdYX0",
+  "content_salt": "9KRB9c3ddF8Hb4WZqx9qEw",
+  "thread_root": "",
+  "target": "",
   "enc": "clear",
   "ts": 1796464520986,
   "prev_hash": "$0qND3NhIIM2T2ARHE6gToIEytZlySELfhpsoCEPo_BQ",
@@ -58,29 +64,58 @@ Jede Nachricht und jede Änderung in einem Raum ist ein **Ereignis**. Beispiel, 
 | `seq` | Position im Raum, zählt ab 1 **ohne Lücke** |
 | `sender` | Absender (`@name:servername`) |
 | `device_id` | Gerät des Absenders; in M1 aus der Sitzung abgeleitet und ohne laufende Nummer |
-| `type` | Art mit Version, z. B. `chat.message.v1`. In M1 kann ein Client nur `chat.message.v1` senden; `room.created.v1` schreibt der Server |
+| `type` | Art mit Version. Ein Client kann `chat.message.v1`, `chat.edit.v1` und `chat.delete.v1` senden; `room.created.v1` schreibt der Server |
 | `content` | Inhalt, abhängig von `type`. Nur **ganze Zahlen** sind erlaubt |
+| `content_hash` | SHA-256 über `content_salt`, einen Zeilenumbruch und die kanonische Form von `content` (Base64url) |
+| `content_salt` | 16 Zufallsbytes (Base64url, 22 Zeichen); **leer, wenn der Inhalt gelöscht wurde** |
+| `thread_root` | Antwort im Faden: `event_id` der Ursprungsnachricht; sonst leer. Bleibt beim Löschen |
+| `target` | Ziel einer Bearbeitung oder Löschung; sonst leer. Bleibt beim Löschen |
 | `enc` | in M1 immer `clear` (Klartext) |
 | `ts` | Millisekunden seit 1970, Uhr der Datenbank |
 | `prev_hash` | `event_id` des Vorgängers; leer bei `seq` 1 |
 | `sig` | Ed25519-Signatur **des Servers** über die `event_id` |
 
+### Inhalte der Ereignistypen
+
+| `type` | `content` | Wer darf |
+|---|---|---|
+| `chat.message.v1` | `{"body": "Text"}`, als Antwort im Faden zusätzlich `"thread_root": "$…"` | jedes Konto mit Schreibrecht im Raum |
+| `chat.edit.v1` | `{"target": "$…", "body": "neuer Text"}` | nur der Verfasser der Nachricht |
+| `chat.delete.v1` | `{"target": "$…"}` | nur der Verfasser der Nachricht |
+| `room.created.v1` | `{"name": "…", "visibility": "community"\|"private"}` | der Server (immer `seq` 1) |
+
+Ein Text ist höchstens 16 384 Bytes lang und nicht leer. Unbekannte Felder werden abgelehnt.
+
 ### Kanonische Form und Prüfung
 
-Die `event_id` ist der Hash über die **kanonische Form** aller Felder außer `event_id` und `sig`: JSON mit nach den UTF-8-Bytes sortierten Feldnamen, ohne Leerraum, mit eng begrenzter Maskierung. Verboten sind Kommazahlen, Zahlen jenseits von ±2^53−1, doppelte Feldnamen, das Zeichen U+0000 und ungültiges UTF-8. Einen **festen Prüfwert** (unabhängig mit Python nachgerechnet) enthält der Test `TestEventIDKnownValue` in `internal/events`; er dient als Vorlage für eine Gegenprobe in jeder anderen Sprache.
+Die `event_id` ist der Hash über die **kanonische Form** der Felder `room_id`, `seq`, `sender`, `device_id`, `type`, `content_hash`, `enc`, `ts`, `prev_hash`, `thread_root` und `target` (also **nicht** über `content`, `content_salt`, `event_id` und `sig`): JSON mit nach den UTF-8-Bytes sortierten Feldnamen, ohne Leerraum, mit eng begrenzter Maskierung. Verboten sind Kommazahlen, Zahlen jenseits von ±2^53−1, doppelte Feldnamen, das Zeichen U+0000, ungültiges UTF-8 und einzelne UTF-16-Hälften in `\u`-Maskierungen. **Feste Prüfwerte** (unabhängig mit Python nachgerechnet) enthalten die Tests `TestKnownValues` und `TestKnownValuesWithThreadRootAndTarget` in `internal/events`; sie dienen als Vorlage für eine Gegenprobe in jeder anderen Sprache.
 
 Wer ein Ereignis prüfen will:
 
 1. Den öffentlichen Schlüssel aus `GET /.well-known/shipit/server` lesen (`signing_key`, Ed25519, Base64url).
-2. Die kanonische Form bilden, hashen und mit `event_id` vergleichen.
-3. Die Signatur über die `event_id` prüfen.
-4. Bei einer Folge: `seq` muss ohne Lücke steigen, und `prev_hash` muss auf den Vorgänger zeigen.
+2. Bei einem Ereignis mit Inhalt: Den Inhalts-Hash aus `content_salt` und `content` neu bilden und mit `content_hash` vergleichen. Bei einem gelöschten Ereignis (`content_salt` leer) muss `content` gleich `{}` sein.
+3. Die kanonische Form bilden, hashen und mit `event_id` vergleichen.
+4. Die Signatur über die `event_id` prüfen.
+5. Bei einer Folge: `seq` muss ohne Lücke steigen, und `prev_hash` muss auf den Vorgänger zeigen.
 
 Das Go-Paket `internal/events` (`Verify`, `VerifyChain`) macht genau das; seine Tests und die Tests der Schnittstelle weisen nach, dass eine veränderte, umgeordnete oder ausgelassene Folge auffällt.
 
 > **Was diese Signatur beweist und was nicht:** Sie beweist, dass **dieser Server** das Ereignis an dieser Position angenommen hat, und sie macht nachträgliche Änderungen an gespeicherten Ereignissen sichtbar. Sie schützt **nicht** davor, dass der Betreiber des Servers selbst neue Ereignisse erfindet, und sie ist **keine Signatur des Absenders**. Auch das **Abschneiden am Ende** einer Folge fällt nur auf, wenn man die letzte Position vom Server kennt. Die Signatur des Absenders mit Geräteschlüssel folgt mit M2.
 
 > **Der private Signaturschlüssel liegt in der Datenbank** (Tabelle `server_keys`), damit Schlüssel und Ereignisse immer zusammengehören. Ein Datenbankabzug muss deshalb wie ein Geheimnis behandelt werden ([Server betreiben](../server/betrieb.md)).
+
+### Bearbeiten und Löschen
+
+- **Bearbeiten** ist ein neues Ereignis. Der Client zeigt den jüngsten Text. **Der alte Text bleibt gespeichert und über die Schnittstelle lesbar**, bis die Nachricht gelöscht wird. Bearbeiten ist deshalb **kein** Weg, ein versehentlich gepostetes Geheimnis zu entfernen.
+- **Löschen entfernt den Inhalt wirklich.** Die Löschung ist selbst ein Ereignis (`chat.delete.v1`). In derselben Transaktion werden der Inhalt und das Salz der Nachricht **und aller ihrer Bearbeitungen** entfernt; `content` wird `{}`. `event_id`, `sig`, `content_hash`, `seq`, `thread_root` und `target` bleiben, die Kette bleibt prüfbar. Am laufenden Server geprüft: Nach dem Löschen steht der Text weder in einer Antwort der Schnittstelle noch in der Datenbank.
+- **Nur der Verfasser** darf bearbeiten und löschen, und nur in Räumen, in denen er schreiben darf. **Auch ein Besitzer kann fremde Nachrichten nicht löschen**; Moderation mit Protokoll kommt mit M4.
+- Antworten: Nachricht nicht gefunden oder keine Textnachricht: 404. Fremde Nachricht: 403. Bereits gelöscht: 409 `target_deleted`.
+
+> **Grenzen des Löschens (ehrlich gesagt):** Wer die Nachricht **vor dem Löschen** gelesen hat, behält sie. **Datenbanksicherungen**, die vor dem Löschen angelegt wurden, enthalten den Text weiter; auch Schreibprotokolle der Datenbank halten ihn, bis sie rotiert werden. Was an **andere Server** geliefert wurde (ab M8), lässt sich dort nicht erzwingen zu löschen. Der **Hash** bleibt, verrät aber wegen des Salzes, das mit dem Inhalt verschwindet, nichts über den Text.
+
+### Fäden
+
+Eine Antwort ist eine `chat.message.v1` mit `thread_root`. Die Ursprungsnachricht muss in **demselben Raum** liegen, eine **Textnachricht** sein, **selbst keine Antwort** (keine verschachtelten Fäden) und **nicht gelöscht**. Fehler: 404 `thread_root_not_found`, 400 `thread_root_is_reply`, 409 `thread_root_deleted`. Antworten erscheinen **nicht im Hauptverlauf**; am Ursprung steht ein **Zähler** der nicht gelöschten Antworten. Zähler und Zuordnung bildet der **Client** aus den Ereignissen. Wird der Ursprung gelöscht, bleiben die Antworten bestehen.
 
 ## N3: Rechte
 
@@ -108,7 +143,7 @@ Ein WebSocket unter `/api/v1/ws`. Jede Nachricht ist ein JSON-Textrahmen mit `"v
 | `ping` | `id` (optional) | Antwort `pong` |
 | `subscribe` | `room_id`, `since` (letzte bekannte `seq`, 0 für nichts) | Antwort `ack`, dann alle Ereignisse mit `seq` > `since` als `event` (in Seiten zu 100), danach `synced`, danach live |
 | `unsubscribe` | `room_id` | Antwort `ack` |
-| `send` | `room_id`, `event_type`, `content`, `txn_id` | Antwort `ack` mit `seq`, `event` und `duplicate` |
+| `send` | `room_id`, `event_type` (`chat.message.v1`, `chat.edit.v1` oder `chat.delete.v1`), `content`, `txn_id` | Antwort `ack` mit `seq`, `event` und `duplicate` |
 
 **Nachrichten des Servers:** `ready` (nach dem Aufbau, mit dem angemeldeten Konto), `event`, `synced` (alles bis zur aktuellen Position geliefert), `ack`, `since_ahead` (der Client kennt eine spätere Position als der Server, z. B. nach einer Wiederherstellung aus einer Sicherung; er muss neu laden), `unsubscribed` (z. B. Mitgliedschaft entzogen; mit `reason`), `error` (mit `code` und `message`), `pong`.
 
@@ -116,12 +151,12 @@ Ein WebSocket unter `/api/v1/ws`. Jede Nachricht ist ein JSON-Textrahmen mit `"v
 
 - **Keine Lücken, keine Doppelten:** Die Datenbank ist die einzige Quelle. Eine neue Position weckt die Verbindungen nur; jede liest selbst ab ihrer letzten gesendeten Position. Ein verlorener Weckruf kostet Zeit, nie ein Ereignis.
 - **Fortsetzen:** Mit `since` bekommt ein Client nach einem Abbruch genau das Verpasste, in Reihenfolge.
-- **Wiederholungsschutz:** Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt **genau ein** Ereignis, auch bei 20 gleichzeitigen Sendungen und nach einem Verbindungsabbruch. Jede Wiederholung bekommt dasselbe Ereignis mit `duplicate: true`. Dieselbe `txn_id` mit **anderem Inhalt** wird mit `txn_conflict` abgelehnt (HTTP 409). Eine abgelehnte oder zurückgerollte Sendung verbraucht keine Position.
+- **Wiederholungsschutz:** Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt **genau ein** Ereignis, auch bei 20 gleichzeitigen Sendungen und nach einem Verbindungsabbruch. Das gilt auch für Bearbeiten und Löschen. Wird eine Nachricht gelöscht und danach ihre ursprüngliche Sendung wiederholt, liefert der Server das geschwärzte Ereignis zurück; der Text kommt nicht wieder. Jede Wiederholung bekommt dasselbe Ereignis mit `duplicate: true`. Dieselbe `txn_id` mit **anderem Inhalt** wird mit `txn_conflict` abgelehnt (HTTP 409). Eine abgelehnte oder zurückgerollte Sendung verbraucht keine Position.
 - **Rechte gelten laufend:** Wird die Mitgliedschaft entzogen, endet die Zustellung für diesen Raum sofort (`unsubscribed`). Bei jedem `send` wird zusätzlich geprüft, ob die Sitzung noch gilt.
 - **Abgemeldete Sitzungen:** Eine ruhende Verbindung prüft alle 10 Sekunden, ob ihre Sitzung noch gilt, und wird sonst geschlossen.
 - **Grenzen:** 64 KiB je Nachricht des Clients (größere schließen die Verbindung), höchstens 20 gleichzeitige Verbindungen je Konto (die 21. bekommt 429), höchstens 200 Abonnements je Verbindung. Unbekannte Felder, ungültiges JSON, Binärrahmen und eine falsche Version schließen die Verbindung.
 
-**Noch nicht vorhanden:** eine Begrenzung der Sendehäufigkeit, Bearbeiten und Löschen von Nachrichten, Threads, Anhänge, Anwesenheit und Anrufe. Die Schnittstelle dafür kommt mit den folgenden Scheiben.
+**Noch nicht vorhanden:** eine Begrenzung der Sendehäufigkeit, Erwähnungen, Ungelesen-Zähler, Direktnachrichten, Anhänge, Anwesenheit und Anrufe. Die Schnittstelle dafür kommt mit den folgenden Scheiben.
 
 ## Fehlerformat
 

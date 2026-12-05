@@ -79,3 +79,28 @@ footer { display: flex; flex-direction: column; gap: .15rem; padding: .75rem 1re
 textarea { font: inherit; flex: 1; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); resize: vertical; }
 .members { margin: .5rem 0; }
 main { max-width: 48rem; }
+.room-body { display: flex; gap: 1rem; align-items: stretch; flex: 1; }
+.main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.thread { width: 20rem; max-width: 45%; border-left: 1px solid var(--line); padding-left: 1rem; display: flex; flex-direction: column; }
+.thread header { display: flex; justify-content: space-between; align-items: center; }
+.thread h2 { margin: 0; }
+.replies { flex: 1; overflow-y: auto; max-height: 40vh; margin: .5rem 0; border-top: 1px solid var(--line); }
+@media (max-width: 800px) { .room-body { flex-direction: column; } .thread { width: auto; max-width: none; border-left: none; padding-left: 0; border-top: 1px solid var(--line); padding-top: .5rem; } }
+.msg .actions { display: flex; gap: 1rem; font-size: .85rem; margin-top: .15rem; }
+.msg.deleted .body { color: var(--muted); font-style: italic; }
+.msg .confirm { border: 1px solid var(--danger); border-radius: 8px; padding: .5rem .75rem; margin-top: .35rem; }
+.msg .editor textarea { width: 100%; }
+.body .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.body code.inline { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 .25em; }
+.codeblock { margin: .4rem 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+.codeblock figcaption { display: flex; justify-content: space-between; padding: .2rem .6rem; font-size: .8rem; color: var(--muted); border-bottom: 1px solid var(--line); }
+.codeblock pre { margin: 0; padding: .5rem .75rem; overflow-x: auto; font: .9em/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 4; }
+.codeblock pre code { white-space: pre; }
+.t-keyword { color: var(--accent); font-weight: 600; }
+.t-string { color: var(--ok); }
+.t-number { color: #b54708; }
+.t-comment { color: var(--muted); font-style: italic; }
+.d-add { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.d-del { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+.d-hunk { color: var(--accent); }
+.d-meta { color: var(--muted); font-weight: 600; }

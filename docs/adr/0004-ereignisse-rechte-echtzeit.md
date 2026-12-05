@@ -10,6 +10,8 @@ seit: M1
 
 Datum: 2026-12-05 · Status: gilt (gebaut und geprüft)
 
+> **Teilweise ersetzt durch [ADR 0005](0005-loeschen-bearbeiten-threads.md):** Die `event_id` wird nicht mehr über `content`, sondern über `content_hash` gebildet, und Ereignisse sind nicht mehr unveränderlich (Löschen schwärzt den Inhalt). Alles Übrige gilt weiter.
+
 Diese Entscheidung legt die Nahtstellen N2, N3 und N4 des [Entwicklungsplans](../plan/entwicklungsplan.md) (Abschnitt 5.7) so fest, wie sie in M1 gebaut werden. Die Felder der Hülle sind genau die des Plans; es kommen keine hinzu.
 
 ## Entscheidungen

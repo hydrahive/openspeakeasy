@@ -2,24 +2,151 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.invalid/shipit/event.v1.schema.json",
   "title": "Ereignis-Hülle (N2), Version 1",
-  "description": "Jedes Ereignis eines Raums. event_id ist \"$\" und der SHA-256 der kanonischen Form (siehe ADR 0004) in Base64url ohne Füllzeichen; sig ist in M1 die Ed25519-Signatur des Servers über die event_id. content enthält nur ganze Zahlen (höchstens 2^53-1 im Betrag).",
+  "description": "Jedes Ereignis eines Raums. event_id ist \"$\" und der SHA-256 der kanonischen Form (siehe ADR 0004 und 0005) in Base64url ohne Füllzeichen. Die Form enthält content_hash, nicht content: Dadurch bleibt die Kette gültig, wenn ein Inhalt gelöscht wird. content_hash ist SHA-256 über content_salt, einen Zeilenumbruch und die kanonische Form von content. Ist content_salt leer, wurde der Inhalt gelöscht (geschwärzt); content ist dann {}. sig ist in M1 die Ed25519-Signatur des Servers über die event_id. content enthält nur ganze Zahlen (höchstens 2^53-1 im Betrag). thread_root und target sind Struktur, stehen in der Hülle, gehen in die event_id ein und bleiben beim Löschen.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["event_id", "room_id", "seq", "sender", "device_id", "type", "content", "enc", "ts", "prev_hash", "sig"],
+  "required": [
+    "event_id",
+    "room_id",
+    "seq",
+    "sender",
+    "device_id",
+    "type",
+    "content",
+    "content_hash",
+    "content_salt",
+    "thread_root",
+    "target",
+    "enc",
+    "ts",
+    "prev_hash",
+    "sig"
+  ],
   "properties": {
-    "event_id": { "type": "string", "pattern": "^\\$[A-Za-z0-9_-]{43}$" },
-    "room_id": { "type": "string", "pattern": "^![a-z0-9._=-]{1,64}:.+$" },
-    "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-    "sender": { "type": "string", "pattern": "^@[a-z0-9._=-]{1,64}:.+$" },
-    "device_id": { "type": "string", "pattern": "^D[0-9a-f]{16}$" },
-    "type": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*\\.v[0-9]+$" },
-    "content": { "type": "object" },
-    "enc": { "const": "clear", "description": "In M1 immer \"clear\". Verschlüsselte Inhalte kommen mit M2 und einer neuen Version." },
-    "ts": { "type": "integer", "minimum": 0, "maximum": 9007199254740991, "description": "Millisekunden seit 1970 nach der Datenbankuhr des Servers" },
-    "prev_hash": { "type": "string", "pattern": "^(\\$[A-Za-z0-9_-]{43})?$", "description": "event_id des Vorgängers; leer nur bei seq 1" },
-    "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+    "event_id": {
+      "type": "string",
+      "pattern": "^\\$[A-Za-z0-9_-]{43}$"
+    },
+    "room_id": {
+      "type": "string",
+      "pattern": "^![a-z0-9._=-]{1,64}:.+$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "sender": {
+      "type": "string",
+      "pattern": "^@[a-z0-9._=-]{1,64}:.+$"
+    },
+    "device_id": {
+      "type": "string",
+      "pattern": "^D[0-9a-f]{16}$"
+    },
+    "type": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*\\.v[0-9]+$"
+    },
+    "content": {
+      "type": "object"
+    },
+    "enc": {
+      "const": "clear",
+      "description": "In M1 immer \"clear\". Verschlüsselte Inhalte kommen mit M2 und einer neuen Version."
+    },
+    "ts": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "Millisekunden seit 1970 nach der Datenbankuhr des Servers"
+    },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^(\\$[A-Za-z0-9_-]{43})?$",
+      "description": "event_id des Vorgängers; leer nur bei seq 1"
+    },
+    "sig": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{86}$"
+    },
+    "content_hash": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "content_salt": {
+      "type": "string",
+      "pattern": "^([A-Za-z0-9_-]{22})?$",
+      "description": "Leer bei einem geschwärzten Ereignis"
+    },
+    "thread_root": {
+      "type": "string",
+      "pattern": "^(\\$[A-Za-z0-9_-]{43})?$",
+      "description": "Antwort im Faden: event_id der Ursprungsnachricht, sonst leer. Bleibt beim Löschen erhalten."
+    },
+    "target": {
+      "type": "string",
+      "pattern": "^(\\$[A-Za-z0-9_-]{43})?$",
+      "description": "Ziel einer Bearbeitung oder Löschung, sonst leer. Bleibt beim Löschen erhalten."
+    }
   },
   "allOf": [
-    { "if": { "properties": { "seq": { "const": 1 } } }, "then": { "properties": { "prev_hash": { "const": "" } } }, "else": { "properties": { "prev_hash": { "minLength": 44 } } } }
+    {
+      "if": {
+        "properties": {
+          "seq": {
+            "const": 1
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "prev_hash": {
+            "const": ""
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "prev_hash": {
+            "minLength": 44
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "content_salt": {
+            "const": ""
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "content": {
+            "type": "object",
+            "maxProperties": 0
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "properties": {
+          "thread_root": {
+            "minLength": 1
+          },
+          "target": {
+            "minLength": 1
+          }
+        },
+        "required": [
+          "thread_root",
+          "target"
+        ]
+      }
+    }
   ]
 }

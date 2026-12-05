@@ -3,6 +3,7 @@ package events
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -92,11 +93,32 @@ func TestCanonicalAcceptsLimits(t *testing.T) {
 	canon(t, `{"a":9007199254740991,"b":-9007199254740991,"c":0}`)
 }
 
-func sample() Event {
-	return Event{
-		RoomID: "!abc:a.example.org", Seq: 1, Sender: "@anna:a.example.org", DeviceID: "D0123456789abcdef",
-		Type: "chat.message.v1", Content: json.RawMessage(`{"body":"Hallo","txn":"t1"}`), Enc: EncClear, TS: 1700000000000, PrevHash: "",
+// fixedSalt sind 16 Nullbytes; nur der feste Prüfwert nutzt es. Echte Ereignisse bekommen zufällige Salze.
+const fixedSalt = "AAAAAAAAAAAAAAAAAAAAAA"
+
+func withContent(t testing.TB, e Event, content string) Event {
+	t.Helper()
+	if err := e.SetContent(json.RawMessage(content)); err != nil {
+		t.Fatal(err)
 	}
+	return e
+}
+
+func sample() Event {
+	e := Event{
+		RoomID: "!abc:a.example.org", Seq: 1, Sender: "@anna:a.example.org", DeviceID: "D0123456789abcdef",
+		Type: "chat.message.v1", Enc: EncClear, TS: 1700000000000, PrevHash: "",
+	}
+	_ = e.SetContent(json.RawMessage(`{"body":"Hallo","txn":"t1"}`))
+	return e
+}
+
+// sampleFixed hat das feste Salz, damit der Prüfwert reproduzierbar ist.
+func sampleFixed() Event {
+	e := sample()
+	e.ContentSalt = fixedSalt
+	e.ContentHash = HashContent(fixedSalt, e.Content)
+	return e
 }
 
 func keys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
@@ -108,24 +130,42 @@ func keys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	return pub, priv
 }
 
-// Bekannter Wert: schlägt an, wenn sich die kanonische Form oder der Hash unbemerkt ändert.
-// Er ist auch die Vorlage für eine Gegenprobe in einer anderen Sprache (z. B. im Browser).
-func TestEventIDKnownValue(t *testing.T) {
-	e := sample()
+// Bekannte Werte: schlagen an, wenn sich Inhalts-Hash, kanonische Form oder Ereigniskennung unbemerkt ändern.
+// Beide Werte sind unabhängig mit Python (hashlib.sha256 über dieselbe Form) nachgerechnet und dienen als
+// Vorlage für eine Gegenprobe in jeder anderen Sprache.
+func TestKnownValues(t *testing.T) {
+	e := sampleFixed()
+	const wantContentHash = "LQC1i2OZ6mpOZ68rUDCzZR8_C3arOg2m4tHc-mRybbw"
+	if e.ContentHash != wantContentHash {
+		t.Fatalf("content_hash = %s, erwartet %s", e.ContentHash, wantContentHash)
+	}
 	c, err := e.CanonicalBytes()
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCanon := `{"content":{"body":"Hallo","txn":"t1"},"device_id":"D0123456789abcdef","enc":"clear","prev_hash":"","room_id":"!abc:a.example.org","sender":"@anna:a.example.org","seq":1,"ts":1700000000000,"type":"chat.message.v1"}`
+	wantCanon := `{"content_hash":"LQC1i2OZ6mpOZ68rUDCzZR8_C3arOg2m4tHc-mRybbw","device_id":"D0123456789abcdef","enc":"clear","prev_hash":"","room_id":"!abc:a.example.org","sender":"@anna:a.example.org","seq":1,"target":"","thread_root":"","ts":1700000000000,"type":"chat.message.v1"}`
 	if string(c) != wantCanon {
 		t.Fatalf("kanonische Form:\n got %s\nwant %s", c, wantCanon)
 	}
 	id, _ := e.ComputeID()
-	// Unabhängig nachgerechnet mit Python (hashlib.sha256 über dieselbe Form) und sha256sum.
-	const wantID = "$RDcq23LWXF7kgFSltAFlAeD0RPDuKcicaKtsIiYs9yI"
+	const wantID = "$JW7vk5hWimsZCsbtBa-11BUGe7qQtv91Q87Qoo45Ke4"
 	if id != wantID {
-		t.Logf("event_id = %s", id)
-		t.Fatalf("event_id weicht vom festgeschriebenen Wert ab")
+		t.Fatalf("event_id = %s, erwartet %s", id, wantID)
+	}
+}
+
+// Faden und Ziel gehen in die event_id ein; auch hier mit unabhängig (Python) berechneten Werten.
+func TestKnownValuesWithThreadRootAndTarget(t *testing.T) {
+	r := sampleFixed()
+	r.ThreadRoot = "$" + strings.Repeat("A", 43)
+	if id, _ := r.ComputeID(); id != "$JEXqu95sq8unhy_vQMOyskE27OAXDLtT70ud4U9KP3Y" {
+		t.Errorf("event_id mit thread_root = %s", id)
+	}
+	d := sampleFixed()
+	d.Type = "chat.edit.v1"
+	d.Target = "$" + strings.Repeat("B", 43)
+	if id, _ := d.ComputeID(); id != "$xnHBaE4st1poQCszCtAl4E5jPGIuKrXVLW0JAUZaSA8" {
+		t.Errorf("event_id mit target = %s", id)
 	}
 }
 
@@ -138,16 +178,20 @@ func TestEventIDIgnoresEventIDAndSigButNothingElse(t *testing.T) {
 	if id, _ := withJunk.ComputeID(); id != id0 {
 		t.Error("event_id und sig dürfen den Hash nicht beeinflussen")
 	}
+	// Inhalt und Salz selbst gehen nicht in die ID ein, nur ihr Hash: Schwärzen ändert die ID nicht.
+	if id, _ := base.Redact().ComputeID(); id != id0 {
+		t.Error("Schwärzen darf die event_id nicht ändern")
+	}
 	mut := map[string]func(*Event){
-		"room_id":   func(e *Event) { e.RoomID = "!xyz:a.example.org" },
-		"seq":       func(e *Event) { e.Seq = 2 },
-		"sender":    func(e *Event) { e.Sender = "@bob:a.example.org" },
-		"device_id": func(e *Event) { e.DeviceID = "D1111111111111111" },
-		"type":      func(e *Event) { e.Type = "chat.message.v2" },
-		"content":   func(e *Event) { e.Content = json.RawMessage(`{"body":"Hallo!","txn":"t1"}`) },
-		"enc":       func(e *Event) { e.Enc = "mls" },
-		"ts":        func(e *Event) { e.TS++ },
-		"prev_hash": func(e *Event) { e.PrevHash = "$x" },
+		"room_id":      func(e *Event) { e.RoomID = "!xyz:a.example.org" },
+		"seq":          func(e *Event) { e.Seq = 2 },
+		"sender":       func(e *Event) { e.Sender = "@bob:a.example.org" },
+		"device_id":    func(e *Event) { e.DeviceID = "D1111111111111111" },
+		"type":         func(e *Event) { e.Type = "chat.message.v2" },
+		"content_hash": func(e *Event) { e.ContentHash = HashContent("anderes", json.RawMessage(`{"body":"Hallo"}`)) },
+		"enc":          func(e *Event) { e.Enc = "mls" },
+		"ts":           func(e *Event) { e.TS++ },
+		"prev_hash":    func(e *Event) { e.PrevHash = "$x" },
 	}
 	for name, f := range mut {
 		e := base
@@ -175,6 +219,25 @@ func TestSealVerifyAndTamper(t *testing.T) {
 	tampered.Content = json.RawMessage(`{"body":"Ich war's nicht","txn":"t1"}`)
 	if tampered.Verify(pub) == nil {
 		t.Error("verändertes content muss auffallen")
+	}
+	// Angreifer ändert Inhalt UND rechnet den Hash neu: event_id/Signatur passen dann nicht mehr
+	rehash := e
+	rehash.Content = json.RawMessage(`{"body":"gefälscht"}`)
+	rehash.ContentHash = HashContent(rehash.ContentSalt, rehash.Content)
+	if rehash.Verify(pub) == nil {
+		t.Error("Inhalt samt neu berechnetem content_hash muss an event_id/Signatur scheitern")
+	}
+	// verändertes Salz
+	salty := e
+	salty.ContentSalt = "BBBBBBBBBBBBBBBBBBBBBB"
+	if salty.Verify(pub) == nil {
+		t.Error("verändertes Salz muss auffallen")
+	}
+	// nicht kanonischer, aber gleichwertiger Inhalt
+	spaced := e
+	spaced.Content = json.RawMessage(`{ "body": "Hallo", "txn": "t1" }`)
+	if spaced.Verify(pub) == nil {
+		t.Error("nicht kanonische Form muss abgelehnt werden")
 	}
 	forged := e
 	forged.Seq = 9
@@ -204,7 +267,9 @@ func chain(t *testing.T, n int) ([]Event, ed25519.PublicKey) {
 		e := sample()
 		e.Seq = int64(i)
 		e.PrevHash = prev
-		e.Content = json.RawMessage(`{"body":"m` + string(rune('0'+i%10)) + `"}`)
+		if err := e.SetContent(json.RawMessage(`{"body":"m` + string(rune('0'+i%10)) + `"}`)); err != nil {
+			t.Fatal(err)
+		}
 		if err := e.Seal(priv); err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +301,7 @@ func TestVerifyChain(t *testing.T) {
 	// Fälschung in der Mitte (gültig neu signiert, aber Kette zeigt weiter auf das Original)
 	_, priv2 := keys(t)
 	f := append([]Event{}, evs...)
-	f[2].Content = json.RawMessage(`{"body":"gefälscht"}`)
+	_ = f[2].SetContent(json.RawMessage(`{"body":"gefälscht"}`))
 	_ = f[2].Seal(priv2)
 	if VerifyChain(f, 1, "", pub) == nil {
 		t.Error("Fälschung in der Mitte muss auffallen")
@@ -287,5 +352,69 @@ func TestCanonicalReplacementCharacterVersusLoneSurrogate(t *testing.T) {
 	}
 	if canon(t, `{"a":"\ud83d\ude00"}`) != "{\"a\":\"\U0001F600\"}" {
 		t.Error("gültiges Paar muss zum echten Zeichen werden")
+	}
+}
+
+func TestRedactKeepsChainAndSignatureValid(t *testing.T) {
+	evs, pub := chain(t, 5)
+	gone := append([]Event{}, evs...)
+	for _, i := range []int{1, 2, 4} {
+		gone[i] = gone[i].Redact()
+	}
+	if !gone[2].Redacted() || gone[0].Redacted() {
+		t.Fatal("Redacted() meldet falsch")
+	}
+	if string(gone[2].Content) != "{}" || gone[2].ContentSalt != "" {
+		t.Errorf("Inhalt und Salz müssen weg sein: %s %q", gone[2].Content, gone[2].ContentSalt)
+	}
+	if gone[2].ContentHash != evs[2].ContentHash || gone[2].EventID != evs[2].EventID || gone[2].Sig != evs[2].Sig {
+		t.Error("content_hash, event_id und sig müssen beim Schwärzen bleiben")
+	}
+	if err := VerifyChain(gone, 1, "", pub); err != nil {
+		t.Fatalf("Kette mit geschwärzten Ereignissen: %v", err)
+	}
+	// ein geschwärztes Ereignis darf keinen Inhalt tragen
+	cheat := append([]Event{}, gone...)
+	cheat[2].Content = json.RawMessage(`{"body":"doch noch da"}`)
+	if VerifyChain(cheat, 1, "", pub) == nil {
+		t.Error("geschwärztes Ereignis mit Inhalt muss abgelehnt werden")
+	}
+	// Salz nachträglich entfernen, ohne den Inhalt zu entfernen
+	half := append([]Event{}, evs...)
+	half[2].ContentSalt = ""
+	if half[2].Verify(pub) == nil {
+		t.Error("Salz entfernt, Inhalt noch da: muss auffallen")
+	}
+}
+
+// Das Salz macht den Hash eines gelöschten Kurztexts unbrauchbar: gleicher Text, anderer Hash.
+func TestSaltMakesHashesOfSameTextDiffer(t *testing.T) {
+	a, b := sample(), sample()
+	if a.ContentSalt == b.ContentSalt || a.ContentHash == b.ContentHash {
+		t.Error("zwei Ereignisse mit gleichem Text müssen verschiedene Salze und Hashes haben")
+	}
+	s, err := NewSalt()
+	if err != nil || len(s) != 22 {
+		t.Errorf("Salz: %q %v", s, err)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || len(raw) != SaltLen {
+		t.Errorf("Salz muss 16 Bytes sein: %d %v", len(raw), err)
+	}
+	// ohne Salz wäre ein Wörterbuchangriff auf kurze Texte möglich: derselbe Text mit leerem Salz ergäbe immer denselben Hash
+	if HashContent("", []byte(`{"body":"ja"}`)) != HashContent("", []byte(`{"body":"ja"}`)) {
+		t.Fatal("Hash muss deterministisch sein")
+	}
+	if HashContent("x", []byte(`{"body":"ja"}`)) == HashContent("y", []byte(`{"body":"ja"}`)) {
+		t.Error("anderes Salz muss anderen Hash ergeben")
+	}
+}
+
+func TestSetContentRejectsNonCanonicalizable(t *testing.T) {
+	e := sample()
+	for _, bad := range []string{`{"a":1.5}`, `{"a":"\u0000"}`, `{"a":1,"a":2}`, `nope`, ``} {
+		if err := e.SetContent(json.RawMessage(bad)); err == nil {
+			t.Errorf("SetContent(%q) muss scheitern", bad)
+		}
 	}
 }

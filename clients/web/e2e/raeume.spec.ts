@@ -2,6 +2,9 @@ import { expect, test } from "@playwright/test";
 import { createRoom, log, openRoom, person, write } from "./helpers";
 import { state } from "./server";
 
+// ACHTUNG Reihenfolge: Der erste Test erwartet einen Server ohne Räume. Playwright führt Dateien alphabetisch aus;
+// Dateien, die offene Räume anlegen (verlauf-nachrichten.spec.ts), müssen deshalb NACH dieser heißen.
+//
 // Die Tests dieser Datei legen ihre Konten selbst per Einladung an und melden sich nie an:
 // Die Sperre nach Fehlversuchen gilt je Adresse und würde sonst die Tests in anderen Dateien treffen.
 
@@ -62,7 +65,10 @@ test.describe.serial("Räume und Nachrichten im echten Browser", () => {
     await write(a, evil);
     const body = log(a).locator("article.msg .body").last();
     await expect(body).toHaveText(evil);
-    expect(await body.locator("*").count()).toBe(0); // kein einziges echtes Kindelement entstanden
+    // Es dürfen nur unsere eigenen Textelemente darin stehen, nie ein Element aus dem Nachrichtentext:
+    const tags = await body.locator("*").evaluateAll((els) => els.map((x) => x.tagName.toLowerCase()));
+    expect(tags.filter((t) => t !== "span")).toEqual([]);
+    expect(await body.locator("script, img, b, iframe, svg, a").count()).toBe(0);
     await a.waitForTimeout(300);
     expect(dialogs).toEqual([]);
     // dasselbe nach dem Neuladen (Verlauf vom Server)

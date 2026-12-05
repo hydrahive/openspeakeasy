@@ -37,6 +37,14 @@ export interface WireEvent {
   device_id: string;
   type: string;
   content: Record<string, unknown>;
+  /** Hash über Salz und Inhalt; geht in event_id ein. */
+  content_hash: string;
+  /** Leer bei einem gelöschten (geschwärzten) Ereignis; dann ist content {}. */
+  content_salt: string;
+  /** Antwort im Faden: Kennung der Ursprungsnachricht, sonst leer. Bleibt beim Löschen. */
+  thread_root: string;
+  /** Ziel einer Bearbeitung oder Löschung, sonst leer. Bleibt beim Löschen. */
+  target: string;
   enc: string;
   ts: number;
   prev_hash: string;

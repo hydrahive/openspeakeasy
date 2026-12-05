@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode"
@@ -33,7 +34,12 @@ import (
 const (
 	TypeRoomCreated = "room.created.v1"
 	TypeMessage     = "chat.message.v1"
+	TypeEdit        = "chat.edit.v1"
+	TypeDelete      = "chat.delete.v1"
 )
+
+// threadRootRE ist die Form einer Ereigniskennung.
+var threadRootRE = regexp.MustCompile(`^\$[A-Za-z0-9_-]{43}$`)
 
 // Grenzen.
 const (
@@ -203,31 +209,95 @@ func validTxn(t string) bool {
 	return true
 }
 
-// checkContent prüft Typ und Inhalt eines Ereignisses, das ein Client senden darf, und liefert die
-// kanonische Form des Inhalts. Unbekannte Typen und Felder sind verboten.
-func checkContent(typ string, raw json.RawMessage) (json.RawMessage, error) {
-	if typ != TypeMessage {
-		return nil, ErrInput{"type", "unknown_type", "Diesen Ereignistyp kann ein Client nicht senden."}
-	}
-	var m struct {
-		Body *string `json:"body"`
-	}
+// parsed ist ein geprüfter Inhalt eines Ereignisses, das ein Client senden darf.
+type parsed struct {
+	canon      json.RawMessage
+	threadRoot string // nur bei einer Antwort im Faden
+	target     string // nur bei Bearbeiten und Löschen
+}
+
+func strictDecode(raw json.RawMessage, v any) error {
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil || m.Body == nil {
-		return nil, ErrInput{"content", "invalid_content", "Eine Nachricht braucht genau das Feld body (Text)."}
+	if err := dec.Decode(v); err != nil {
+		return err
 	}
-	if strings.TrimSpace(*m.Body) == "" {
-		return nil, ErrInput{"content", "empty_body", "Die Nachricht ist leer."}
+	if _, err := dec.Token(); err == nil {
+		return errors.New("Rest nach dem Dokument")
 	}
-	if len(*m.Body) > MaxBodyBytes {
-		return nil, ErrInput{"content", "body_too_long", fmt.Sprintf("Die Nachricht ist länger als %d Bytes.", MaxBodyBytes)}
+	return nil
+}
+
+func checkBody(body *string) error {
+	if body == nil {
+		return ErrInput{"content", "invalid_content", "Eine Nachricht braucht das Feld body (Text)."}
+	}
+	if strings.TrimSpace(*body) == "" {
+		return ErrInput{"content", "empty_body", "Die Nachricht ist leer."}
+	}
+	if len(*body) > MaxBodyBytes {
+		return ErrInput{"content", "body_too_long", fmt.Sprintf("Die Nachricht ist länger als %d Bytes.", MaxBodyBytes)}
+	}
+	return nil
+}
+
+// checkContent prüft Typ und Inhalt eines Ereignisses, das ein Client senden darf, und liefert die
+// kanonische Form des Inhalts. Unbekannte Typen und Felder sind verboten.
+func checkContent(typ string, raw json.RawMessage) (parsed, error) {
+	var p parsed
+	switch typ {
+	case TypeMessage:
+		var m struct {
+			Body       *string `json:"body"`
+			ThreadRoot *string `json:"thread_root"`
+		}
+		if err := strictDecode(raw, &m); err != nil {
+			return p, ErrInput{"content", "invalid_content", "Eine Nachricht braucht das Feld body (Text) und darf nur body und thread_root enthalten."}
+		}
+		if err := checkBody(m.Body); err != nil {
+			return p, err
+		}
+		if m.ThreadRoot != nil {
+			if !threadRootRE.MatchString(*m.ThreadRoot) {
+				return p, ErrInput{"content", "invalid_thread_root", "thread_root muss eine Ereigniskennung sein."}
+			}
+			p.threadRoot = *m.ThreadRoot
+		}
+	case TypeEdit:
+		var m struct {
+			Target *string `json:"target"`
+			Body   *string `json:"body"`
+		}
+		if err := strictDecode(raw, &m); err != nil || m.Target == nil {
+			return p, ErrInput{"content", "invalid_content", "Eine Bearbeitung braucht genau die Felder target und body."}
+		}
+		if !threadRootRE.MatchString(*m.Target) {
+			return p, ErrInput{"content", "invalid_target", "target muss eine Ereigniskennung sein."}
+		}
+		if err := checkBody(m.Body); err != nil {
+			return p, err
+		}
+		p.target = *m.Target
+	case TypeDelete:
+		var m struct {
+			Target *string `json:"target"`
+		}
+		if err := strictDecode(raw, &m); err != nil || m.Target == nil {
+			return p, ErrInput{"content", "invalid_content", "Eine Löschung braucht genau das Feld target."}
+		}
+		if !threadRootRE.MatchString(*m.Target) {
+			return p, ErrInput{"content", "invalid_target", "target muss eine Ereigniskennung sein."}
+		}
+		p.target = *m.Target
+	default:
+		return p, ErrInput{"type", "unknown_type", "Diesen Ereignistyp kann ein Client nicht senden."}
 	}
 	c, err := events.Canonical(raw)
 	if err != nil {
-		return nil, ErrInput{"content", "invalid_content", "Der Inhalt enthält Zeichen oder Zahlen, die nicht erlaubt sind."}
+		return p, ErrInput{"content", "invalid_content", "Der Inhalt enthält Zeichen oder Zahlen, die nicht erlaubt sind."}
 	}
-	return c, nil
+	p.canon = c
+	return p, nil
 }
 
 // ---- Räume ----
@@ -266,7 +336,7 @@ func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility stri
 		if err != nil {
 			return err
 		}
-		_, err = s.appendTx(ctx, tx, &r, a, TypeRoomCreated, canon, "")
+		_, err = s.appendTx(ctx, tx, &r, a, TypeRoomCreated, canon, meta{})
 		return err
 	})
 	if err != nil {
@@ -394,13 +464,17 @@ type Appended struct {
 	Duplicate bool // dieselbe txn_id war schon verarbeitet; das Ereignis ist das ursprüngliche
 }
 
-// Send schreibt eine Nachricht in einen Raum. Dieselbe txn_id desselben Kontos im selben Raum
-// erzeugt genau ein Ereignis (T12). Eine txn_id ist Pflicht.
+// meta sind die Spalten, die neben dem Inhalt abgelegt werden.
+type meta struct{ txn, threadRoot, target string }
+
+// Send schreibt ein Ereignis in einen Raum: eine Nachricht (auch als Antwort in einem Faden), eine
+// Bearbeitung oder eine Löschung. Dieselbe txn_id desselben Kontos im selben Raum erzeugt genau ein
+// Ereignis (T12). Eine txn_id ist Pflicht.
 func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content json.RawMessage, txn string) (Appended, error) {
 	if !validTxn(txn) {
 		return Appended{}, ErrInput{"txn_id", "invalid_txn_id", "Die txn_id ist Pflicht: 1 bis 64 Zeichen aus a–z, A–Z, 0–9, _ und -."}
 	}
-	canon, err := checkContent(typ, content)
+	p, err := checkContent(typ, content)
 	if err != nil {
 		return Appended{}, err
 	}
@@ -413,20 +487,54 @@ func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content
 		if d := rights.Can(a.subject(), rights.RoomSend, resource(r, member)); !d.Allowed {
 			return ErrForbidden{d.Reason}
 		}
-		// Wiederholung? Der Raum ist gesperrt, es kann also kein Zweiter dazwischenkommen.
+		// Wiederholung? Der Raum ist gesperrt, es kann also kein Zweiter dazwischenkommen. Diese Prüfung steht
+		// VOR allen Prüfungen des Ziels: Eine Wiederholung nach einer Löschung ist weiterhin eine Wiederholung.
 		if old, found, err := s.byTxn(ctx, tx, r, a.UserID, txn); err != nil {
 			return err
 		} else if found {
-			oldCanon, cerr := events.Canonical(old.Content)
-			if cerr != nil || old.Type != typ || string(oldCanon) != string(canon) {
+			if old.Type != typ {
 				return ErrInput{"txn_id", "txn_conflict", "Diese txn_id wurde schon für andere Inhalte verwendet."}
+			}
+			// Ein gelöschter Inhalt ist nicht mehr vergleichbar; die Sendung gilt dann als Wiederholung.
+			if !old.Redacted() {
+				oldCanon, cerr := events.Canonical(old.Content)
+				if cerr != nil || string(oldCanon) != string(p.canon) {
+					return ErrInput{"txn_id", "txn_conflict", "Diese txn_id wurde schon für andere Inhalte verwendet."}
+				}
 			}
 			out = Appended{Event: old, Duplicate: true}
 			return nil
 		}
-		ev, err := s.appendTx(ctx, tx, &r, a, typ, canon, txn)
+		switch typ {
+		case TypeMessage:
+			if p.threadRoot != "" {
+				if err := s.checkThreadRoot(ctx, tx, r, p.threadRoot); err != nil {
+					return err
+				}
+			}
+		case TypeEdit, TypeDelete:
+			act := rights.MessageEdit
+			if typ == TypeDelete {
+				act = rights.MessageDelete
+			}
+			if err := s.checkTarget(ctx, tx, a, r, member, p.target, act); err != nil {
+				return err
+			}
+		}
+		ev, err := s.appendTx(ctx, tx, &r, a, typ, p.canon, meta{txn: txn, threadRoot: p.threadRoot, target: p.target})
+		if err != nil {
+			return err
+		}
+		if typ == TypeDelete {
+			// Den Inhalt der Nachricht und aller ihrer Bearbeitungen wirklich entfernen (ADR 0005). Kennung,
+			// Signatur, Hash und Kette bleiben; die Datenbank erzwingt, dass ein geschwärztes Ereignis leer ist.
+			if _, err := tx.Exec(ctx, `UPDATE events SET content = '{}', content_salt = ''
+				WHERE room_pk = $1 AND (event_id = $2 OR (type = $3 AND target = $2))`, r.pk, p.target, TypeEdit); err != nil {
+				return err
+			}
+		}
 		out = Appended{Event: ev}
-		return err
+		return nil
 	})
 	if err != nil {
 		return Appended{}, err
@@ -437,8 +545,50 @@ func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content
 	return out, nil
 }
 
+// checkThreadRoot prüft die Ursprungsnachricht eines Fadens: gleicher Raum, Textnachricht, selbst keine
+// Antwort, nicht gelöscht.
+func (s *Service) checkThreadRoot(ctx context.Context, tx pgx.Tx, r Room, root string) error {
+	var typ, salt, rootOf string
+	err := tx.QueryRow(ctx, `SELECT type, content_salt, thread_root FROM events WHERE room_pk = $1 AND event_id = $2`, r.pk, root).Scan(&typ, &salt, &rootOf)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && typ != TypeMessage) {
+		return ErrInput{"content", "thread_root_not_found", "Die Nachricht, auf die du antworten möchtest, gibt es in diesem Raum nicht."}
+	}
+	if err != nil {
+		return err
+	}
+	if rootOf != "" {
+		return ErrInput{"content", "thread_root_is_reply", "Auf eine Antwort lässt sich nicht antworten; antworte auf die Ursprungsnachricht des Fadens."}
+	}
+	if salt == "" {
+		return ErrInput{"content", "thread_root_deleted", "Die Nachricht, auf die du antworten möchtest, wurde gelöscht."}
+	}
+	return nil
+}
+
+// checkTarget prüft das Ziel einer Bearbeitung oder Löschung und die Berechtigung dazu.
+func (s *Service) checkTarget(ctx context.Context, tx pgx.Tx, a Actor, r Room, member bool, target, act string) error {
+	var typ, salt string
+	var sender int64
+	err := tx.QueryRow(ctx, `SELECT type, content_salt, sender_id FROM events WHERE room_pk = $1 AND event_id = $2`, r.pk, target).Scan(&typ, &salt, &sender)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && typ != TypeMessage) {
+		return ErrInput{"content", "target_not_found", "Diese Nachricht gibt es in diesem Raum nicht."}
+	}
+	if err != nil {
+		return err
+	}
+	res := resource(r, member)
+	res.IsAuthor = sender == a.UserID
+	if d := rights.Can(a.subject(), act, res); !d.Allowed {
+		return ErrForbidden{d.Reason}
+	}
+	if salt == "" {
+		return ErrInput{"content", "target_deleted", "Diese Nachricht wurde schon gelöscht."}
+	}
+	return nil
+}
+
 // appendTx hängt ein Ereignis an. Die Raumzeile muss in tx gesperrt sein (oder neu angelegt).
-func (s *Service) appendTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, typ string, canon json.RawMessage, txn string) (events.Event, error) {
+func (s *Service) appendTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, typ string, canon json.RawMessage, m meta) (events.Event, error) {
 	var prev string
 	var last int64
 	if err := tx.QueryRow(ctx, `SELECT last_seq, last_event_id FROM rooms WHERE id = $1`, r.pk).Scan(&last, &prev); err != nil {
@@ -450,18 +600,22 @@ func (s *Service) appendTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, typ
 	}
 	ev := events.Event{
 		RoomID: r.RoomID, Seq: last + 1, Sender: s.senderID(a), DeviceID: s.deviceID(a.SessionID), Type: typ,
-		Content: canon, Enc: events.EncClear, TS: ts, PrevHash: prev,
+		Enc: events.EncClear, TS: ts, PrevHash: prev, ThreadRoot: m.threadRoot, Target: m.target,
+	}
+	if err := ev.SetContent(canon); err != nil {
+		return events.Event{}, err
 	}
 	if err := ev.Seal(s.priv); err != nil {
 		return events.Event{}, err
 	}
-	var txnArg any
-	if txn != "" {
-		txnArg = txn
+	var txn any
+	if m.txn != "" {
+		txn = m.txn
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO events (room_pk, seq, event_id, sender_id, sender, device_id, type, content, enc, ts_ms, prev_hash, sig, txn_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-		r.pk, ev.Seq, ev.EventID, a.UserID, ev.Sender, ev.DeviceID, ev.Type, string(ev.Content), ev.Enc, ev.TS, ev.PrevHash, ev.Sig, txnArg); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO events (room_pk, seq, event_id, sender_id, sender, device_id, type, content, content_hash, content_salt, enc, ts_ms, prev_hash, sig, txn_id, thread_root, target)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		r.pk, ev.Seq, ev.EventID, a.UserID, ev.Sender, ev.DeviceID, ev.Type, string(ev.Content), ev.ContentHash, ev.ContentSalt, ev.Enc, ev.TS, ev.PrevHash, ev.Sig,
+		txn, ev.ThreadRoot, ev.Target); err != nil {
 		return events.Event{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE rooms SET last_seq = $2, last_event_id = $3 WHERE id = $1`, r.pk, ev.Seq, ev.EventID); err != nil {
@@ -471,12 +625,12 @@ func (s *Service) appendTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, typ
 	return ev, nil
 }
 
-const eventCols = `e.seq, e.event_id, e.sender, e.device_id, e.type, e.content, e.enc, e.ts_ms, e.prev_hash, e.sig`
+const eventCols = `e.seq, e.event_id, e.sender, e.device_id, e.type, e.content, e.content_hash, e.content_salt, e.enc, e.ts_ms, e.prev_hash, e.sig, e.thread_root, e.target`
 
 func scanEvent(row pgx.Row, roomID string) (events.Event, error) {
 	var ev events.Event
 	var content string
-	if err := row.Scan(&ev.Seq, &ev.EventID, &ev.Sender, &ev.DeviceID, &ev.Type, &content, &ev.Enc, &ev.TS, &ev.PrevHash, &ev.Sig); err != nil {
+	if err := row.Scan(&ev.Seq, &ev.EventID, &ev.Sender, &ev.DeviceID, &ev.Type, &content, &ev.ContentHash, &ev.ContentSalt, &ev.Enc, &ev.TS, &ev.PrevHash, &ev.Sig, &ev.ThreadRoot, &ev.Target); err != nil {
 		return events.Event{}, err
 	}
 	ev.RoomID = roomID

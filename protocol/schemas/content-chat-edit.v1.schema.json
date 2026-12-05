@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.invalid/shipit/content-chat-edit.v1.schema.json",
+  "title": "Inhalt von chat.edit.v1: Neuer Text einer eigenen Nachricht. Der alte Text bleibt bis zum Löschen der Nachricht gespeichert.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "target",
+    "body"
+  ],
+  "properties": {
+    "target": {
+      "type": "string",
+      "pattern": "^\\$[A-Za-z0-9_-]{43}$"
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

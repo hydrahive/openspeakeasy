@@ -90,10 +90,23 @@ func loadMigrations() ([]migration, error) {
 
 // Migrate wendet alle noch nicht angewendeten Migrationen an. Bereits angewendete Migrationen
 // dürfen nicht verändert werden (Prüfsumme); Änderungen am Schema sind immer neue Dateien.
-func (d *DB) Migrate(ctx context.Context) error {
+func (d *DB) Migrate(ctx context.Context) error { return d.MigrateTo(ctx, 0) }
+
+// MigrateTo wendet Migrationen bis einschließlich der Version max an (0 = alle). Nur für Tests gedacht,
+// die einen älteren Stand der Datenbank herstellen müssen; der Server ruft Migrate.
+func (d *DB) MigrateTo(ctx context.Context, max int) error {
 	ms, err := loadMigrations()
 	if err != nil {
 		return err
+	}
+	if max > 0 {
+		var keep []migration
+		for _, m := range ms {
+			if m.version <= max {
+				keep = append(keep, m)
+			}
+		}
+		ms = keep
 	}
 	conn, err := d.Pool.Acquire(ctx)
 	if err != nil {

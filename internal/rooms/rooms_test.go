@@ -401,7 +401,7 @@ func TestAbortedAppendLeavesNoGapAndNoTrace(t *testing.T) {
 			t.Fatal(err)
 		}
 		canon, _ := events.Canonical(msg("wird zurückgerollt"))
-		ev, err := f.svc.appendTx(ctx, tx, &room, owner, TypeMessage, canon, fmt.Sprintf("abort%d", i))
+		ev, err := f.svc.appendTx(ctx, tx, &room, owner, TypeMessage, canon, meta{txn: fmt.Sprintf("abort%d", i)})
 		if err != nil || ev.Seq != 3 {
 			t.Fatalf("Anhängen im Abbruchfall: seq=%d err=%v", ev.Seq, err)
 		}
@@ -494,19 +494,32 @@ func TestDatabaseRejectsDuplicateSeqAndEventID(t *testing.T) {
 	ctx := context.Background()
 	owner := f.user("owner", "chef")
 	r := f.room(owner, "community")
-	_, err := f.db.Pool.Exec(ctx, `INSERT INTO events (room_pk, seq, event_id, sender_id, sender, device_id, type, content, enc, ts_ms, prev_hash, sig)
-		SELECT room_pk, seq, 'anders', sender_id, sender, device_id, type, content, enc, ts_ms, prev_hash, sig FROM events LIMIT 1`)
+	_, err := f.db.Pool.Exec(ctx, `INSERT INTO events (room_pk, seq, event_id, sender_id, sender, device_id, type, content, content_hash, content_salt, enc, ts_ms, prev_hash, sig)
+		SELECT room_pk, seq, 'anders', sender_id, sender, device_id, type, content, content_hash, content_salt, enc, ts_ms, prev_hash, sig FROM events LIMIT 1`)
 	if !db.IsUniqueViolation(err) {
 		t.Errorf("doppelte seq muss die Datenbank ablehnen: %v", err)
 	}
-	_, err = f.db.Pool.Exec(ctx, `INSERT INTO events (room_pk, seq, event_id, sender_id, sender, device_id, type, content, enc, ts_ms, prev_hash, sig)
-		SELECT room_pk, 99, event_id, sender_id, sender, device_id, type, content, enc, ts_ms, prev_hash, sig FROM events LIMIT 1`)
+	_, err = f.db.Pool.Exec(ctx, `INSERT INTO events (room_pk, seq, event_id, sender_id, sender, device_id, type, content, content_hash, content_salt, enc, ts_ms, prev_hash, sig)
+		SELECT room_pk, 99, event_id, sender_id, sender, device_id, type, content, content_hash, content_salt, enc, ts_ms, prev_hash, sig FROM events LIMIT 1`)
 	if !db.IsUniqueViolation(err) {
 		t.Errorf("doppelte event_id muss die Datenbank ablehnen: %v", err)
 	}
 	_, err = f.db.Pool.Exec(ctx, `UPDATE events SET enc = 'mls'`)
 	if !db.IsCheckViolation(err) {
 		t.Errorf("enc ≠ clear muss in M1 abgelehnt werden: %v", err)
+	}
+	// Ein geschwärztes Ereignis (kein Salz) muss leer sein; ein Inhalt ohne Salz ist unmöglich
+	_, err = f.db.Pool.Exec(ctx, `UPDATE events SET content_salt = '' WHERE seq = 1`)
+	if !db.IsCheckViolation(err) {
+		t.Errorf("Salz entfernen, Inhalt behalten: muss die Datenbank ablehnen: %v", err)
+	}
+	_, err = f.db.Pool.Exec(ctx, `UPDATE events SET content_hash = 'zu kurz'`)
+	if !db.IsCheckViolation(err) {
+		t.Errorf("content_hash mit falschem Format: muss die Datenbank ablehnen: %v", err)
+	}
+	_, err = f.db.Pool.Exec(ctx, `UPDATE events SET content_salt = 'kein Salz'`)
+	if !db.IsCheckViolation(err) {
+		t.Errorf("content_salt mit falschem Format: muss die Datenbank ablehnen: %v", err)
 	}
 	_ = r
 }

@@ -194,7 +194,8 @@ func TestSchemasRejectBadMessages(t *testing.T) {
 	goodEvent := map[string]any{
 		"event_id": "$RDcq23LWXF7kgFSltAFlAeD0RPDuKcicaKtsIiYs9yI", "room_id": "!abc:a.example.org", "seq": 2,
 		"sender": "@anna:a.example.org", "device_id": "D0123456789abcdef", "type": "chat.message.v1",
-		"content": map[string]any{"body": "x"}, "enc": "clear", "ts": 1700000000000,
+		"content": map[string]any{"body": "x"}, "content_hash": "LQC1i2OZ6mpOZ68rUDCzZR8_C3arOg2m4tHc-mRybbw", "content_salt": "AAAAAAAAAAAAAAAAAAAAAA", "thread_root": "", "target": "",
+		"enc": "clear", "ts": 1700000000000,
 		"prev_hash": "$RDcq23LWXF7kgFSltAFlAeD0RPDuKcicaKtsIiYs9yI", "sig": strings.Repeat("A", 86),
 	}
 	v.mustPass("event.v1.schema.json", mustJSON(goodEvent))
@@ -224,6 +225,35 @@ func TestSchemasRejectBadMessages(t *testing.T) {
 	v.mustFail("seq 1 mit prev_hash", "event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 1 }))
 	v.mustFail("seq 2 ohne prev_hash", "event.v1.schema.json", mutate(func(m map[string]any) { m["prev_hash"] = "" }))
 	v.mustPass("event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 1; m["prev_hash"] = "" }))
+
+	// Geschwärzte Ereignisse (Löschen): kein Salz, Inhalt leer
+	v.mustPass("event.v1.schema.json", mutate(func(m map[string]any) { m["content_salt"] = ""; m["content"] = map[string]any{} }))
+	v.mustFail("geschwärzt (kein Salz), aber Inhalt noch da", "event.v1.schema.json", mutate(func(m map[string]any) { m["content_salt"] = "" }))
+	v.mustFail("content_hash fehlt", "event.v1.schema.json", mutate(func(m map[string]any) { delete(m, "content_hash") }))
+	v.mustFail("content_salt fehlt", "event.v1.schema.json", mutate(func(m map[string]any) { delete(m, "content_salt") }))
+	v.mustFail("content_hash zu kurz", "event.v1.schema.json", mutate(func(m map[string]any) { m["content_hash"] = "abc" }))
+	v.mustFail("thread_root fehlt", "event.v1.schema.json", mutate(func(m map[string]any) { delete(m, "thread_root") }))
+	v.mustFail("target fehlt", "event.v1.schema.json", mutate(func(m map[string]any) { delete(m, "target") }))
+	v.mustFail("thread_root keine Kennung", "event.v1.schema.json", mutate(func(m map[string]any) { m["thread_root"] = "abc" }))
+	v.mustPass("event.v1.schema.json", mutate(func(m map[string]any) { m["thread_root"] = "$" + strings.Repeat("A", 43) }))
+	v.mustPass("event.v1.schema.json", mutate(func(m map[string]any) { m["target"] = "$" + strings.Repeat("A", 43) }))
+	v.mustFail("thread_root und target zugleich", "event.v1.schema.json", mutate(func(m map[string]any) {
+		m["thread_root"] = "$" + strings.Repeat("A", 43)
+		m["target"] = "$" + strings.Repeat("B", 43)
+	}))
+	v.mustFail("content_salt falsche Länge", "event.v1.schema.json", mutate(func(m map[string]any) { m["content_salt"] = "kurz" }))
+
+	// Antworten im Faden, Bearbeiten, Löschen
+	root := "$" + strings.Repeat("A", 43)
+	v.mustPass("content-chat-message.v1.schema.json", []byte(`{"body":"Antwort","thread_root":"`+root+`"}`))
+	v.mustFail("thread_root keine Kennung", "content-chat-message.v1.schema.json", []byte(`{"body":"x","thread_root":"abc"}`))
+	v.mustPass("content-chat-edit.v1.schema.json", []byte(`{"target":"`+root+`","body":"neu"}`))
+	v.mustFail("Bearbeitung ohne target", "content-chat-edit.v1.schema.json", []byte(`{"body":"neu"}`))
+	v.mustFail("Bearbeitung ohne Text", "content-chat-edit.v1.schema.json", []byte(`{"target":"`+root+`"}`))
+	v.mustFail("Bearbeitung mit fremdem Feld", "content-chat-edit.v1.schema.json", []byte(`{"target":"`+root+`","body":"x","admin":1}`))
+	v.mustPass("content-chat-delete.v1.schema.json", []byte(`{"target":"`+root+`"}`))
+	v.mustFail("Löschung ohne target", "content-chat-delete.v1.schema.json", []byte(`{}`))
+	v.mustFail("Löschung mit Text", "content-chat-delete.v1.schema.json", []byte(`{"target":"`+root+`","body":"x"}`))
 
 	v.mustFail("body fehlt", "content-chat-message.v1.schema.json", []byte(`{}`))
 	v.mustFail("body leer", "content-chat-message.v1.schema.json", []byte(`{"body":""}`))

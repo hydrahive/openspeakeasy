@@ -43,8 +43,11 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 		writeErr(w, http.StatusNotFound, "user_not_found", "Dieses Konto gibt es nicht.")
 	case errors.As(err, &ie):
 		status := http.StatusBadRequest
-		if ie.Code == "txn_conflict" {
+		switch ie.Code {
+		case "txn_conflict", "target_deleted", "thread_root_deleted":
 			status = http.StatusConflict
+		case "target_not_found", "thread_root_not_found":
+			status = http.StatusNotFound
 		}
 		writeJSON(w, status, map[string]any{"error": apiError{Code: ie.Code, Message: ie.Msg, Field: ie.Field}})
 	default:
@@ -144,7 +147,7 @@ func (s *Server) routesRooms() []Route {
 		},
 		{
 			Method: "POST", Path: "/api/v1/rooms/{room}/events", Auth: "Sitzung, Schreibrecht im Raum", Since: "M1",
-			Summary: "Sendet ein Ereignis (in M1 nur `chat.message.v1` mit `content.body`). `txn_id` ist Pflicht: Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt genau ein Ereignis; eine Wiederholung liefert dasselbe Ereignis mit `duplicate: true`.",
+			Summary: "Sendet ein Ereignis (`chat.message.v1` mit `content.body`, optional `content.thread_root` für eine Antwort im Faden; `chat.edit.v1` mit `content.target` und `content.body`; `chat.delete.v1` mit `content.target`). `txn_id` ist Pflicht: Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt genau ein Ereignis; eine Wiederholung liefert dasselbe Ereignis mit `duplicate: true`. Bearbeiten und Löschen darf nur der Verfasser (403 sonst; auch ein Besitzer darf fremde Nachrichten nicht löschen). Eine Löschung entfernt den Inhalt der Nachricht und ihrer Bearbeitungen wirklich.",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				var in struct {
 					Type    string          `json:"type"`

@@ -1,0 +1,108 @@
+// Aus den Ereignissen eines Raums wird die Ansicht abgeleitet: Nachrichten, jeweils mit dem jüngsten Text,
+// dem Vermerk „bearbeitet“ oder „gelöscht“ und der Zahl ihrer Antworten. Die Funktion ist rein und
+// hängt nur vom Bestand an Ereignissen ab, nicht von der Reihenfolge, in der sie ankamen (ADR 0005).
+//
+// Voraussetzung: Der Bestand ist ein zusammenhängendes Ende des Verlaufs (die jüngsten Ereignisse, beim
+// Nachladen weiter zurück). Dann liegen Antworten, Bearbeitungen und Löschungen einer geladenen Nachricht
+// stets mit im Bestand, denn sie kommen nach ihr.
+
+import type { WireEvent } from "./api";
+
+export const TYPE_MESSAGE = "chat.message.v1";
+export const TYPE_EDIT = "chat.edit.v1";
+export const TYPE_DELETE = "chat.delete.v1";
+export const TYPE_ROOM_CREATED = "room.created.v1";
+
+export interface Message {
+  /** Das Ursprungsereignis. */
+  root: WireEvent;
+  /** Aktueller Text; leer, wenn gelöscht. */
+  body: string;
+  edited: boolean;
+  deleted: boolean;
+  /** Kennung des Fadens, in dem diese Nachricht eine Antwort ist (leer: Hauptverlauf). */
+  threadRoot: string;
+  /** Nur bei Ursprungsnachrichten: Zahl der nicht gelöschten Antworten. */
+  replyCount: number;
+  /** Gelöschte Nachricht, die nirgends mehr gezeigt wird (reserviert). */
+  hidden: boolean;
+}
+
+export interface View {
+  /** Nachrichten des Hauptverlaufs und Systemereignisse in Reihenfolge der Position. */
+  main: Item[];
+  /** Antworten je Ursprungsnachricht, in Reihenfolge der Position. */
+  threads: Map<string, Message[]>;
+  /** Alle Nachrichten nach event_id (auch Antworten). */
+  byId: Map<string, Message>;
+}
+
+export type Item = { kind: "message"; msg: Message } | { kind: "system"; text: string; seq: number };
+
+function bodyOf(e: WireEvent): string {
+  const b = e.content.body;
+  return typeof b === "string" ? b : "";
+}
+
+export function derive(events: readonly WireEvent[]): View {
+  const sorted = [...events].sort((a, b) => a.seq - b.seq);
+  const byId = new Map<string, Message>();
+  const order: Message[] = [];
+
+  // Zuerst die Ursprungsnachrichten (Reihenfolge nach Position)
+  for (const e of sorted) {
+    if (e.type !== TYPE_MESSAGE) continue;
+    const gone = e.content_salt === "";
+    const m: Message = {
+      root: e,
+      body: gone ? "" : bodyOf(e),
+      edited: false,
+      deleted: gone,
+      threadRoot: e.thread_root,
+      replyCount: 0,
+      hidden: false,
+    };
+    byId.set(e.event_id, m);
+    order.push(m);
+  }
+  // Danach Bearbeitungen und Löschungen in Reihenfolge der Position: Die jüngste Bearbeitung gilt.
+  // Nur der Verfasser darf ändern; der Server erzwingt das, der Client prüft es zur Sicherheit erneut.
+  for (const e of sorted) {
+    if (e.type !== TYPE_EDIT && e.type !== TYPE_DELETE) continue;
+    if (e.content_salt === "") continue; // eine geschwärzte Änderung gehört zu einer gelöschten Nachricht
+    const target = byId.get(e.target);
+    if (!target || target.root.sender !== e.sender || e.seq <= target.root.seq) continue;
+    if (e.type === TYPE_DELETE) {
+      target.deleted = true;
+      target.body = "";
+    } else if (!target.deleted) {
+      target.body = bodyOf(e);
+      target.edited = true;
+    }
+  }
+  // Fäden. Die Zugehörigkeit steht in der Hülle (thread_root) und bleibt beim Löschen erhalten (ADR 0005);
+  // eine gelöschte Antwort bleibt also in ihrem Faden und erscheint nie im Hauptverlauf.
+  const threads = new Map<string, Message[]>();
+  for (const m of order) {
+    if (!m.threadRoot) continue;
+    const list = threads.get(m.threadRoot) ?? [];
+    list.push(m);
+    threads.set(m.threadRoot, list);
+  }
+  for (const [rootId, list] of threads) {
+    const root = byId.get(rootId);
+    if (root) root.replyCount = list.filter((x) => !x.deleted).length; // gelöschte Antworten zählen nicht mit
+  }
+
+  const main: Item[] = [];
+  for (const e of sorted) {
+    if (e.type === TYPE_MESSAGE) {
+      const m = byId.get(e.event_id)!;
+      if (m.threadRoot || m.hidden) continue; // Antworten erscheinen nicht im Hauptverlauf
+      main.push({ kind: "message", msg: m });
+    } else if (e.type === TYPE_ROOM_CREATED) {
+      main.push({ kind: "system", text: "Raum angelegt.", seq: e.seq });
+    }
+  }
+  return { main, threads, byId };
+}

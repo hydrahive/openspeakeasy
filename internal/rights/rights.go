@@ -10,6 +10,11 @@ const (
 	RoomManage = "room.manage" // Mitglieder eines Raums verwalten
 	RoomRead   = "room.read"   // Ereignisse eines Raums lesen
 	RoomSend   = "room.send"   // Ereignisse in einen Raum schreiben
+
+	// Nachrichten ändern. Nur der Verfasser, in M1 auch nicht der Besitzer: Moderation (fremde
+	// Nachrichten löschen, mit Protokoll) kommt mit M4 (ADR 0005).
+	MessageEdit   = "message.edit"
+	MessageDelete = "message.delete"
 )
 
 // Rollen und Sichtbarkeit (entsprechen den Werten in der Datenbank).
@@ -33,6 +38,7 @@ type Resource struct {
 	Exists     bool   // der Raum ist vorhanden
 	Visibility string // VisCommunity oder VisPrivate
 	IsMember   bool   // der Handelnde steht in der Mitgliederliste des Raums
+	IsAuthor   bool   // der Handelnde ist Verfasser der Nachricht (nur für message.*)
 }
 
 // Decision ist die Antwort. Der Client bekommt sie fertig geliefert und rechnet nicht selbst.
@@ -72,6 +78,15 @@ func Can(s Subject, a string, r Resource) Decision {
 			return deny("no_such_room")
 		}
 		return allow()
+	case MessageEdit, MessageDelete:
+		// Zuerst die Schreibrechte im Raum (ein entfernter Teilnehmer ändert nichts mehr), dann die Urheberschaft.
+		if d := Can(s, RoomSend, r); !d.Allowed {
+			return d
+		}
+		if !r.IsAuthor {
+			return deny("not_author")
+		}
+		return allow()
 	case RoomRead, RoomSend:
 		if !r.Exists {
 			return deny("no_such_room")
@@ -92,4 +107,6 @@ func Can(s Subject, a string, r Resource) Decision {
 }
 
 // Actions listet alle bekannten Aktionen (für Tests und die Handbuchseite).
-func Actions() []string { return []string{RoomCreate, RoomManage, RoomRead, RoomSend} }
+func Actions() []string {
+	return []string{RoomCreate, RoomManage, RoomRead, RoomSend, MessageEdit, MessageDelete}
+}

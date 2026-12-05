@@ -4,8 +4,19 @@
   "title": "Inhalt von chat.message.v1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["body"],
+  "required": [
+    "body"
+  ],
   "properties": {
-    "body": { "type": "string", "minLength": 1, "description": "Nachrichtentext, höchstens 16384 Bytes, nicht nur Leerraum. Wird vom Client nie als HTML gedeutet." }
+    "body": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Nachrichtentext, höchstens 16384 Bytes, nicht nur Leerraum. Wird vom Client nie als HTML gedeutet."
+    },
+    "thread_root": {
+      "type": "string",
+      "pattern": "^\\$[A-Za-z0-9_-]{43}$",
+      "description": "Antwort im Faden: event_id der Ursprungsnachricht (gleicher Raum, selbst keine Antwort, nicht gelöscht)"
+    }
   }
 }

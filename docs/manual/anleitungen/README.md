@@ -14,7 +14,7 @@ Vorgesehene Anleitungen, in der Reihenfolge der Meilensteine:
 | Anleitung | Voraussetzung | Meilenstein |
 |---|---|---|
 | Konto mit Einladungslink anlegen | Konten | M1 |
-| Eine Frage mit Codeausschnitt stellen | Threads, Codeblöcke | M1 |
+| Eine Frage mit Codeausschnitt stellen | Threads, Codeblöcke (gebaut, siehe [Web-Client](../clients/web.md#räume-und-nachrichten); die Anleitung selbst fehlt noch) | M1 |
 | Ein privates Sprachgespräch führen | Anrufe | M1 |
 | Verschlüsselte Räume und Geräte verifizieren | Ende-zu-Ende | M2 |
 | Aus einem Thread in einen Sprachraum wechseln | Sprachkanäle | M3 |

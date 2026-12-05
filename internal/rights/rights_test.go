@@ -97,3 +97,32 @@ func TestAllActionsAreKnown(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAuthorEditsAndDeletes(t *testing.T) {
+	for _, a := range []string{MessageEdit, MessageDelete} {
+		room := Resource{Exists: true, Visibility: VisCommunity}
+		// Verfasser darf, Besitzer und Mitglied ohne Urheberschaft nicht
+		if d := Can(member, a, Resource{Exists: true, Visibility: VisCommunity, IsAuthor: true}); !d.Allowed {
+			t.Errorf("%s: Verfasser muss dürfen: %v", a, d)
+		}
+		if d := Can(owner, a, Resource{Exists: true, Visibility: VisCommunity, IsAuthor: true}); !d.Allowed {
+			t.Errorf("%s: Besitzer als Verfasser muss dürfen: %v", a, d)
+		}
+		for _, s := range []Subject{owner, member} {
+			if d := Can(s, a, room); d.Allowed || d.Reason != "not_author" {
+				t.Errorf("%s: %s ohne Urheberschaft: %v", a, s.Role, d)
+			}
+		}
+		// Ein Verfasser, der den privaten Raum nicht mehr schreiben darf, ändert auch nichts mehr
+		gone := Resource{Exists: true, Visibility: VisPrivate, IsMember: false, IsAuthor: true}
+		if d := Can(member, a, gone); d.Allowed || d.Reason != "not_member" {
+			t.Errorf("%s: entfernter Verfasser: %v", a, d)
+		}
+		if d := Can(member, a, Resource{IsAuthor: true}); d.Allowed || d.Reason != "no_such_room" {
+			t.Errorf("%s: Raum fehlt: %v", a, d)
+		}
+		if d := Can(Subject{UserID: 3, Role: RoleMember, Disabled: true}, a, Resource{Exists: true, Visibility: VisCommunity, IsAuthor: true}); d.Allowed {
+			t.Errorf("%s: deaktiviertes Konto", a)
+		}
+	}
+}

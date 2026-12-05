@@ -6,6 +6,9 @@ Handbuchseiten, die betroffen sind, werden im selben Eintrag genannt.
 ## [Unveröffentlicht] – M1 Fundament
 
 ### Neu
+- **Bearbeiten, Löschen, Fäden, Codeblöcke und Diff (M1, Scheibe 3; [ADR 0005](docs/adr/0005-loeschen-bearbeiten-threads.md)):** Nur der Verfasser darf eigene Nachrichten bearbeiten (`chat.edit.v1`, der alte Text bleibt abrufbar) und löschen (`chat.delete.v1`, entfernt Text und alle Fassungen wirklich; die Löschung ist selbst ein Ereignis). Antworten in Fäden (eine Ebene) mit Zähler am Ursprung. Codeblöcke mit einfacher Hervorhebung und Kopieren, Diff-Färbung; Darstellung nie als HTML.
+- **Ereignis-Hülle geändert:** neue Felder `content_hash`, `content_salt`, `thread_root`, `target`. Die `event_id` wird über `content_hash` statt über den Inhalt gebildet, damit die Kette nach dem Löschen prüfbar bleibt. Neue Schemas `content-chat-edit.v1` und `content-chat-delete.v1`. Handbuch: [Protokoll](docs/manual/konzepte/protokoll.md), [Web-Client](docs/manual/clients/web.md), [Schnittstellen](docs/manual/server/schnittstellen.md).
+- Neue Rechte `message.edit` und `message.delete` (nur Verfasser, auch Besitzer nicht).
 - **Räume und Textnachrichten in Echtzeit (M1, Scheibe 2):** Offene und private Räume, Mitgliederliste für private Räume, Senden und Lesen, Nachladen älterer Nachrichten, automatisches Wiederverbinden mit lückenlosem Nachholen, Wiederholungsschutz über `txn_id`.
 - **Ereignis-Hülle (N2):** Jede Nachricht ist ein vom Server mit Ed25519 signiertes, mit `prev_hash` verkettetes Ereignis mit lückenloser Position `seq` je Raum. Öffentlicher Schlüssel im Erkennungsdokument (`signing_key`). Kanonische Form und Prüfwert dokumentiert.
 - **Rechte (N3):** eine einzige Funktion `rights.Can`; Antworten fertig an den Client (`capabilities`).
@@ -28,5 +31,6 @@ Handbuchseiten, die betroffen sind, werden im selben Eintrag genannt.
 - [Server betreiben](docs/manual/server/betrieb.md), [Konfigurationsreferenz](docs/manual/server/konfigurationsreferenz.md), [Schnittstellen](docs/manual/server/schnittstellen.md), [Kennungen und Begriffe](docs/manual/konzepte/kennungen.md).
 
 ### Für Betreiber: Umstellung
+- **Migration 0003 bricht ab, wenn die Datenbank schon Ereignisse enthält** (die Kennungen ändern sich, die alte Kette lässt sich nicht umrechnen). Vor dem ersten Release betrifft das nur Entwicklungsdatenbanken: neu anlegen. Nach dem Löschen einer Nachricht enthalten **ältere Datenbanksicherungen den Text weiter**.
 - `SHIPIT_DATABASE_URL` muss gesetzt sein, sonst startet der Server nicht. Eine Datenbank gehört genau zu einem Servernamen.
 - Betroffene Handbuchseiten: [Server betreiben](docs/manual/server/betrieb.md), [Server installieren](docs/manual/server/installation.md), [Web-Client](docs/manual/clients/web.md), [Schnittstellen](docs/manual/server/schnittstellen.md), [Konfigurationsreferenz](docs/manual/server/konfigurationsreferenz.md).

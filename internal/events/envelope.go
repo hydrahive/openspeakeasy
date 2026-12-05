@@ -2,6 +2,7 @@ package events
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -26,27 +27,41 @@ type Event struct {
 	TS       int64           `json:"ts"`
 	PrevHash string          `json:"prev_hash"`
 	Sig      string          `json:"sig"`
+
+	// ContentHash steht in der Hülle und geht in die event_id ein; Content und ContentSalt nicht.
+	// Dadurch bleibt die Kette gültig, wenn ein Inhalt gelöscht (geschwärzt) wird (ADR 0005).
+	ContentHash string `json:"content_hash"`
+	// ContentSalt ist leer bei einem geschwärzten Ereignis; dann ist Content immer {}.
+	ContentSalt string `json:"content_salt"`
+
+	// ThreadRoot (Antwort im Faden: event_id der Ursprungsnachricht) und Target (Ziel einer Bearbeitung oder
+	// Löschung) sind Struktur, kein Text: Sie stehen in der Hülle, gehen in die event_id ein und bleiben, wenn
+	// der Inhalt gelöscht wird. Leer, wenn nicht zutreffend (ADR 0005).
+	ThreadRoot string `json:"thread_root"`
+	Target     string `json:"target"`
 }
 
 // signedForm ist die Form, über die der Hash gebildet wird: alle Felder außer event_id und sig.
 type signedForm struct {
-	RoomID   string          `json:"room_id"`
-	Seq      int64           `json:"seq"`
-	Sender   string          `json:"sender"`
-	DeviceID string          `json:"device_id"`
-	Type     string          `json:"type"`
-	Content  json.RawMessage `json:"content"`
-	Enc      string          `json:"enc"`
-	TS       int64           `json:"ts"`
-	PrevHash string          `json:"prev_hash"`
+	RoomID      string `json:"room_id"`
+	Seq         int64  `json:"seq"`
+	Sender      string `json:"sender"`
+	DeviceID    string `json:"device_id"`
+	Type        string `json:"type"`
+	ContentHash string `json:"content_hash"`
+	Enc         string `json:"enc"`
+	TS          int64  `json:"ts"`
+	PrevHash    string `json:"prev_hash"`
+	ThreadRoot  string `json:"thread_root"`
+	Target      string `json:"target"`
 }
 
 // CanonicalBytes liefert die kanonische Form ohne event_id und sig.
 func (e Event) CanonicalBytes() ([]byte, error) {
-	if len(e.Content) == 0 {
-		return nil, bad("content fehlt")
+	if e.ContentHash == "" {
+		return nil, bad("content_hash fehlt")
 	}
-	raw, err := json.Marshal(signedForm{e.RoomID, e.Seq, e.Sender, e.DeviceID, e.Type, e.Content, e.Enc, e.TS, e.PrevHash})
+	raw, err := json.Marshal(signedForm{e.RoomID, e.Seq, e.Sender, e.DeviceID, e.Type, e.ContentHash, e.Enc, e.TS, e.PrevHash, e.ThreadRoot, e.Target})
 	if err != nil {
 		return nil, err
 	}
@@ -63,6 +78,53 @@ func (e Event) ComputeID() (string, error) {
 	return "$" + base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
+// SaltLen ist die Länge des Salzes in Bytes.
+const SaltLen = 16
+
+// NewSalt erzeugt ein Salz: 16 Zufallsbytes, Base64url ohne Füllzeichen (22 Zeichen).
+func NewSalt() (string, error) {
+	b := make([]byte, SaltLen)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// HashContent bildet den Inhalts-Hash: SHA-256 über salt, "\n" und die kanonische Form, Base64url ohne Füllzeichen.
+func HashContent(salt string, canonical []byte) string {
+	h := sha256.New()
+	h.Write([]byte(salt))
+	h.Write([]byte{'\n'})
+	h.Write(canonical)
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+}
+
+// SetContent setzt Inhalt, Salz und Inhalts-Hash. content muss kanonisch sein (Canonical).
+func (e *Event) SetContent(content json.RawMessage) error {
+	canon, err := Canonical(content)
+	if err != nil {
+		return err
+	}
+	salt, err := NewSalt()
+	if err != nil {
+		return err
+	}
+	e.Content = canon
+	e.ContentSalt = salt
+	e.ContentHash = HashContent(salt, canon)
+	return nil
+}
+
+// Redacted sagt, ob der Inhalt entfernt wurde.
+func (e Event) Redacted() bool { return e.ContentSalt == "" }
+
+// Redact entfernt den Inhalt. event_id, Signatur und alle übrigen Felder bleiben, die Kette bleibt prüfbar.
+func (e Event) Redact() Event {
+	e.Content = json.RawMessage(`{}`)
+	e.ContentSalt = ""
+	return e
+}
+
 // Seal setzt event_id und sig (Ed25519 des Servers über die event_id).
 func (e *Event) Seal(priv ed25519.PrivateKey) error {
 	id, err := e.ComputeID()
@@ -74,8 +136,25 @@ func (e *Event) Seal(priv ed25519.PrivateKey) error {
 	return nil
 }
 
-// Verify prüft event_id und Signatur. Beides muss stimmen.
+// Verify prüft event_id und Signatur. Beides muss stimmen. Bei einem Ereignis mit Inhalt muss dieser zum
+// content_hash passen; bei einem geschwärzten Ereignis ist der Inhalt immer {} und es gibt kein Salz.
 func (e Event) Verify(pub ed25519.PublicKey) error {
+	if e.Redacted() {
+		if string(e.Content) != "{}" {
+			return errors.New("geschwärztes Ereignis trägt noch einen Inhalt")
+		}
+	} else {
+		canon, err := Canonical(e.Content)
+		if err != nil {
+			return err
+		}
+		if string(canon) != string(e.Content) {
+			return errors.New("content ist nicht in kanonischer Form")
+		}
+		if HashContent(e.ContentSalt, canon) != e.ContentHash {
+			return errors.New("content passt nicht zu content_hash (Inhalt wurde verändert)")
+		}
+	}
 	id, err := e.ComputeID()
 	if err != nil {
 		return err

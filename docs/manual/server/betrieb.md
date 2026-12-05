@@ -98,7 +98,8 @@ Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. 
 
 ## Räume, Nachrichten und der Signaturschlüssel
 
-- **Nachrichten stehen im Klartext in der Datenbank** und werden nie verändert oder gelöscht. Der Betreiber kann sie lesen; die Clients weisen darauf hin.
+- **Nachrichten stehen im Klartext in der Datenbank.** Der Betreiber kann sie lesen; die Clients weisen darauf hin. Bearbeiten legt ein neues Ereignis an (der alte Text bleibt). **Löscht ein Nutzer eine Nachricht, entfernt der Server den Text und den aller Bearbeitungen aus der Datenbank** (`content` wird `{}`, Salz leer; Hash, Signatur und Kette bleiben). **Ältere Datenbanksicherungen und Schreibprotokolle enthalten den Text weiter**; wer Löschwünsche ernst nimmt, muss Sicherungen entsprechend befristen. Details: [Protokoll](../konzepte/protokoll.md).
+- **Migration 0003** (Löschen, Bearbeiten, Fäden) bricht ab, wenn schon Ereignisse in der Datenbank stehen, weil sich die Kennungen ändern. Vor dem ersten Release: Entwicklungsdatenbank neu anlegen.
 - **Jedes Ereignis ist vom Server signiert** (Ed25519) und verkettet. Den öffentlichen Schlüssel liefert `GET /.well-known/shipit/server` (`signing_key`).
 - **Der private Signaturschlüssel steht in der Datenbank** (Tabelle `server_keys`). Er wird beim ersten Start erzeugt. **Jeder Datenbankabzug enthält ihn**; behandle Sicherungen deshalb wie Geheimnisse und gib sie nicht weiter. Geht die Datenbank verloren, geht auch der Schlüssel verloren, und die Ereignisse einer Sicherung lassen sich nur mit dem Schlüssel aus **derselben** Sicherung prüfen.
 - **Räume anlegen** können nur Besitzer, im Web-Client auf der Startseite. Einen Befehl auf der Kommandozeile dafür gibt es nicht.
