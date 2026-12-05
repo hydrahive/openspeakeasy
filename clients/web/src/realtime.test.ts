@@ -64,6 +64,40 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("Realtime", () => {
+  it("fordert Zähler erst nach ready an, meldet sie an Zuhörer und fordert sie nach dem Wiederverbinden neu an", () => {
+    const rt = make();
+    const got: unknown[] = [];
+    const off = rt.watchUnread((r) => got.push(r));
+    const s = last();
+    expect(s.of("watch_unread")).toEqual([]); // vor ready nichts
+    s.deliver({ type: "ready" });
+    expect(s.of("watch_unread")).toHaveLength(1);
+    s.deliver({ type: "unread", rooms: [{ room_id: ROOM, last_seq: 3, unread: 2, mentions: 1 }] });
+    expect(got).toEqual([[{ room_id: ROOM, last_seq: 3, unread: 2, mentions: 1 }]]);
+    s.drop();
+    vi.advanceTimersByTime(200);
+    const s2 = last();
+    expect(s2).not.toBe(s);
+    s2.deliver({ type: "ready" });
+    expect(s2.of("watch_unread")).toHaveLength(1);
+    off();
+    s2.deliver({ type: "unread", rooms: [{ room_id: ROOM, last_seq: 4, unread: 3, mentions: 0 }] });
+    expect(got).toHaveLength(1); // nach dem Abmelden kommt nichts mehr an
+  });
+
+  it("fordert ohne Zuhörer keine Zähler an und übersteht eine fehlerhafte unread-Nachricht", () => {
+    const rt = make();
+    rt.subscribe(ROOM, 1, { event() {} });
+    const s = last();
+    s.deliver({ type: "ready" });
+    expect(s.of("watch_unread")).toEqual([]);
+    const got: unknown[] = [];
+    rt.watchUnread((r) => got.push(r));
+    s.deliver({ type: "unread" }); // ohne rooms
+    s.deliver({ type: "unread", rooms: "kaputt" });
+    expect(got).toEqual([[], []]);
+  });
+
   it("baut die Adresse aus der Herkunft der Seite: ws bei http, wss bei https, nie ein fester Host", () => {
     const real = window.location;
     const withLocation = (protocol: string, host: string) => {

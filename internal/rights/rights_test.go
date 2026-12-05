@@ -126,3 +126,48 @@ func TestOnlyAuthorEditsAndDeletes(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectMessageAndUserListAreOpenToEveryAccountButNotToAnonymous(t *testing.T) {
+	for _, a := range []string{DMCreate, UserList} {
+		for _, s := range []Subject{owner, member} {
+			if d := Can(s, a, Resource{}); !d.Allowed {
+				t.Errorf("%s/%s: %v", s.Role, a, d)
+			}
+		}
+		if Can(Subject{}, a, Resource{}).Allowed {
+			t.Errorf("%s: anonym darf nicht", a)
+		}
+		if Can(Subject{UserID: 3, Role: RoleMember, Disabled: true}, a, Resource{}).Allowed {
+			t.Errorf("%s: abgeschaltetes Konto darf nicht", a)
+		}
+	}
+}
+
+// Die Teilnehmer einer Direktnachricht stehen fest: auch der Besitzer ändert sie nicht, und wer nicht
+// Teilnehmer ist, liest nicht, auch nicht als Besitzer.
+func TestDirectMessageParticipantsAreFixedAndPrivate(t *testing.T) {
+	dm := Resource{Exists: true, Visibility: VisPrivate, Kind: KindDM}
+	if d := Can(owner, RoomManage, dm); d.Allowed || d.Reason != "dm_fixed" {
+		t.Errorf("Besitzer verwaltet Direktnachricht: %v", d)
+	}
+	if d := Can(member, RoomManage, dm); d.Reason != "owner_only" {
+		t.Errorf("Mitglied: Rolle zählt zuerst: %v", d)
+	}
+	for _, s := range []Subject{owner, member} {
+		for _, a := range []string{RoomRead, RoomSend} {
+			if d := Can(s, a, dm); d.Allowed || d.Reason != "not_member" {
+				t.Errorf("%s/%s Nicht-Teilnehmer: %v", s.Role, a, d)
+			}
+		}
+	}
+	dm.IsMember = true
+	for _, a := range []string{RoomRead, RoomSend} {
+		if d := Can(member, a, dm); !d.Allowed {
+			t.Errorf("Teilnehmer/%s: %v", a, d)
+		}
+	}
+	// Ein gewöhnlicher privater Raum bleibt für den Besitzer verwaltbar
+	if d := Can(owner, RoomManage, Resource{Exists: true, Visibility: VisPrivate, Kind: KindRoom}); !d.Allowed {
+		t.Errorf("Besitzer verwaltet privaten Raum: %v", d)
+	}
+}

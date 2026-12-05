@@ -91,6 +91,17 @@
         "content",
         "txn_id"
       ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "watch_unread"
+        }
+      },
+      "required": [
+        "v",
+        "type"
+      ]
     }
   ],
   "unevaluatedProperties": false

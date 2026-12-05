@@ -17,6 +17,16 @@
       "type": "string",
       "pattern": "^\\$[A-Za-z0-9_-]{43}$",
       "description": "Antwort im Faden: event_id der Ursprungsnachricht (gleicher Raum, selbst keine Antwort, nicht gelöscht)"
+    },
+    "mentions": {
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^@[a-z0-9][a-z0-9._-]{2,31}:.+$"
+      },
+      "description": "Erwähnte Konten dieses Servers (Kennung @name:servername). Jede muss im Text als @name vorkommen. Der Server prüft, dass das Konto existiert und den Raum lesen darf."
     }
   }
 }

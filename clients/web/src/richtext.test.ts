@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockSource, diffLines, highlight, languageOf, parseMessage, splitInlineCode, type Segment } from "./richtext";
+import { blockSource, diffLines, highlight, languageOf, parseMessage, splitInlineCode, splitMentions, type Segment } from "./richtext";
 
 const FENCE = "```";
 const blocks = (s: Segment[]) => s.filter((x): x is Extract<Segment, { kind: "block" }> => x.kind === "block");
@@ -184,5 +184,49 @@ describe("highlight", () => {
     expect(languageOf("bash")).toBe("sh");
     expect(languageOf("brainfuck")).toBe("");
     expect(languageOf("")).toBe("");
+  });
+});
+
+
+describe("splitMentions", () => {
+  const texts = (parts: ReturnType<typeof splitMentions>) => parts.map((p) => `${p.kind}:${p.text}`);
+  it("markiert genannte Personen als ganzes Wort", () => {
+    expect(texts(splitMentions("hallo @anna, schau mal", ["anna"]))).toEqual(["text:hallo ", "mention:@anna", "text:, schau mal"]);
+  });
+  it("ignoriert Personen, die nicht in der Liste stehen (sonst täuscht die Hervorhebung)", () => {
+    expect(texts(splitMentions("hallo @bob", ["anna"]))).toEqual(["text:hallo @bob"]);
+    expect(splitMentions("hallo @anna", [])).toEqual([{ kind: "text", text: "hallo @anna" }]);
+  });
+  it("trifft nicht mitten in einem längeren Namen", () => {
+    expect(texts(splitMentions("@annabelle und @anna_x", ["anna"]))).toEqual(["text:@annabelle und @anna_x"]);
+  });
+  it("trifft nicht in Mailadressen oder Adressen", () => {
+    expect(texts(splitMentions("schreib an mail@anna.example oder x@anna", ["anna"]))).toEqual(["text:schreib an mail@anna.example oder x@anna"]);
+    expect(texts(splitMentions("@anna.example", ["anna"]))).toEqual(["text:@anna.example"]);
+  });
+  it("erlaubt Satzzeichen danach, auch einen Punkt am Satzende", () => {
+    expect(texts(splitMentions("danke @anna.", ["anna"]))).toEqual(["text:danke ", "mention:@anna", "text:."]);
+    expect(texts(splitMentions("(@anna)", ["anna"]))).toEqual(["text:(", "mention:@anna", "text:)"]);
+  });
+  it("ignoriert die Schreibweise und behält sie im Text", () => {
+    expect(texts(splitMentions("Hi @Anna", ["anna"]))).toEqual(["text:Hi ", "mention:@Anna"]);
+  });
+  it("kennt mehrere Personen und wählt bei Überschneidung den längeren Namen", () => {
+    expect(texts(splitMentions("@anna @anna-lena @bob", ["anna", "anna-lena", "bob"]))).toEqual(["mention:@anna", "text: ", "mention:@anna-lena", "text: ", "mention:@bob"]);
+  });
+  it("behandelt Punkt und Bindestrich im Namen nicht als Muster", () => {
+    expect(texts(splitMentions("@a.b und @axb", ["a.b"]))).toEqual(["mention:@a.b", "text: und @axb"]);
+    expect(texts(splitMentions("@a-b und @a+b", ["a-b"]))).toEqual(["mention:@a-b", "text: und @a+b"]);
+  });
+  it("weist Namen mit Sonderzeichen ab, statt sie in ein Muster zu setzen", () => {
+    expect(splitMentions("@a.* @(x)", ["a.*", "(x)", ".*"])).toEqual([{ kind: "text", text: "@a.* @(x)" }]);
+  });
+  it("gibt den Text unverändert zurück, wenn kein @ vorkommt", () => {
+    expect(splitMentions("nichts hier", ["anna"])).toEqual([{ kind: "text", text: "nichts hier" }]);
+    expect(splitMentions("", ["anna"])).toEqual([{ kind: "text", text: "" }]);
+  });
+  it("fügt die Stücke wieder zum Original zusammen", () => {
+    const t = "a @anna b @bob. c @anna-x @anna";
+    expect(splitMentions(t, ["anna", "bob"]).map((p) => p.text).join("")).toBe(t);
   });
 });

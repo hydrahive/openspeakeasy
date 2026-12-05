@@ -1,23 +1,40 @@
 import { Fragment, useState } from "react";
-import { blockSource, diffLines, highlight, parseMessage, type Segment } from "../richtext";
+import { blockSource, diffLines, highlight, parseMessage, splitMentions, type Segment } from "../richtext";
 
 /**
  * Zeigt den Text einer Nachricht: Absätze, Code im Text, Codeblöcke mit Hervorhebung und Kopieren, Diffs.
  * Es wird nie HTML eingesetzt: Alles entsteht aus React-Elementen, der Text bleibt Text.
  */
-export function Rich({ body }: { body: string }) {
+export function Rich({ body, mentions = [], me }: { body: string; mentions?: readonly string[]; me?: string }) {
   const segs = parseMessage(body);
   return (
     <div className="body">
       {segs.map((s, i) => (
-        <Fragment key={i}>{renderSegment(s)}</Fragment>
+        <Fragment key={i}>{renderSegment(s, mentions, me)}</Fragment>
       ))}
     </div>
   );
 }
 
-function renderSegment(s: Segment) {
-  if (s.kind === "text") return <span className="txt">{s.text}</span>;
+/** Text mit markierten Erwähnungen. Es entstehen nur React-Elemente; der Text bleibt Text. */
+function Text({ text, mentions, me }: { text: string; mentions: readonly string[]; me?: string }) {
+  return (
+    <span className="txt">
+      {splitMentions(text, mentions).map((p, i) =>
+        p.kind === "mention" ? (
+          <mark key={i} className={"mention" + (me && p.text.slice(1).toLowerCase() === me ? " mention-self" : "")}>
+            {p.text}
+          </mark>
+        ) : (
+          <Fragment key={i}>{p.text}</Fragment>
+        ),
+      )}
+    </span>
+  );
+}
+
+function renderSegment(s: Segment, mentions: readonly string[], me?: string) {
+  if (s.kind === "text") return <Text text={s.text} mentions={mentions} me={me} />;
   if (s.kind === "code") return <code className="inline">{s.text}</code>;
   return <CodeBlock seg={s} />;
 }

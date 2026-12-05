@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { derive, TYPE_DELETE, TYPE_EDIT, TYPE_MESSAGE, TYPE_ROOM_CREATED } from "./timeline";
+import { derive, mentionsOf, TYPE_DELETE, TYPE_EDIT, TYPE_MESSAGE, TYPE_ROOM_CREATED } from "./timeline";
 import type { WireEvent } from "./api";
 
 const id = (n: string) => ("$" + n.padEnd(43, "_")).slice(0, 44);
@@ -177,5 +177,22 @@ describe("derive", () => {
   it("Systemereignisse und unbekannte Typen stören nicht", () => {
     const v = derive([created, ev(2, A, "chat.reaction.v1", {}), msg(3, A, "x")]);
     expect(v.main).toHaveLength(2);
+  });
+});
+
+
+describe("mentionsOf und Message.mentions", () => {
+  it("liest Benutzernamen aus content.mentions und ignoriert Fremdes", () => {
+    const e = ev(2, A, TYPE_MESSAGE, { body: "@bob", mentions: ["@bob:a.example.org", "@bob:a.example.org", 5, "kaputt", "@X:a.example.org"] });
+    expect(mentionsOf(e)).toEqual(["bob"]);
+    expect(mentionsOf(ev(2, A, TYPE_MESSAGE, { body: "x" }))).toEqual([]);
+    expect(mentionsOf(ev(2, A, TYPE_MESSAGE, { body: "x", mentions: "bob" }))).toEqual([]);
+  });
+  it("hängt die Erwähnungen an die Nachricht; eine Bearbeitung ändert sie nicht; eine Löschung leert sie", () => {
+    const m = ev(2, A, TYPE_MESSAGE, { body: "@bob hallo", mentions: ["@bob:a.example.org"] });
+    const edit = ev(3, A, TYPE_EDIT, { target: m.event_id, body: "anderer Text" }, { target: m.event_id });
+    expect(derive([created, m, edit]).byId.get(m.event_id)!.mentions).toEqual(["bob"]);
+    const gone = { ...m, content: {}, content_salt: "" };
+    expect(derive([created, gone]).byId.get(m.event_id)!.mentions).toEqual([]);
   });
 });

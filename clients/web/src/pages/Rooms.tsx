@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type RoomInfo, type User, type WireEvent } from "../api";
+import { api, type Peer, type RoomInfo, type User, type WireEvent } from "../api";
 import { Button, ErrorBox, errorText, Field, Form } from "../components/ui";
 import { navigate } from "../route";
 import type { ConnState, Realtime } from "../realtime";
 import { RealtimeError } from "../realtime";
 import { Rich } from "../components/Rich";
 import { derive, type Message } from "../timeline";
+import { activeToken, applyPick, resolveMentions, type Token } from "../mentions";
+import { countFor, formatCount, nextMark, type UnreadApi } from "../unread";
 
 const PAGE = 50;
 
@@ -18,7 +20,25 @@ function timeOf(ts: number): string {
   return new Date(ts).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 }
 
-export function RoomList({ user }: { user: User }) {
+function Counts({ unread, mentions }: { unread: number; mentions: number }) {
+  if (unread === 0 && mentions === 0) return null;
+  return (
+    <>
+      {mentions > 0 && (
+        <span className="count mention-count" title="Erwähnungen von dir" aria-label={`${mentions} Erwähnungen`}>
+          @{formatCount(mentions)}
+        </span>
+      )}
+      {unread > 0 && (
+        <span className="count" title="Ungelesene Nachrichten" aria-label={`${unread} ungelesen`}>
+          {formatCount(unread)}
+        </span>
+      )}
+    </>
+  );
+}
+
+export function RoomList({ user, unread }: { user: User; unread: UnreadApi }) {
   const [rooms, setRooms] = useState<RoomInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -35,6 +55,12 @@ export function RoomList({ user }: { user: User }) {
   useEffect(() => {
     void load();
   }, [load]);
+  // Neue Räume (zum Beispiel eine Direktnachricht, die jemand mit dir beginnt) melden sich über die Zähler.
+  const known = rooms?.length ?? -1;
+  const live = unread.map.size;
+  useEffect(() => {
+    if (known >= 0 && live > known) void load();
+  }, [known, live, load]);
 
   async function create() {
     setBusy(true);
@@ -60,18 +86,48 @@ export function RoomList({ user }: { user: User }) {
       <ErrorBox error={error} />
       {rooms === null ? (
         <p>Lade …</p>
-      ) : rooms.length === 0 ? (
+      ) : rooms.filter((r) => r.kind !== "dm").length === 0 ? (
         <p className="hint">{user.role === "owner" ? "Noch kein Raum. Lege unten den ersten an." : "Es gibt noch keinen Raum, den du sehen kannst."}</p>
       ) : (
         <ul className="list" aria-label="Räume">
-          {rooms.map((r) => (
-            <li key={r.room_id}>
-              <a href={"#/raum/" + encodeURIComponent(r.room_id)}>{r.name}</a>
-              <span className="badge">{r.visibility === "private" ? "privat" : "offen"}</span>
-            </li>
-          ))}
+          {rooms
+            .filter((r) => r.kind !== "dm")
+            .map((r) => {
+              const c = countFor(r, unread.map);
+              return (
+                <li key={r.room_id} className={c.unread > 0 ? "unread" : undefined}>
+                  <a href={"#/raum/" + encodeURIComponent(r.room_id)}>{r.name}</a>
+                  <span className="row-end">
+                    <Counts {...c} />
+                    <span className="badge">{r.visibility === "private" ? "privat" : "offen"}</span>
+                  </span>
+                </li>
+              );
+            })}
         </ul>
       )}
+      <h2>Direktnachrichten</h2>
+      {rooms !== null && rooms.filter((r) => r.kind === "dm").length === 0 ? (
+        <p className="hint">Noch keine Direktnachricht. Suche unten ein Konto.</p>
+      ) : (
+        <ul className="list" aria-label="Direktnachrichten">
+          {(rooms ?? [])
+            .filter((r) => r.kind === "dm")
+            .map((r) => {
+              const c = countFor(r, unread.map);
+              return (
+                <li key={r.room_id} className={c.unread > 0 ? "unread" : undefined}>
+                  <a href={"#/raum/" + encodeURIComponent(r.room_id)}>{r.peer?.display_name || r.peer?.username || "Unbekannt"}</a>
+                  <span className="row-end">
+                    <Counts {...c} />
+                    <code>{r.peer?.id}</code>
+                  </span>
+                </li>
+              );
+            })}
+        </ul>
+      )}
+      <DirectSearch />
       {user.role === "owner" && (
         <Form label="Raum anlegen" onSubmit={() => void create()}>
           <h2>Raum anlegen</h2>
@@ -92,9 +148,66 @@ export function RoomList({ user }: { user: User }) {
   );
 }
 
+/** Sucht ein Konto und öffnet die Direktnachricht mit ihm. */
+function DirectSearch() {
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<Peer[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function search() {
+    setBusy(true);
+    setError(null);
+    try {
+      setHits((await api.users(q.trim())).users);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function open(p: Peer) {
+    setError(null);
+    try {
+      const { room } = await api.openDM(p.username);
+      navigate("/raum/" + encodeURIComponent(room.room_id));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+  return (
+    <div className="dm-search">
+      <Form label="Direktnachricht beginnen" onSubmit={() => void search()}>
+        <Field name="dm_query" label="Konto suchen" value={q} onChange={setQ} required={false} hint="Anfang des Benutzernamens oder Teil des Anzeigenamens. Leer lassen zeigt die ersten Konten." />
+        <Button type="submit" busy={busy}>
+          Suchen
+        </Button>
+      </Form>
+      <ErrorBox error={error} />
+      {hits !== null &&
+        (hits.length === 0 ? (
+          <p className="hint">Kein Konto gefunden.</p>
+        ) : (
+          <ul className="hits" aria-label="Gefundene Konten">
+            {hits.map((p) => (
+              <li key={p.id}>
+                <strong>{p.display_name}</strong> <code>{p.id}</code>{" "}
+                <button type="button" className="linklike" onClick={() => void open(p)} aria-label={`Direktnachricht an ${p.display_name}`}>
+                  Direktnachricht
+                </button>
+              </li>
+            ))}
+          </ul>
+        ))}
+    </div>
+  );
+}
+
 interface Outgoing {
   txn: string;
   body: string;
+  /** Erwähnte Konten (Kennungen); bei „Erneut senden“ dieselben. */
+  mentions?: string[];
   /** Antwort im Faden: Kennung der Ursprungsnachricht */
   thread?: string;
   state: "sending" | "failed";
@@ -107,7 +220,7 @@ function newTxn(): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
 
-export function RoomView({ roomId, user, rt, conn }: { roomId: string; user: User; rt: Realtime; conn: ConnState }) {
+export function RoomView({ roomId, user, rt, conn, unread }: { roomId: string; user: User; rt: Realtime; conn: ConnState; unread: UnreadApi }) {
   const [room, setRoom] = useState<RoomInfo | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const [evs, setEvs] = useState<WireEvent[]>([]);
@@ -171,6 +284,29 @@ export function RoomView({ roomId, user, rt, conn }: { roomId: string; user: Use
     bottom.current?.scrollIntoView?.({ block: "end" });
   }, [evs.length, out.length]);
 
+  // Lesemarke: Ist der Raum sichtbar und gibt es Neueres, als gemeldet wurde, wird gemeldet (die Marke steigt nur).
+  // Sichtbar heißt: Tab im Vordergrund. Ein Raum im Hintergrund-Tab wird nicht als gelesen gemeldet.
+  const maxSeq = evs.reduce((m, e) => Math.max(m, e.seq), 0);
+  const marked = useRef(0);
+  const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
+  useEffect(() => {
+    const f = () => setVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, []);
+  useEffect(() => {
+    marked.current = 0;
+  }, [roomId]);
+  useEffect(() => {
+    const seq = nextMark(maxSeq, marked.current, visible && !missing && room !== null);
+    if (seq === null) return;
+    marked.current = seq;
+    unread.clear(roomId);
+    api.markRead(roomId, seq).catch(() => {
+      marked.current = 0; // beim nächsten Ereignis oder Sichtbarwerden erneut versuchen
+    });
+  }, [maxSeq, visible, roomId, missing, room, unread]);
+
   async function loadOlder() {
     const first = evs.reduce((m, e) => Math.min(m, e.seq), Infinity);
     if (!Number.isFinite(first)) return;
@@ -193,6 +329,7 @@ export function RoomView({ roomId, user, rt, conn }: { roomId: string; user: Use
   async function deliver(o: Outgoing) {
     try {
       const content: Record<string, unknown> = o.thread ? { body: o.body, thread_root: o.thread } : { body: o.body };
+      if (o.mentions && o.mentions.length > 0) content.mentions = o.mentions;
       const ack = await rt.send(roomId, content, o.txn);
       add(ack.event); // falls der Kanal es noch nicht geliefert hat; doppelte Positionen werden ignoriert
       setOut((cur) => cur.filter((x) => x.txn !== o.txn));
@@ -202,13 +339,19 @@ export function RoomView({ roomId, user, rt, conn }: { roomId: string; user: Use
     }
   }
 
-  function submit(thread?: string) {
+  // Aus der Liste gewählte Personen (Benutzername → Kennung); zählen nur, solange der Name im Text steht.
+  const picked = useRef(new Map<string, string>());
+
+  async function submit(thread?: string) {
     const body = thread ? replyText : text;
     if (!body.trim()) return;
-    const o: Outgoing = { txn: newTxn(), body, thread, state: "sending" };
-    setOut((cur) => [...cur, o]);
     if (thread) setReplyText("");
     else setText("");
+    // Namen mit @ im Text zu Kennungen auflösen. Die Abfrage bleibt auf die Leser dieses Raums beschränkt.
+    const mentions = body.includes("@") ? await resolveMentions(body, picked.current, async (q) => (await api.users(q, roomId)).users) : [];
+    picked.current = new Map();
+    const o: Outgoing = { txn: newTxn(), body, thread, mentions, state: "sending" };
+    setOut((cur) => [...cur, o]);
     void deliver(o);
   }
 
@@ -252,8 +395,12 @@ export function RoomView({ roomId, user, rt, conn }: { roomId: string; user: Use
   return (
     <section className="card room">
       <header className="room-head">
-        <h1>{room.name}</h1>
-        <span className="badge">{room.visibility === "private" ? "privat" : "offen"}</span>
+        <h1>{room.kind === "dm" ? (room.peer?.display_name ?? room.name) : room.name}</h1>
+        {room.kind === "dm" ? (
+          <span className="badge">Direktnachricht{room.peer ? " · " + room.peer.id : ""}</span>
+        ) : (
+          <span className="badge">{room.visibility === "private" ? "privat" : "offen"}</span>
+        )}
         {conn !== "online" && (
           <span className="badge warn" role="status">
             {conn === "connecting" ? "Verbinde …" : "Keine Verbindung, wird erneut versucht"}
@@ -267,7 +414,7 @@ export function RoomView({ roomId, user, rt, conn }: { roomId: string; user: Use
           {ended}
         </p>
       )}
-      {room.capabilities["room.manage"] && room.visibility === "private" && <Members roomId={roomId} />}
+      {room.capabilities["room.manage"] && room.visibility === "private" && room.kind !== "dm" && <Members roomId={roomId} />}
       <div className="room-body">
         <div className="main-col">
           <div className="log" role="log" aria-label="Nachrichten" aria-live="polite">
@@ -293,7 +440,7 @@ export function RoomView({ roomId, user, rt, conn }: { roomId: string; user: Use
             <div ref={bottom} />
           </div>
           {canSend ? (
-            <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => submit()} />
+            <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} />
           ) : (
             <p className="hint">{ended ? "" : "In diesem Raum darfst du nicht schreiben."}</p>
           )}
@@ -318,7 +465,7 @@ export function RoomView({ roomId, user, rt, conn }: { roomId: string; user: Use
                 ))}
             </div>
             {canSend && !threadRoot.deleted ? (
-              <Composer label="Antwort schreiben" boxId="reply" boxLabel="Antwort" value={replyText} onChange={setReplyText} onSend={() => submit(threadRoot.root.event_id)} />
+              <Composer label="Antwort schreiben" boxId="reply" boxLabel="Antwort" value={replyText} onChange={setReplyText} onSend={() => void submit(threadRoot.root.event_id)} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} />
             ) : (
               <p className="hint">{threadRoot.deleted ? "Die Ursprungsnachricht wurde gelöscht. Antworten sind nicht mehr möglich." : ""}</p>
             )}
@@ -329,7 +476,57 @@ export function RoomView({ roomId, user, rt, conn }: { roomId: string; user: Use
   );
 }
 
-function Composer(props: { label: string; boxId: string; boxLabel: string; value: string; onChange: (v: string) => void; onSend: () => void }) {
+function Composer(props: {
+  label: string;
+  boxId: string;
+  boxLabel: string;
+  value: string;
+  onChange: (v: string) => void;
+  onSend: () => void;
+  /** Raum, dessen Leser vorgeschlagen werden */
+  roomId: string;
+  onPick: (p: Peer) => void;
+}) {
+  const [caret, setCaret] = useState(0);
+  const [hits, setHits] = useState<Peer[]>([]);
+  const [sel, setSel] = useState(0);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const token: Token | null = activeToken(props.value, caret);
+  const query = token?.query ?? null;
+  const listId = props.boxId + "-suggest";
+
+  useEffect(() => {
+    if (query === null) {
+      setHits([]);
+      return;
+    }
+    let alive = true;
+    const t = setTimeout(() => {
+      api
+        .users(query, props.roomId)
+        .then((r) => alive && (setHits(r.users), setSel(0)))
+        .catch(() => alive && setHits([]));
+    }, 120);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [query, props.roomId]);
+
+  function pick(p: Peer) {
+    if (!token) return;
+    const r = applyPick(props.value, caret, token, p.username);
+    props.onChange(r.text);
+    props.onPick(p);
+    setHits([]);
+    setCaret(r.caret);
+    requestAnimationFrame(() => {
+      area.current?.focus();
+      area.current?.setSelectionRange(r.caret, r.caret);
+    });
+  }
+
+  const open = token !== null && hits.length > 0;
   return (
     <form
       aria-label={props.label}
@@ -342,20 +539,71 @@ function Composer(props: { label: string; boxId: string; boxLabel: string; value
       <label htmlFor={props.boxId} className="sr-only">
         {props.boxLabel}
       </label>
-      <textarea
-        id={props.boxId}
-        value={props.value}
-        rows={2}
-        maxLength={16000}
-        placeholder={props.boxLabel + " schreiben (Enter sendet, Umschalt+Enter macht eine neue Zeile)"}
-        onChange={(event) => props.onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.code === "Enter" && !event.shiftKey) {
-            event.preventDefault();
-            props.onSend();
-          }
-        }}
-      />
+      <div className="composer-wrap" style={{ flex: 1, display: "flex" }}>
+        {open && (
+          <ul className="suggest" id={listId} role="listbox" aria-label="Personen erwähnen">
+            {hits.map((p, i) => (
+              <li
+                key={p.id}
+                role="option"
+                aria-selected={i === sel}
+                onMouseDown={(ev) => {
+                  ev.preventDefault(); // das Eingabefeld behält den Fokus
+                  pick(p);
+                }}
+              >
+                <strong>@{p.username}</strong>
+                <span className="sub">{p.display_name}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <textarea
+          id={props.boxId}
+          ref={area}
+          value={props.value}
+          rows={2}
+          maxLength={16000}
+          placeholder={props.boxLabel + " schreiben (Enter sendet, Umschalt+Enter macht eine neue Zeile, @ erwähnt jemanden)"}
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-autocomplete="list"
+          onChange={(event) => {
+            props.onChange(event.target.value);
+            setCaret(event.target.selectionStart ?? event.target.value.length);
+          }}
+          onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+          onKeyDown={(event) => {
+            if (open) {
+              if (event.code === "ArrowDown") {
+                event.preventDefault();
+                setSel((sel + 1) % hits.length);
+                return;
+              }
+              if (event.code === "ArrowUp") {
+                event.preventDefault();
+                setSel((sel - 1 + hits.length) % hits.length);
+                return;
+              }
+              if (event.code === "Enter" || event.code === "Tab") {
+                event.preventDefault();
+                pick(hits[sel]!);
+                return;
+              }
+              if (event.code === "Escape") {
+                event.preventDefault();
+                setHits([]);
+                return;
+              }
+            }
+            if (event.code === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              props.onSend();
+            }
+          }}
+        />
+      </div>
       <Button type="submit" kind="primary" disabled={!props.value.trim()}>
         Senden
       </Button>
@@ -447,7 +695,7 @@ function MessageView(props: {
           </div>
         </form>
       ) : (
-        <Rich body={msg.body} />
+        <Rich body={msg.body} mentions={msg.mentions} me={me} />
       )}
       {err && (
         <p className="error-box" role="alert">

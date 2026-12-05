@@ -54,6 +54,15 @@ type wsOut struct {
 	Message   string        `json:"message,omitempty"`
 	User      *userJSON     `json:"user,omitempty"`
 	Reason    string        `json:"reason,omitempty"`
+	Rooms     *[]unreadJSON `json:"rooms,omitempty"`
+}
+
+// unreadJSON ist der Zähler eines Raums in der Nachricht `unread`.
+type unreadJSON struct {
+	RoomID   string `json:"room_id"`
+	LastSeq  int64  `json:"last_seq"`
+	Unread   int64  `json:"unread"`
+	Mentions int64  `json:"mentions"`
 }
 
 // wsTick ist der Takt, in dem eine ruhende Verbindung prüft, ob ihre Sitzung noch gilt, und die Leitung
@@ -117,6 +126,12 @@ type wsConn struct {
 
 	mu   sync.Mutex
 	subs map[string]*subscription
+
+	// Zähler (ADR 0006): Sie kommen nur, wenn der Client sie mit `watch_unread` anfordert. watching,
+	// unreadFirst und lastUnread (was zuletzt gemeldet wurde) schützt mu.
+	watching    bool
+	unreadFirst bool
+	lastUnread  map[string]unreadJSON
 }
 
 func (w *wsConn) write(m wsOut) error {
@@ -137,7 +152,7 @@ func (w *wsConn) fail(id, code, msg string) {
 func (s *Server) routesWS() []Route {
 	return []Route{{
 		Method: "GET", Path: "/api/v1/ws", Auth: "Sitzung (Cookie), Herkunft muss zur öffentlichen Adresse passen", Since: "M1",
-		Summary: "Echtzeit-Kanal (WebSocket, Nachrichten als JSON mit `v: 1`): `subscribe` mit Fortsetzungsposition `since`, `unsubscribe`, `send` mit `txn_id`, `ping`. Der Server liefert `event`, `synced`, `ack`, `error`, `since_ahead`, `unsubscribed`, `pong`. Höchstens 20 Verbindungen je Konto, 64 KiB je Nachricht des Clients.",
+		Summary: "Echtzeit-Kanal (WebSocket, Nachrichten als JSON mit `v: 1`): `subscribe` mit Fortsetzungsposition `since`, `unsubscribe`, `watch_unread` (Zähler anfordern), `send` mit `txn_id`, `ping`. Der Server liefert `event`, `synced`, `ack`, `error`, `since_ahead`, `unsubscribed`, `pong` und, nach `watch_unread`, `unread`. Höchstens 20 Verbindungen je Konto, 64 KiB je Nachricht des Clients.",
 		handler: s.auth(false, s.serveWS),
 	}}
 }
@@ -222,6 +237,12 @@ func (w *wsConn) readLoop() {
 			delete(w.subs, in.RoomID)
 			w.mu.Unlock()
 			_ = w.write(wsOut{Type: "ack", ID: in.ID, RoomID: in.RoomID})
+		case "watch_unread":
+			w.mu.Lock()
+			w.watching, w.unreadFirst, w.lastUnread = true, true, nil
+			w.mu.Unlock()
+			_ = w.write(wsOut{Type: "ack", ID: in.ID})
+			w.s.rooms.Hub().Notify() // der Pump liefert den Gesamtstand sofort
 		case "send":
 			w.send(in)
 		default:
@@ -328,11 +349,53 @@ func (w *wsConn) pump(wake <-chan struct{}) {
 				return
 			}
 		}
-		if !w.deliver() {
+		if !w.deliver() || !w.pushUnread() {
 			w.cancel()
 			return
 		}
 	}
+}
+
+// pushUnread meldet, falls der Client die Zähler angefordert hat, zuerst den Gesamtstand (immer, auch mit
+// leerer Liste: Der Client kann sich auf genau eine Gesamtmeldung verlassen) und danach nur noch Räume, deren
+// Zähler sich geändert haben. Auch neue Räume (Direktnachricht eines anderen Kontos) erscheinen so ohne
+// Neuladen. false heißt: Schreiben ist gescheitert. Ein Datenbankfehler lässt die Verbindung bestehen.
+func (w *wsConn) pushUnread() bool {
+	w.mu.Lock()
+	if !w.watching {
+		w.mu.Unlock()
+		return true
+	}
+	first := w.unreadFirst
+	w.unreadFirst = false
+	w.mu.Unlock()
+
+	list, err := w.s.rooms.List(w.ctx, w.actor)
+	if err != nil {
+		if first { // den Gesamtstand beim nächsten Takt erneut versuchen
+			w.mu.Lock()
+			w.unreadFirst = true
+			w.mu.Unlock()
+		}
+		return w.ctx.Err() == nil
+	}
+	changed := []unreadJSON{}
+	w.mu.Lock()
+	if w.lastUnread == nil {
+		w.lastUnread = map[string]unreadJSON{}
+	}
+	for _, r := range list {
+		u := unreadJSON{RoomID: r.RoomID, LastSeq: r.LastSeq, Unread: r.Unread, Mentions: r.Mentions}
+		if old, ok := w.lastUnread[r.RoomID]; !ok || old != u {
+			w.lastUnread[r.RoomID] = u
+			changed = append(changed, u)
+		}
+	}
+	w.mu.Unlock()
+	if len(changed) == 0 && !first {
+		return true
+	}
+	return w.write(wsOut{Type: "unread", Rooms: &changed}) == nil
 }
 
 // deliver sendet alles Neue. false heißt: Schreiben ist gescheitert, die Verbindung ist zu beenden.

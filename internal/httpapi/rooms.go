@@ -19,14 +19,29 @@ type roomJSON struct {
 	RoomID       string          `json:"room_id"`
 	Name         string          `json:"name"`
 	Visibility   string          `json:"visibility"`
+	Kind         string          `json:"kind"`
 	CreatedAt    int64           `json:"created_at"`
 	LastSeq      int64           `json:"last_seq"`
 	Member       bool            `json:"member"`
+	Peer         *peerJSON       `json:"peer,omitempty"`
+	Unread       int64           `json:"unread"`
+	Mentions     int64           `json:"mentions"`
 	Capabilities map[string]bool `json:"capabilities"`
 }
 
+type peerJSON struct {
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+}
+
 func roomView(a rooms.Actor, r rooms.Room) roomJSON {
-	return roomJSON{r.RoomID, r.Name, r.Visibility, r.CreatedAt, r.LastSeq, r.Member, rooms.Capabilities(a, r)}
+	out := roomJSON{RoomID: r.RoomID, Name: r.Name, Visibility: r.Visibility, Kind: r.Kind, CreatedAt: r.CreatedAt, LastSeq: r.LastSeq,
+		Member: r.Member, Unread: r.Unread, Mentions: r.Mentions, Capabilities: rooms.Capabilities(a, r)}
+	if r.Peer != nil {
+		out.Peer = &peerJSON{r.Peer.ID, r.Peer.Username, r.Peer.DisplayName}
+	}
+	return out
 }
 
 // handleRoomErr übersetzt Fehler der Raum-Schicht. Verweigerte Rechte sind 403; ein Raum, den es
@@ -147,7 +162,7 @@ func (s *Server) routesRooms() []Route {
 		},
 		{
 			Method: "POST", Path: "/api/v1/rooms/{room}/events", Auth: "Sitzung, Schreibrecht im Raum", Since: "M1",
-			Summary: "Sendet ein Ereignis (`chat.message.v1` mit `content.body`, optional `content.thread_root` für eine Antwort im Faden; `chat.edit.v1` mit `content.target` und `content.body`; `chat.delete.v1` mit `content.target`). `txn_id` ist Pflicht: Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt genau ein Ereignis; eine Wiederholung liefert dasselbe Ereignis mit `duplicate: true`. Bearbeiten und Löschen darf nur der Verfasser (403 sonst; auch ein Besitzer darf fremde Nachrichten nicht löschen). Eine Löschung entfernt den Inhalt der Nachricht und ihrer Bearbeitungen wirklich.",
+			Summary: "Sendet ein Ereignis (`chat.message.v1` mit `content.body`, optional `content.thread_root` für eine Antwort im Faden und `content.mentions` (Liste von Kennungen `@name:servername`, jede muss im Text als `@name` vorkommen; höchstens 20; die Person muss den Raum lesen dürfen); `chat.edit.v1` mit `content.target` und `content.body`; `chat.delete.v1` mit `content.target`). `txn_id` ist Pflicht: Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt genau ein Ereignis; eine Wiederholung liefert dasselbe Ereignis mit `duplicate: true`. Bearbeiten und Löschen darf nur der Verfasser (403 sonst; auch ein Besitzer darf fremde Nachrichten nicht löschen). Eine Löschung entfernt den Inhalt der Nachricht und ihrer Bearbeitungen wirklich.",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				var in struct {
 					Type    string          `json:"type"`
@@ -189,6 +204,61 @@ func (s *Server) routesRooms() []Route {
 					return
 				}
 				w.WriteHeader(http.StatusNoContent)
+			}),
+		},
+		{
+			Method: "GET", Path: "/api/v1/users", Auth: "Sitzung", Since: "M1",
+			Summary: "Sucht Konten dieses Servers nach Benutzername (Anfang) oder Anzeigename (Teilstück), höchstens 20, ohne das eigene Konto. `q` ist der Suchtext (leer: die ersten 20). Mit `room=<Raumkennung>` erscheinen nur Konten, die diesen Raum lesen dürfen (für Erwähnungen); der Aufrufer muss den Raum selbst lesen dürfen.",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				hits, err := s.rooms.ListUsers(r.Context(), actorFrom(r), r.URL.Query().Get("q"), r.URL.Query().Get("room"))
+				if err != nil {
+					s.handleRoomErr(w, r, err)
+					return
+				}
+				out := make([]peerJSON, 0, len(hits))
+				for _, h := range hits {
+					out = append(out, peerJSON{h.ID, h.Username, h.DisplayName})
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"users": out})
+			}),
+		},
+		{
+			Method: "PUT", Path: "/api/v1/dm/{username}", Auth: "Sitzung", Since: "M1",
+			Summary: "Öffnet die Direktnachricht mit einem anderen Konto und legt sie an, falls es sie noch nicht gibt (201, sonst 200). Für ein Paar gibt es genau einen Raum, gleich wer ihn zuerst öffnet. Es ist ein privater Raum mit zwei Mitgliedern, den auch ein Besitzer nicht lesen kann. Mit dem eigenen Konto: 400 `dm_with_self`; unbekanntes Konto: 404 `user_not_found`.",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				a := actorFrom(r)
+				room, created, err := s.rooms.OpenDM(r.Context(), a, r.PathValue("username"))
+				if err != nil {
+					s.handleRoomErr(w, r, err)
+					return
+				}
+				status := http.StatusOK
+				if created {
+					status = http.StatusCreated
+				}
+				writeJSON(w, status, map[string]any{"room": roomView(a, room)})
+			}),
+		},
+		{
+			Method: "PUT", Path: "/api/v1/rooms/{room}/read", Auth: "Sitzung, Leserecht im Raum", Since: "M1",
+			Summary: "Setzt die Lesemarke des Kontos in diesem Raum auf `seq` (die Marke steigt nur, ein kleinerer Wert ändert nichts; ein Wert hinter dem Ende wird auf das Ende gekürzt). Antwort: die gültige Marke.",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				var in struct {
+					Seq *int64 `json:"seq"`
+				}
+				if !decode(w, r, &in) {
+					return
+				}
+				if in.Seq == nil {
+					writeErr(w, http.StatusBadRequest, "invalid_seq", "seq fehlt.")
+					return
+				}
+				mark, err := s.rooms.MarkRead(r.Context(), actorFrom(r), r.PathValue("room"), *in.Seq)
+				if err != nil {
+					s.handleRoomErr(w, r, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"seq": mark})
 			}),
 		},
 	}

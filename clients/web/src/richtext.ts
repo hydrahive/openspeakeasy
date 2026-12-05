@@ -89,6 +89,37 @@ export function splitInlineCode(s: string): Segment[] {
   return out;
 }
 
+/** Ein Stück Text, in dem Erwähnungen markiert sind. */
+export type MentionPart = { kind: "text"; text: string } | { kind: "mention"; text: string };
+
+/**
+ * Zerlegt Text so, dass jede „@name“-Erwähnung einer der genannten Personen ein eigenes Stück ist. Eine
+ * Erwähnung gilt nur als ganzes Wort: „@anna“ steht nicht in „@annabelle“ und nicht in „mail@anna.example“.
+ * names sind Benutzernamen in Kleinbuchstaben; die Schreibweise im Text spielt keine Rolle.
+ */
+export function splitMentions(text: string, names: readonly string[]): MentionPart[] {
+  const valid = names.filter((n) => /^[a-z0-9][a-z0-9._-]*$/.test(n));
+  if (valid.length === 0 || !text.includes("@")) return [{ kind: "text", text }];
+  const esc = (n: string) => n.replace(/[.-]/g, (c) => "\\" + c);
+  const alt = valid
+    .map(esc)
+    .sort((a, b) => b.length - a.length)
+    .join("|");
+  // Davor kein Wortzeichen (sonst wäre es Teil einer Mailadresse), danach kein weiteres Namenszeichen
+  // und kein Punkt mit Namenszeichen dahinter („@anna.example“ ist keine Erwähnung von anna).
+  const re = new RegExp(`(?<![a-z0-9._@-])@(?:${alt})(?![a-z0-9_-]|\\.[a-z0-9_-])`, "gi");
+  const out: MentionPart[] = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const at = m.index ?? 0;
+    if (at > last) out.push({ kind: "text", text: text.slice(last, at) });
+    out.push({ kind: "mention", text: m[0] });
+    last = at + m[0].length;
+  }
+  if (last < text.length) out.push({ kind: "text", text: text.slice(last) });
+  return out.length > 0 ? out : [{ kind: "text", text }];
+}
+
 /** Der Text eines Blocks so, wie er kopiert wird: genau der Quelltext. */
 export function blockSource(seg: Extract<Segment, { kind: "block" }>): string {
   return seg.code;

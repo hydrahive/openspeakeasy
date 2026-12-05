@@ -11,7 +11,7 @@ vorlage: client
 
 Der Web-Client läuft im Browser und wird vom Server selbst ausgeliefert. Es gibt keinen zentralen Server: Jeder Betreiber liefert den Client von seiner eigenen Adresse aus, und der Client spricht immer nur mit dem Server, von dem er geladen wurde.
 
-> **Umfang heute (M1, Scheiben 1 und 2):** Du kannst ein Konto anlegen, dich anmelden, deine Geräte verwalten, dein Passwort ändern, Räume sehen, **Textnachrichten schreiben und in Echtzeit lesen** und (als Besitzer) Einladungen erstellen und Räume anlegen. **Threads, Codeblöcke, Bearbeiten und Löschen, Direktnachrichten, Anhänge, Anwesenheit, Anrufe, Bildschirmfreigabe und Editor gibt es noch nicht.** Sie sind weiter unten ausdrücklich als *geplant* gekennzeichnet.
+> **Umfang heute (M1, Scheiben 1 bis 4):** Du kannst ein Konto anlegen, dich anmelden, deine Geräte verwalten, dein Passwort ändern, Räume sehen, **Textnachrichten schreiben und in Echtzeit lesen**, eigene Nachrichten bearbeiten und löschen, in Fäden antworten, Code teilen, **Direktnachrichten führen, ungelesene Nachrichten gezählt sehen und Personen erwähnen**, und (als Besitzer) Einladungen erstellen und Räume anlegen. **Anhänge, Anwesenheit, Anrufe, Bildschirmfreigabe und Editor gibt es noch nicht.** Sie sind weiter unten ausdrücklich als *geplant* gekennzeichnet.
 
 ## Voraussetzungen
 
@@ -63,6 +63,9 @@ Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für B
 - **Fäden (Antworten):** Unter jeder Nachricht steht **Antworten** (oder „1 Antwort“, „N Antworten“). Ein Klick öffnet rechts den **Faden** mit der Ursprungsnachricht, den Antworten und einem eigenen Feld „Antwort“. Antworten erscheinen **nicht im Hauptverlauf**; am Ursprung steht der Zähler, und er zählt gelöschte Antworten nicht mit. Auf eine Antwort lässt sich nicht antworten (keine Fäden in Fäden). Wird die Ursprungsnachricht gelöscht, bleiben die Antworten sichtbar, neue sind nicht mehr möglich. Der Faden lässt sich mit **Faden schließen** schließen.
 - **Codeblöcke:** Text zwischen zwei Zeilen mit je drei Gravis-Zeichen (```) ist ein Codeblock; hinter dem öffnenden Zaun steht optional die Sprache (zum Beispiel ```go). Die Darstellung hat feste Schrift, **Hervorhebung** (Schlüsselwörter, Zeichenketten, Zahlen, Kommentare) für Go, JavaScript/TypeScript, Python, Shell, JSON, SQL und Rust und eine Schaltfläche **Kopieren**. Kopieren liefert **genau den Quelltext** (Zeilenumbrüche, Tabs und Leerzeichen am Zeilenende bleiben, im Browser-Test geprüft). Unbekannte Sprachen werden ohne Färbung gezeigt. Fehlt der schließende Zaun, reicht der Block bis zum Ende der Nachricht. Code im Text steht zwischen einzelnen Gravis-Zeichen (`so`). Die Hervorhebung ist **einfach** und kein Ersatz für die Farben eines Editors; bei Sonderfällen kann sie falsch färben, der Text selbst bleibt unverändert.
 - **Diff:** Ein Block mit der Sprache `diff` oder `patch` färbt hinzugefügte Zeilen (`+`), entfernte (`-`), Kopfzeilen und Abschnittsmarken. Der Text bleibt unverändert und lässt sich kopieren.
+- **Direktnachrichten:** Auf der Startseite suchst du unter **Direktnachrichten** mit **Suchen** ein Konto (Anfang des Benutzernamens oder Teil des Anzeigenamens; leer lassen zeigt die ersten Konten). **Direktnachricht** neben einem Treffer öffnet die Unterhaltung; es gibt für zwei Konten **genau eine**, auch wenn beide sie gleichzeitig beginnen. Der andere sieht sie sofort in seiner Liste, ohne Neuladen. In der Liste steht der Name des Gegenübers. **Niemand sonst kann sie lesen, auch kein Besitzer.** Sie lässt sich nicht löschen und die Teilnehmer lassen sich nicht ändern. Nachrichten darin lassen sich wie anderswo bearbeiten, löschen und in Fäden beantworten.
+- **Ungelesen:** Neben jedem Raum und jeder Direktnachricht steht die **Zahl der ungelesenen Nachrichten** anderer, bei Erwähnungen von dir zusätzlich eine rote **@-Zahl**. Der Titel des Browser-Tabs zeigt die Summe: „(3) shipit-connect“ (ab 100: „99+“). Öffnest du einen Raum, gilt er als gelesen, **auf allen deinen Geräten und Tabs gleichzeitig**. Ein Raum, der in einem **verdeckten Tab** offen ist, gilt **nicht** als gelesen; erst wenn der Tab wieder sichtbar ist. Gelöschte Nachrichten, Bearbeitungen und deine eigenen Nachrichten zählen nicht. Ein neues Konto beginnt nicht mit den alten Nachrichten als „ungelesen“; bei einem privaten Raum zählt, was nach deiner Aufnahme geschrieben wurde.
+- **Erwähnen:** Tippst du in einem Eingabefeld **@**, erscheint eine Auswahl der Personen, die **diesen Raum lesen dürfen** (nicht du selbst). Mit **Pfeil auf/ab** wählst du, **Enter** oder **Tab** übernimmt (Enter sendet dabei nicht), **Escape** schließt die Auswahl. Die erwähnte Person bekommt eine @-Zahl, ihr Name ist in der Nachricht hervorgehoben, bei ihr selbst stärker. Ein von Hand getippter Name wirkt ebenso, wenn es das Konto gibt; ein unbekannter Name bleibt gewöhnlicher Text. In einem **privaten Raum** lassen sich nur Mitglieder erwähnen. Höchstens 20 Personen je Nachricht. Eine **Bearbeitung** kann niemanden nachträglich erwähnen.
 - **Hinweis:** Über jedem Raum steht, dass die Nachrichten **nicht Ende-zu-Ende verschlüsselt** sind und der Betreiber sie technisch lesen kann.
 
 ### Räume anlegen und Mitglieder verwalten (nur Besitzer)
@@ -90,7 +93,7 @@ Unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, *
 
 ### Noch nicht gebaut (geplant)
 
-Erwähnungen, Ungelesen-Zähler, Direktnachrichten, Anhänge und Anwesenheit (M1, folgende Scheiben); privates Sprachgespräch (M1); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
+Anhänge und Anwesenheit (M1, folgende Scheiben); Töne und Systembenachrichtigungen für Neues; privates Sprachgespräch (M1); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
 
 ## Einstellungen
 
@@ -120,6 +123,9 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 | „Du bist in diesem Raum nicht mehr Mitglied.“ | Ein Besitzer hat dich entfernt | Einen Besitzer fragen |
 | „Diese Nachricht wurde schon gelöscht.“ beim Bearbeiten | Die Nachricht wurde inzwischen (auch in einem anderen Fenster) gelöscht | Nichts; sie lässt sich nicht wiederherstellen |
 | „Auf eine Antwort lässt sich nicht antworten …“ | Antworten gehen nur an die Ursprungsnachricht eines Fadens | Im Faden der Ursprungsnachricht antworten |
+| „@name darf diesen Raum nicht lesen und wird nicht erwähnt.“ | Die Person ist in diesem privaten Raum kein Mitglied | Einen Besitzer bitten, sie einzutragen, oder den Namen ohne @ schreiben |
+| Die Auswahl nach @ zeigt niemanden | In diesem Raum darf sonst niemand lesen, oder es gibt keinen Treffer | Mehr Buchstaben tippen; in privaten Räumen Mitglieder eintragen |
+| Ein Raum zeigt eine Zahl, obwohl du ihn gelesen hast | Der Raum war in einem verdeckten Tab offen | Den Tab nach vorn holen; die Zahl verschwindet |
 | „Nicht gesendet: …“ | Der Server hat die Nachricht abgelehnt (z. B. fehlende Berechtigung) oder die Verbindung riss | „Erneut senden“ oder Text kopieren |
 | „Der Server hat weniger Verlauf als du“ | Der Server wurde aus einer älteren Sicherung wiederhergestellt | Seite neu laden |
 
@@ -129,7 +135,9 @@ Der Web-Client hat in dieser Version **keine Einstellungen**. Mikrofon, Lautspre
 - Der Browser kann **keine globalen Tastenkürzel** (Push-to-Talk bei fokussierter IDE braucht später den Desktop-Client) und **keine Fernsteuerung** (dafür braucht der freigebende Rechner den [Fernhilfe-Helfer](fernhilfe-helfer.md)). Mobile Browser können keinen Bildschirm teilen. Diese Grenzen stammen aus der Plattformrecherche des Plans und sind noch nicht an fertiger Software geprüft, weil es die Funktionen noch nicht gibt.
 - **Keine Begrenzung der Sendehäufigkeit:** Ein Konto kann beliebig schnell Nachrichten senden. Das ist vor einem öffentlichen Betrieb zu ergänzen.
 - **Gelöschtes lässt sich nicht wiederherstellen**, und der **alte Text einer Bearbeitung bleibt abrufbar**, bis die Nachricht gelöscht wird. Fremde Nachrichten kann niemand löschen, auch kein Besitzer (bis M4).
-- Fäden sind **eine Ebene tief**; es gibt keinen Zähler für ungelesene Antworten und keine Benachrichtigung.
+- Fäden sind **eine Ebene tief**; es gibt keinen Zähler für ungelesene Antworten je Faden und **keine Benachrichtigung außerhalb der Seite** (kein Ton, keine Systembenachrichtigung). Die Zahl gehört zum Raum.
+- **Alle Konten sind für alle auffindbar:** Jedes angemeldete Konto kann die Konten des Servers suchen.
+- Die Zähler werden nicht für sehr viele Konten gemessen (siehe [Protokoll](../konzepte/protokoll.md)).
 - Die **Hervorhebung** von Code deckt nur die genannten Sprachen ab und ist bewusst einfach.
 - Es gibt **keine Passwort-Wiederherstellung per E-Mail**, keine Zwei-Faktor-Anmeldung und keine Anmeldung ohne Einladung.
 - Der Gerätename wird aus der Browserkennung geraten und kann ungenau sein.

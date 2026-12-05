@@ -180,6 +180,8 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"GET /api/v1/rooms/{room}/events": false, "POST /api/v1/rooms/{room}/events": false,
 		"PUT /api/v1/rooms/{room}/members/{username}": true, "DELETE /api/v1/rooms/{room}/members/{username}": true,
 		"GET /api/v1/ws": false,
+		// Direktnachrichten, Konten, Lesemarken (ADR 0006): jedes angemeldete Konto; den Raumzugriff prüft T3, zweiter Teil
+		"GET /api/v1/users": false, "PUT /api/v1/dm/{username}": false, "PUT /api/v1/rooms/{room}/read": false,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/shipit/server": true,

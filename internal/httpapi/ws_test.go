@@ -123,9 +123,17 @@ func (c *wsClient) until(typ string, d time.Duration) (map[string]any, []map[str
 	return nil, nil
 }
 
+// closed wartet höchstens d darauf, dass der Server die Verbindung schließt. Nachrichten, die vorher noch
+// eintreffen (zum Beispiel Zähler), werden übergangen; kommt bis zum Fristende kein Schließen, ist es false.
 func (c *wsClient) closed(d time.Duration) bool {
-	_, err := c.tryNext(d)
-	return err != nil && websocket.CloseStatus(err) != -1
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		_, err := c.tryNext(time.Until(deadline))
+		if err != nil {
+			return websocket.CloseStatus(err) != -1
+		}
+	}
+	return false
 }
 
 func seqOf(m map[string]any) int64 {
@@ -574,7 +582,8 @@ func TestWSIdleConnectionIsClosedAfterLogout(t *testing.T) {
 	// Eine Verbindung mit gültiger Sitzung bleibt über mehrere Takte offen und antwortet noch
 	time.Sleep(600 * time.Millisecond)
 	bystander.send(map[string]any{"type": "ping", "id": "p"})
-	if m := bystander.next(2 * time.Second); m["type"] != "pong" {
+	// Zähler (unread) können vorher eintreffen; entscheidend ist, dass die Verbindung noch antwortet
+	if m, _ := bystander.until("pong", 2*time.Second); m["id"] != "p" {
 		t.Errorf("gültige Sitzung wurde getrennt: %v", m)
 	}
 }

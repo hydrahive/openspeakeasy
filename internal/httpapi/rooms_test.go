@@ -48,6 +48,7 @@ func TestRoomRoutesDenyNonMembersEverywhere(t *testing.T) {
 		"POST /api/v1/rooms/{room}/events":               {"POST", "/api/v1/rooms/{room}/events", msgBody},
 		"PUT /api/v1/rooms/{room}/members/{username}":    {"PUT", "/api/v1/rooms/{room}/members/{username}", nil},
 		"DELETE /api/v1/rooms/{room}/members/{username}": {"DELETE", "/api/v1/rooms/{room}/members/{username}", nil},
+		"PUT /api/v1/rooms/{room}/read":                  {"PUT", "/api/v1/rooms/{room}/read", map[string]any{"seq": 1}},
 	}
 	// Vollständigkeit: jede Route der Tabelle mit {room} muss hier stehen
 	for _, d := range Docs() {

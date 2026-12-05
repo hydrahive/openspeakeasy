@@ -7,6 +7,7 @@
 // - Die Adresse ist relativ zur Herkunft der Seite. Der Client kennt keinen Server außer dem eigenen.
 
 import type { WireEvent } from "./api";
+import type { UnreadRoom } from "./unread";
 
 export type ConnState = "connecting" | "online" | "offline";
 
@@ -70,6 +71,7 @@ export class Realtime {
   private subs = new Map<string, Sub>();
   private pending = new Map<string, PendingSend>();
   private stateCbs = new Set<(s: ConnState) => void>();
+  private unreadCbs = new Set<(rooms: UnreadRoom[]) => void>();
   private state: ConnState = "offline";
   private ready = false;
   private closed = false;
@@ -152,6 +154,20 @@ export class Realtime {
     if (sub) this.raw({ type: "subscribe", id: "s:" + room, room_id: room, since: sub.since });
   }
 
+  /**
+   * Fordert die Zähler (ungelesen, Erwähnungen) an. Der Server meldet zuerst den Gesamtstand und danach nur
+   * Änderungen. Nach jedem Wiederverbinden wird neu angefordert. Jede neue Anmeldung eines Zuhörers holt den
+   * Gesamtstand noch einmal (für alle Zuhörer, das schadet nicht: Gesamtstand ersetzt je Raum).
+   */
+  watchUnread(cb: (rooms: UnreadRoom[]) => void): () => void {
+    this.unreadCbs.add(cb);
+    this.start();
+    this.raw({ type: "watch_unread", id: "wu" });
+    return () => {
+      this.unreadCbs.delete(cb);
+    };
+  }
+
   /** Sendet eine Nachricht. Das Versprechen wird mit der Bestätigung erfüllt, auch nach einem Wiederverbinden. */
   send(room: string, content: Record<string, unknown>, txn: string, eventType = "chat.message.v1"): Promise<Ack> {
     if (this.closed) return Promise.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
@@ -201,7 +217,13 @@ export class Realtime {
         this.attempt = 0;
         this.setState("online");
         for (const r of this.subs.keys()) this.sendSubscribe(r);
+        if (this.unreadCbs.size > 0) this.raw({ type: "watch_unread", id: "wu" });
         for (const p of this.pending.values()) this.transmit(p);
+        return;
+      }
+      case "unread": {
+        const rooms = Array.isArray(m.rooms) ? (m.rooms as UnreadRoom[]) : [];
+        for (const cb of [...this.unreadCbs]) cb(rooms);
         return;
       }
       case "event": {

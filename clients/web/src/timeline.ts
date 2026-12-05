@@ -22,6 +22,8 @@ export interface Message {
   deleted: boolean;
   /** Kennung des Fadens, in dem diese Nachricht eine Antwort ist (leer: Hauptverlauf). */
   threadRoot: string;
+  /** Benutzernamen (Kleinbuchstaben) der Personen, die der Verfasser erwähnt hat. Eine Bearbeitung ändert das nicht. */
+  mentions: string[];
   /** Nur bei Ursprungsnachrichten: Zahl der nicht gelöschten Antworten. */
   replyCount: number;
   /** Gelöschte Nachricht, die nirgends mehr gezeigt wird (reserviert). */
@@ -44,6 +46,18 @@ function bodyOf(e: WireEvent): string {
   return typeof b === "string" ? b : "";
 }
 
+/** Benutzernamen aus content.mentions („@name:server“); alles andere wird übergangen. */
+export function mentionsOf(e: WireEvent): string[] {
+  const m = e.content.mentions;
+  if (!Array.isArray(m)) return [];
+  const out: string[] = [];
+  for (const id of m) {
+    const hit = typeof id === "string" ? /^@([a-z0-9][a-z0-9._-]{2,31}):/.exec(id) : null;
+    if (hit && !out.includes(hit[1]!)) out.push(hit[1]!);
+  }
+  return out;
+}
+
 export function derive(events: readonly WireEvent[]): View {
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
   const byId = new Map<string, Message>();
@@ -59,6 +73,7 @@ export function derive(events: readonly WireEvent[]): View {
       edited: false,
       deleted: gone,
       threadRoot: e.thread_root,
+      mentions: gone ? [] : mentionsOf(e),
       replyCount: 0,
       hidden: false,
     };

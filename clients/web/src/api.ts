@@ -51,13 +51,25 @@ export interface WireEvent {
   sig: string;
 }
 
+export interface Peer {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
 export interface RoomInfo {
   room_id: string;
   name: string;
   visibility: "community" | "private";
+  /** "dm": Direktnachricht mit genau zwei Konten; `peer` ist dann das andere Konto. */
+  kind: "room" | "dm";
+  peer?: Peer;
   created_at: number;
   last_seq: number;
   member: boolean;
+  /** Stand beim Laden; danach hält der Echtzeit-Kanal die Zahlen aktuell (unread.ts). */
+  unread: number;
+  mentions: number;
   /** Fertige Antworten des Servers (rights.Can); der Client rechnet nie selbst. */
   capabilities: { "room.read": boolean; "room.send": boolean; "room.manage": boolean };
 }
@@ -143,6 +155,13 @@ export const api = {
   /** Die jüngsten Ereignisse (before = 0) oder die davor. Aufsteigend sortiert. */
   eventsBefore: (room: string, before: number, limit = 50) =>
     request<{ events: WireEvent[]; last_seq: number }>("GET", `/api/v1/rooms/${encodeURIComponent(room)}/events?before=${before}&limit=${limit}`),
+  /** Sucht Konten (Anfang des Benutzernamens oder Teil des Anzeigenamens). Mit room nur solche, die den Raum lesen dürfen. */
+  users: (q: string, room?: string) =>
+    request<{ users: Peer[] }>("GET", `/api/v1/users?q=${encodeURIComponent(q)}` + (room ? `&room=${encodeURIComponent(room)}` : "")),
+  /** Öffnet die Direktnachricht mit einem Konto (legt sie beim ersten Mal an). */
+  openDM: (username: string) => request<{ room: RoomInfo }>("PUT", `/api/v1/dm/${encodeURIComponent(username)}`),
+  /** Setzt die Lesemarke; sie steigt nur. */
+  markRead: (room: string, seq: number) => request<{ seq: number }>("PUT", `/api/v1/rooms/${encodeURIComponent(room)}/read`, { seq }),
   addMember: (room: string, username: string) => request<void>("PUT", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
   removeMember: (room: string, username: string) => request<void>("DELETE", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
 };

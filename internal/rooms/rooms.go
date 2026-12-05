@@ -71,14 +71,21 @@ type Room struct {
 	Visibility string
 	CreatedAt  int64 // Millisekunden
 	LastSeq    int64
-	Member     bool // der Handelnde steht in der Mitgliederliste (nur für die Antwort des Dienstes gesetzt)
+	Member     bool   // der Handelnde steht in der Mitgliederliste (nur für die Antwort des Dienstes gesetzt)
+	Kind       string // rights.KindRoom oder rights.KindDM
+	Peer       *Peer  // nur bei einer Direktnachricht: das andere Konto (nur von List und OpenDM gesetzt)
+	Unread     int64  // ungelesene Nachrichten anderer (nur von List gesetzt)
+	Mentions   int64  // davon Erwähnungen des Handelnden (nur von List gesetzt)
 	pk         int64
 }
+
+// Peer ist das andere Konto einer Direktnachricht.
+type Peer struct{ ID, Username, DisplayName string }
 
 // Capabilities liefert dem Client die fertigen Antworten von rights.Can für diesen Raum.
 // Der Client rechnet nie selbst (Plan 4.4); er zeigt nur an, was hier steht.
 func Capabilities(a Actor, r Room) map[string]bool {
-	res := rights.Resource{Exists: true, Visibility: r.Visibility, IsMember: r.Member}
+	res := rights.Resource{Exists: true, Visibility: r.Visibility, IsMember: r.Member, Kind: r.Kind}
 	out := map[string]bool{}
 	for _, act := range []string{rights.RoomRead, rights.RoomSend, rights.RoomManage} {
 		out[act] = rights.Can(a.subject(), act, res).Allowed
@@ -212,8 +219,9 @@ func validTxn(t string) bool {
 // parsed ist ein geprüfter Inhalt eines Ereignisses, das ein Client senden darf.
 type parsed struct {
 	canon      json.RawMessage
-	threadRoot string // nur bei einer Antwort im Faden
-	target     string // nur bei Bearbeiten und Löschen
+	threadRoot string   // nur bei einer Antwort im Faden
+	target     string   // nur bei Bearbeiten und Löschen
+	mentions   []string // Kennungen @name:server der Erwähnten (nur bei Nachrichten)
 }
 
 func strictDecode(raw json.RawMessage, v any) error {
@@ -241,6 +249,33 @@ func checkBody(body *string) error {
 	return nil
 }
 
+// mentionRE ist die Form einer Erwähnung: eine Benutzerkennung @name:servername.
+var mentionRE = regexp.MustCompile(`^@([a-z0-9][a-z0-9._-]{2,31}):(.+)$`)
+
+// MaxMentions ist die größte Zahl von Erwähnungen in einer Nachricht.
+const MaxMentions = 20
+
+// checkMentions prüft die Form der Erwähnungen. Der Text der Nachricht muss jede erwähnte Person als
+// @name enthalten: Wer nur ohne sichtbaren Hinweis „anklingelt“, wird abgelehnt.
+func checkMentions(body string, ms []string) error {
+	if len(ms) > MaxMentions {
+		return ErrInput{"content", "too_many_mentions", fmt.Sprintf("Eine Nachricht darf höchstens %d Personen erwähnen.", MaxMentions)}
+	}
+	seen := map[string]bool{}
+	lower := strings.ToLower(body)
+	for _, id := range ms {
+		m := mentionRE.FindStringSubmatch(id)
+		if m == nil || seen[id] {
+			return ErrInput{"content", "invalid_mentions", "mentions enthält eine ungültige oder doppelte Kennung (erwartet @name:servername)."}
+		}
+		seen[id] = true
+		if !strings.Contains(lower, "@"+m[1]) {
+			return ErrInput{"content", "mention_not_in_body", "Eine erwähnte Person muss im Text als @name vorkommen."}
+		}
+	}
+	return nil
+}
+
 // checkContent prüft Typ und Inhalt eines Ereignisses, das ein Client senden darf, und liefert die
 // kanonische Form des Inhalts. Unbekannte Typen und Felder sind verboten.
 func checkContent(typ string, raw json.RawMessage) (parsed, error) {
@@ -248,15 +283,20 @@ func checkContent(typ string, raw json.RawMessage) (parsed, error) {
 	switch typ {
 	case TypeMessage:
 		var m struct {
-			Body       *string `json:"body"`
-			ThreadRoot *string `json:"thread_root"`
+			Body       *string  `json:"body"`
+			ThreadRoot *string  `json:"thread_root"`
+			Mentions   []string `json:"mentions"`
 		}
 		if err := strictDecode(raw, &m); err != nil {
-			return p, ErrInput{"content", "invalid_content", "Eine Nachricht braucht das Feld body (Text) und darf nur body und thread_root enthalten."}
+			return p, ErrInput{"content", "invalid_content", "Eine Nachricht braucht das Feld body (Text) und darf nur body, thread_root und mentions enthalten."}
 		}
 		if err := checkBody(m.Body); err != nil {
 			return p, err
 		}
+		if err := checkMentions(*m.Body, m.Mentions); err != nil {
+			return p, err
+		}
+		p.mentions = m.Mentions
 		if m.ThreadRoot != nil {
 			if !threadRootRE.MatchString(*m.ThreadRoot) {
 				return p, ErrInput{"content", "invalid_thread_root", "thread_root muss eine Ereigniskennung sein."}
@@ -320,7 +360,7 @@ func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility stri
 	}
 	var r Room
 	err = pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
-		r = Room{RoomID: rid.String(), Name: name, Visibility: visibility}
+		r = Room{RoomID: rid.String(), Name: name, Visibility: visibility, Kind: rights.KindRoom}
 		if err := tx.QueryRow(ctx, `INSERT INTO rooms (room_id, name, visibility, created_by) VALUES ($1,$2,$3,$4)
 			RETURNING id, (extract(epoch from created_at)*1000)::bigint`, r.RoomID, name, visibility, a.UserID).Scan(&r.pk, &r.CreatedAt); err != nil {
 			return err
@@ -351,14 +391,14 @@ func (s *Service) roomLookup(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, roomID string, userID int64, forUpdate bool) (Room, bool, error) {
 	var r Room
-	sql := `SELECT id, room_id, name, visibility, (extract(epoch from created_at)*1000)::bigint, last_seq,
+	sql := `SELECT id, room_id, name, visibility, kind, (extract(epoch from created_at)*1000)::bigint, last_seq,
 	        EXISTS (SELECT 1 FROM room_members m WHERE m.room_pk = rooms.id AND m.user_id = $2)
 	        FROM rooms WHERE room_id = $1`
 	if forUpdate {
 		sql += ` FOR UPDATE`
 	}
 	var member bool
-	err := q.QueryRow(ctx, sql, roomID, userID).Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.CreatedAt, &r.LastSeq, &member)
+	err := q.QueryRow(ctx, sql, roomID, userID).Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.Kind, &r.CreatedAt, &r.LastSeq, &member)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Room{}, false, ErrNotFound
 	}
@@ -379,7 +419,7 @@ func (s *Service) Get(ctx context.Context, a Actor, roomID string) (Room, error)
 }
 
 func resource(r Room, member bool) rights.Resource {
-	return rights.Resource{Exists: true, Visibility: r.Visibility, IsMember: member}
+	return rights.Resource{Exists: true, Visibility: r.Visibility, IsMember: member, Kind: r.Kind}
 }
 
 // List liefert die Räume, die der Handelnde lesen darf. Die Entscheidung trifft allein rights.Can;
@@ -387,8 +427,10 @@ func resource(r Room, member bool) rights.Resource {
 // wäre ein Filter in der Datenbank schneller; für eine Community genügt dies und es gibt nur eine Regel.
 func (s *Service) List(ctx context.Context, a Actor) ([]Room, error) {
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT id, room_id, name, visibility, (extract(epoch from created_at)*1000)::bigint, last_seq,
-		       EXISTS (SELECT 1 FROM room_members m WHERE m.room_pk = rooms.id AND m.user_id = $1)
+		SELECT id, room_id, name, visibility, kind, (extract(epoch from created_at)*1000)::bigint, last_seq,
+		       EXISTS (SELECT 1 FROM room_members m WHERE m.room_pk = rooms.id AND m.user_id = $1),
+		       (SELECT u.username || ':' || u.display_name FROM room_members m JOIN users u ON u.id = m.user_id
+		         WHERE m.room_pk = rooms.id AND rooms.kind = 'dm' AND m.user_id <> $1 LIMIT 1)
 		FROM rooms ORDER BY id`, a.UserID)
 	if err != nil {
 		return nil, err
@@ -398,15 +440,24 @@ func (s *Service) List(ctx context.Context, a Actor) ([]Room, error) {
 	for rows.Next() {
 		var r Room
 		var member bool
-		if err := rows.Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.CreatedAt, &r.LastSeq, &member); err != nil {
+		var peer *string
+		if err := rows.Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.Kind, &r.CreatedAt, &r.LastSeq, &member, &peer); err != nil {
 			return nil, err
 		}
 		if rights.Can(a.subject(), rights.RoomRead, resource(r, member)).Allowed {
 			r.Member = member
+			if peer != nil {
+				name, display, _ := strings.Cut(*peer, ":")
+				r.Peer = &Peer{ID: "@" + name + ":" + s.server, Username: name, DisplayName: display}
+			}
 			out = append(out, r)
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, s.fillUnread(ctx, a, out)
 }
 
 // AddMember trägt ein Konto in die Mitgliederliste eines privaten Raums ein.
@@ -446,7 +497,8 @@ func (s *Service) changeMember(ctx context.Context, a Actor, roomID, username st
 		return err
 	}
 	if add {
-		_, err = s.db.Pool.Exec(ctx, `INSERT INTO room_members (room_pk, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, r.pk, uid)
+		_, err = s.db.Pool.Exec(ctx, `INSERT INTO room_members (room_pk, user_id, joined_seq)
+			SELECT $1, $2, last_seq FROM rooms WHERE id = $1 ON CONFLICT DO NOTHING`, r.pk, uid)
 	} else {
 		_, err = s.db.Pool.Exec(ctx, `DELETE FROM room_members WHERE room_pk = $1 AND user_id = $2`, r.pk, uid)
 	}
@@ -525,7 +577,16 @@ func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content
 		if err != nil {
 			return err
 		}
+		if typ == TypeMessage && len(p.mentions) > 0 {
+			if err := s.recordMentions(ctx, tx, r, a, ev.Seq, p.mentions); err != nil {
+				return err
+			}
+		}
 		if typ == TypeDelete {
+			// Die Erwähnungen einer gelöschten Nachricht zählen nicht mehr (ADR 0006).
+			if _, err := tx.Exec(ctx, `DELETE FROM event_mentions WHERE room_pk = $1 AND seq = (SELECT seq FROM events WHERE room_pk = $1 AND event_id = $2)`, r.pk, p.target); err != nil {
+				return err
+			}
 			// Den Inhalt der Nachricht und aller ihrer Bearbeitungen wirklich entfernen (ADR 0005). Kennung,
 			// Signatur, Hash und Kette bleiben; die Datenbank erzwingt, dass ein geschwärztes Ereignis leer ist.
 			if _, err := tx.Exec(ctx, `UPDATE events SET content = '{}', content_salt = ''

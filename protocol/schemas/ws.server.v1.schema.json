@@ -162,6 +162,51 @@
         "code",
         "message"
       ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "unread"
+        },
+        "rooms": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "room_id",
+              "last_seq",
+              "unread",
+              "mentions"
+            ],
+            "properties": {
+              "room_id": {
+                "type": "string"
+              },
+              "last_seq": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unread": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Textnachrichten anderer Konten nach der Lesemarke, nicht gelöscht"
+              },
+              "mentions": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "davon Erwähnungen des angemeldeten Kontos"
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "rooms"
+      ]
     }
   ],
   "unevaluatedProperties": false

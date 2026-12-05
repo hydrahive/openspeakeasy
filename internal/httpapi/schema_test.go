@@ -124,13 +124,24 @@ func TestRealTrafficMatchesSchemas(t *testing.T) {
 		v.mustPass("ws.client.v1.schema.json", b)
 		c.send(m)
 	}
+	sawUnread := 0
 	readRaw := func(d time.Duration) map[string]any {
-		m := c.next(d)
-		v.mustPass("ws.server.v1.schema.json", mustJSON(m))
-		return m
+		for {
+			m := c.next(d)
+			v.mustPass("ws.server.v1.schema.json", mustJSON(m))
+			if m["type"] == "unread" { // nach watch_unread können Zähler zwischen den erwarteten Nachrichten eintreffen
+				sawUnread++
+				continue
+			}
+			return m
+		}
 	}
 	sendRaw(map[string]any{"type": "ping", "id": "p"})
 	readRaw(time.Second)
+	sendRaw(map[string]any{"type": "watch_unread", "id": "wu"})
+	if m := readRaw(2 * time.Second); m["type"] != "ack" || m["id"] != "wu" {
+		t.Errorf("watch_unread: %v", m)
+	}
 	sendRaw(map[string]any{"type": "subscribe", "id": "s", "room_id": room, "since": 0})
 	types := map[string]bool{}
 	for {
@@ -186,6 +197,20 @@ func TestRealTrafficMatchesSchemas(t *testing.T) {
 	e.do("DELETE", "/api/v1/rooms/"+priv+"/members/anna", nil, owner)
 	un, _ := d.until("unsubscribed", 3*time.Second)
 	v.mustPass("ws.server.v1.schema.json", mustJSON(un))
+	if sawUnread == 0 {
+		t.Error("in der Sitzung kam keine Nachricht unread vor; das Schema wäre ungeprüft")
+	}
+	// Auch die Direktnachricht und die Erwähnungen laufen gegen die Schemas
+	e.account(accounts.RoleMember, "bob")
+	dmr := e.do("PUT", "/api/v1/dm/chef", nil, anna).json()["room"].(map[string]any)["room_id"].(string)
+	mention := map[string]any{"type": "chat.message.v1", "content": map[string]any{"body": "@chef hi", "mentions": []string{"@chef:a.example.org"}}, "txn_id": "mm1"}
+	sent := e.do("POST", "/api/v1/rooms/"+dmr+"/events", mention, anna)
+	if sent.Code != 201 {
+		t.Fatalf("Erwähnung senden: %d %s", sent.Code, sent.Body)
+	}
+	ev := sent.json()["event"].(map[string]any)
+	v.mustPass("event.v1.schema.json", mustJSON(ev))
+	v.mustPass("content-chat-message.v1.schema.json", mustJSON(ev["content"]))
 }
 
 // Gegenproben: Das Schema muss Falsches wirklich ablehnen, sonst prüft es nichts.
@@ -255,6 +280,20 @@ func TestSchemasRejectBadMessages(t *testing.T) {
 	v.mustFail("Löschung ohne target", "content-chat-delete.v1.schema.json", []byte(`{}`))
 	v.mustFail("Löschung mit Text", "content-chat-delete.v1.schema.json", []byte(`{"target":"`+root+`","body":"x"}`))
 
+	// Erwähnungen
+	m := "content-chat-message.v1.schema.json"
+	v.mustPass(m, []byte(`{"body":"@anna hi","mentions":["@anna:a.example.org"]}`))
+	v.mustPass(m, []byte(`{"body":"hi","mentions":[]}`))
+	v.mustFail("Erwähnung ohne Kennungsform", m, []byte(`{"body":"@anna","mentions":["anna"]}`))
+	v.mustFail("Erwähnung mit Großbuchstaben", m, []byte(`{"body":"@Anna","mentions":["@Anna:a.example.org"]}`))
+	v.mustFail("Erwähnung doppelt", m, []byte(`{"body":"@anna","mentions":["@anna:a.example.org","@anna:a.example.org"]}`))
+	v.mustFail("Erwähnungen keine Liste", m, []byte(`{"body":"@anna","mentions":"@anna:a.example.org"}`))
+	many := make([]string, 21)
+	for i := range many {
+		many[i] = `"@nutzer` + strings.Repeat("a", 3) + string(rune('a'+i)) + `:a.example.org"`
+	}
+	v.mustFail("mehr als 20 Erwähnungen", m, []byte(`{"body":"x","mentions":[`+strings.Join(many, ",")+`]}`))
+
 	v.mustFail("body fehlt", "content-chat-message.v1.schema.json", []byte(`{}`))
 	v.mustFail("body leer", "content-chat-message.v1.schema.json", []byte(`{"body":""}`))
 	v.mustFail("body Zahl", "content-chat-message.v1.schema.json", []byte(`{"body":5}`))
@@ -270,6 +309,8 @@ func TestSchemasRejectBadMessages(t *testing.T) {
 	v.mustFail("falsche Version", c, []byte(`{"v":2,"type":"ping"}`))
 	v.mustFail("Version fehlt", c, []byte(`{"type":"ping"}`))
 	v.mustFail("unbekannte Art", c, []byte(`{"v":1,"type":"fly"}`))
+	v.mustPass(c, []byte(`{"v":1,"type":"watch_unread","id":"w"}`))
+	v.mustFail("watch_unread mit fremdem Feld", c, []byte(`{"v":1,"type":"watch_unread","room_id":"!a:b.example.org"}`))
 	v.mustFail("ping mit fremdem Feld", c, []byte(`{"v":1,"type":"ping","x":1}`))
 	v.mustFail("subscribe ohne since", c, []byte(`{"v":1,"type":"subscribe","room_id":"!a:b.example.org"}`))
 	v.mustFail("since negativ", c, []byte(`{"v":1,"type":"subscribe","room_id":"!a:b.example.org","since":-1}`))
@@ -283,4 +324,11 @@ func TestSchemasRejectBadMessages(t *testing.T) {
 	v.mustFail("error ohne Code", s, []byte(`{"v":1,"type":"error","message":"x"}`))
 	v.mustFail("synced mit fremdem Feld", s, []byte(`{"v":1,"type":"synced","room_id":"!a:b.example.org","seq":1,"x":1}`))
 	v.mustFail("unbekannte Art", s, []byte(`{"v":1,"type":"hello"}`))
+	// Zähler
+	v.mustPass(s, []byte(`{"v":1,"type":"unread","rooms":[{"room_id":"!a:b.example.org","last_seq":3,"unread":2,"mentions":1}]}`))
+	v.mustFail("unread ohne Räume", s, []byte(`{"v":1,"type":"unread","rooms":[]}`))
+	v.mustFail("unread ohne rooms", s, []byte(`{"v":1,"type":"unread"}`))
+	v.mustFail("unread negativ", s, []byte(`{"v":1,"type":"unread","rooms":[{"room_id":"!a:b.example.org","last_seq":3,"unread":-1,"mentions":0}]}`))
+	v.mustFail("unread ohne mentions", s, []byte(`{"v":1,"type":"unread","rooms":[{"room_id":"!a:b.example.org","last_seq":3,"unread":1}]}`))
+	v.mustFail("unread mit fremdem Feld", s, []byte(`{"v":1,"type":"unread","rooms":[{"room_id":"!a:b.example.org","last_seq":3,"unread":1,"mentions":0,"name":"Geheim"}]}`))
 }

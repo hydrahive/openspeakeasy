@@ -8,7 +8,7 @@ seit: M1
 
 # Protokoll und Schnittstellen im Überblick
 
-Die Planung legt sechs Nahtstellen fest, die früh feststehen müssen, damit spätere Funktionen eigenständig hinzukommen können. Begründung und Einzelheiten stehen im [Entwicklungsplan](../../plan/entwicklungsplan.md) (Abschnitt 5.7), die Entscheidungen zu N2 bis N4 in [ADR 0004](../../adr/0004-ereignisse-rechte-echtzeit.md) und [ADR 0005](../../adr/0005-loeschen-bearbeiten-threads.md).
+Die Planung legt sechs Nahtstellen fest, die früh feststehen müssen, damit spätere Funktionen eigenständig hinzukommen können. Begründung und Einzelheiten stehen im [Entwicklungsplan](../../plan/entwicklungsplan.md) (Abschnitt 5.7), die Entscheidungen zu N2 bis N4 in [ADR 0004](../../adr/0004-ereignisse-rechte-echtzeit.md) und [ADR 0005](../../adr/0005-loeschen-bearbeiten-threads.md) und [ADR 0006](../../adr/0006-direktnachrichten-ungelesen-erwaehnungen.md).
 
 | Nr. | Nahtstelle | Stand |
 |---|---|---|
@@ -26,7 +26,7 @@ Die maschinenlesbaren Schemas liegen im Repository unter `protocol/schemas/` (JS
 | Datei | Beschreibt |
 |---|---|
 | `event.v1.schema.json` | die Ereignis-Hülle |
-| `content-chat-message.v1.schema.json` | Inhalt von `chat.message.v1` (auch als Antwort im Faden) |
+| `content-chat-message.v1.schema.json` | Inhalt von `chat.message.v1` (auch als Antwort im Faden, mit Erwähnungen) |
 | `content-chat-edit.v1.schema.json` | Inhalt von `chat.edit.v1` |
 | `content-chat-delete.v1.schema.json` | Inhalt von `chat.delete.v1` |
 | `content-room-created.v1.schema.json` | Inhalt von `room.created.v1` |
@@ -79,7 +79,7 @@ Jede Nachricht und jede Änderung in einem Raum ist ein **Ereignis**. Beispiel, 
 
 | `type` | `content` | Wer darf |
 |---|---|---|
-| `chat.message.v1` | `{"body": "Text"}`, als Antwort im Faden zusätzlich `"thread_root": "$…"` | jedes Konto mit Schreibrecht im Raum |
+| `chat.message.v1` | `{"body": "Text"}`, als Antwort im Faden zusätzlich `"thread_root": "$…"`, mit Erwähnungen zusätzlich `"mentions": ["@name:servername", …]` | jedes Konto mit Schreibrecht im Raum |
 | `chat.edit.v1` | `{"target": "$…", "body": "neuer Text"}` | nur der Verfasser der Nachricht |
 | `chat.delete.v1` | `{"target": "$…"}` | nur der Verfasser der Nachricht |
 | `room.created.v1` | `{"name": "…", "visibility": "community"\|"private"}` | der Server (immer `seq` 1) |
@@ -113,6 +113,10 @@ Das Go-Paket `internal/events` (`Verify`, `VerifyChain`) macht genau das; seine 
 
 > **Grenzen des Löschens (ehrlich gesagt):** Wer die Nachricht **vor dem Löschen** gelesen hat, behält sie. **Datenbanksicherungen**, die vor dem Löschen angelegt wurden, enthalten den Text weiter; auch Schreibprotokolle der Datenbank halten ihn, bis sie rotiert werden. Was an **andere Server** geliefert wurde (ab M8), lässt sich dort nicht erzwingen zu löschen. Der **Hash** bleibt, verrät aber wegen des Salzes, das mit dem Inhalt verschwindet, nichts über den Text.
 
+### Erwähnungen
+
+`content.mentions` ist eine Liste von Kennungen `@name:servername`. Der Server nimmt die Nachricht **nur** an, wenn: es höchstens 20 sind, keine doppelt, jede der Form entspricht, **jede im Text als `@name` vorkommt**, das Konto existiert und zu **diesem** Server gehört, und die Person **den Raum lesen darf**. Sonst wird die ganze Nachricht abgelehnt (400, `invalid_mentions`, `too_many_mentions`, `mention_not_in_body`, `mention_unknown_user`, `mention_foreign_server`, `mention_cannot_read`) und verbraucht keine Position. Wer sich selbst erwähnt, wird nicht abgelehnt und nicht gezählt. Die Liste steht im signierten Inhalt und verschwindet mit ihm beim Löschen; die Zählung des Servers (`event_mentions`) wird dabei in derselben Transaktion entfernt. Eine **Bearbeitung ändert die Erwähnungen nicht** und kann niemanden nachträglich erwähnen.
+
 ### Fäden
 
 Eine Antwort ist eine `chat.message.v1` mit `thread_root`. Die Ursprungsnachricht muss in **demselben Raum** liegen, eine **Textnachricht** sein, **selbst keine Antwort** (keine verschachtelten Fäden) und **nicht gelöscht**. Fehler: 404 `thread_root_not_found`, 400 `thread_root_is_reply`, 409 `thread_root_deleted`. Antworten erscheinen **nicht im Hauptverlauf**; am Ursprung steht ein **Zähler** der nicht gelöschten Antworten. Zähler und Zuordnung bildet der **Client** aus den Ereignissen. Wird der Ursprung gelöscht, bleiben die Antworten bestehen.
@@ -127,6 +131,9 @@ Es gibt **eine** Funktion, die über Erlaubnis entscheidet: `rights.Can(Handelnd
 | `room.manage` (Mitglieder eines privaten Raums ändern) | Besitzer |
 | `room.read`, `room.send` in einem **offenen** Raum | jedes Konto dieses Servers |
 | `room.read`, `room.send` in einem **privaten** Raum | nur Konten in der Mitgliederliste des Raums. **Auch ein Besitzer ist nicht automatisch Mitglied** |
+| `dm.create` (eine Direktnachricht beginnen), `user.list` (Konten suchen) | jedes angemeldete Konto |
+| `room.manage` in einer **Direktnachricht** | niemand (`dm_fixed`): Die zwei Teilnehmer stehen fest, auch für den Besitzer |
+| `message.edit`, `message.delete` | nur der Verfasser |
 
 Antworten bei fehlender Berechtigung: **403** für einen vorhandenen Raum, **404** für einen Raum, den es nicht gibt. Ausnahme: Wer die Besitzer-Rolle nicht hat, bekommt bei der Mitgliederverwaltung immer 403, damit er über die Existenz eines Raums nichts erfährt. Ein Test geht **alle** Endpunkte durch; ein neuer Endpunkt, der nicht in seiner Liste steht, lässt ihn scheitern.
 
@@ -143,9 +150,10 @@ Ein WebSocket unter `/api/v1/ws`. Jede Nachricht ist ein JSON-Textrahmen mit `"v
 | `ping` | `id` (optional) | Antwort `pong` |
 | `subscribe` | `room_id`, `since` (letzte bekannte `seq`, 0 für nichts) | Antwort `ack`, dann alle Ereignisse mit `seq` > `since` als `event` (in Seiten zu 100), danach `synced`, danach live |
 | `unsubscribe` | `room_id` | Antwort `ack` |
+| `watch_unread` | nichts | Antwort `ack`, dann **einmal der Gesamtstand** aller lesbaren Räume als `unread` (auch mit leerer Liste), danach nur noch Änderungen. Kann jederzeit wiederholt werden und liefert dann wieder den Gesamtstand |
 | `send` | `room_id`, `event_type` (`chat.message.v1`, `chat.edit.v1` oder `chat.delete.v1`), `content`, `txn_id` | Antwort `ack` mit `seq`, `event` und `duplicate` |
 
-**Nachrichten des Servers:** `ready` (nach dem Aufbau, mit dem angemeldeten Konto), `event`, `synced` (alles bis zur aktuellen Position geliefert), `ack`, `since_ahead` (der Client kennt eine spätere Position als der Server, z. B. nach einer Wiederherstellung aus einer Sicherung; er muss neu laden), `unsubscribed` (z. B. Mitgliedschaft entzogen; mit `reason`), `error` (mit `code` und `message`), `pong`.
+**Nachrichten des Servers:** `ready` (nach dem Aufbau, mit dem angemeldeten Konto), `event`, `synced` (alles bis zur aktuellen Position geliefert), `ack`, `since_ahead` (der Client kennt eine spätere Position als der Server, z. B. nach einer Wiederherstellung aus einer Sicherung; er muss neu laden), `unsubscribed` (z. B. Mitgliedschaft entzogen; mit `reason`), `error` (mit `code` und `message`), `pong` und, nur nach `watch_unread`, `unread` (`rooms`: je Raum `room_id`, `last_seq`, `unread`, `mentions`).
 
 **Zusagen** (jede ist durch einen Test belegt):
 
@@ -156,7 +164,19 @@ Ein WebSocket unter `/api/v1/ws`. Jede Nachricht ist ein JSON-Textrahmen mit `"v
 - **Abgemeldete Sitzungen:** Eine ruhende Verbindung prüft alle 10 Sekunden, ob ihre Sitzung noch gilt, und wird sonst geschlossen.
 - **Grenzen:** 64 KiB je Nachricht des Clients (größere schließen die Verbindung), höchstens 20 gleichzeitige Verbindungen je Konto (die 21. bekommt 429), höchstens 200 Abonnements je Verbindung. Unbekannte Felder, ungültiges JSON, Binärrahmen und eine falsche Version schließen die Verbindung.
 
-**Noch nicht vorhanden:** eine Begrenzung der Sendehäufigkeit, Erwähnungen, Ungelesen-Zähler, Direktnachrichten, Anhänge, Anwesenheit und Anrufe. Die Schnittstelle dafür kommt mit den folgenden Scheiben.
+**Noch nicht vorhanden:** eine Begrenzung der Sendehäufigkeit, Anhänge, Anwesenheit und Anrufe. Die Schnittstelle dafür kommt mit den folgenden Scheiben.
+
+## Direktnachrichten, Lesemarken und Zähler
+
+Eine **Direktnachricht** ist ein privater Raum (`kind: "dm"`) mit genau zwei Mitgliedern. Für ein Paar gibt es **genau einen** Raum, gleich wer ihn zuerst öffnet und auch bei gleichzeitigem Öffnen (im Test: 20 gleichzeitige Aufrufe, ein Raum). `PUT /api/v1/dm/{username}` legt ihn an (201) oder liefert ihn (200); die Antwort enthält `peer`, das andere Konto. Der Raumname in der Datenbank ist fest „Direktnachricht“. **Niemand sonst kommt heran, auch kein Besitzer** (lesen, schreiben, eintragen, Lesemarke: 403, am laufenden Server geprüft).
+
+`GET /api/v1/users?q=…[&room=…]` sucht Konten nach Anfang des Benutzernamens oder Teil des Anzeigenamens (höchstens 20, ohne das eigene Konto, ohne abgeschaltete). Die Antwort enthält nur `id`, `username` und `display_name`. Mit `room` erscheinen nur Konten, die den Raum lesen dürfen; der Aufrufer muss ihn selbst lesen dürfen. **Jedes angemeldete Konto kann so alle Konten des Servers finden** (siehe [ADR 0006](../../adr/0006-direktnachrichten-ungelesen-erwaehnungen.md)).
+
+Die **Lesemarke** setzt `PUT /api/v1/rooms/{room}/read` mit `{"seq": N}`. Sie **steigt nur**: Ein kleinerer Wert ändert nichts, ein Wert hinter dem Ende wird auf das Ende gekürzt; die Antwort nennt die gültige Marke.
+
+**Gezählt** (`unread`, davon `mentions`) werden Textnachrichten **anderer** Konten, die **nicht gelöscht** sind, nach der Lesemarke und nicht älter als der Beitritt: in privaten Räumen und Direktnachrichten ab der Position beim Eintragen, in offenen Räumen ab der Anlage des Kontos (auf die Millisekunde). Bearbeitungen, Löschungen und `room.created` zählen nicht; Antworten in Fäden zählen als Nachrichten des Raums. `GET /api/v1/rooms` liefert die Zähler und `kind` mit.
+
+> **Grenze:** Der Server berechnet die Zähler bei jedem Weckruf für alle Räume jeder Verbindung neu, die `watch_unread` gesendet hat. Das ist für 50 bis 200 Konten gedacht und **nicht gemessen**.
 
 ## Fehlerformat
 

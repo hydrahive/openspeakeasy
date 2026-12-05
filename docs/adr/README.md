@@ -17,5 +17,6 @@ Jede wichtige Entscheidung bekommt eine kurze Seite mit Datum, Begründung und F
 | [0003](0003-heimserver-pro-raum.md) | Ein maßgeblicher Heimserver pro Raum | 2026-12-05 |
 | [0004](0004-ereignisse-rechte-echtzeit.md) | Ereignis-Hülle, Rechtefunktion und Echtzeit-Kanal (Bildung der `event_id` teilweise ersetzt durch 0005) | 2026-12-05 |
 | [0005](0005-loeschen-bearbeiten-threads.md) | Löschen entfernt den Inhalt, Bearbeiten, Threads | 2026-12-05 |
+| [0006](0006-direktnachrichten-ungelesen-erwaehnungen.md) | Direktnachrichten, Ungelesen-Zähler, Erwähnungen | 2026-12-05 |
 
 Neue Entscheidung: Datei `NNNN-kurztitel.md` anlegen und hier eintragen.

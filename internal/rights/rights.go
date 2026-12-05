@@ -15,6 +15,10 @@ const (
 	// Nachrichten löschen, mit Protokoll) kommt mit M4 (ADR 0005).
 	MessageEdit   = "message.edit"
 	MessageDelete = "message.delete"
+
+	// Direktnachrichten und Kontenliste (ADR 0006). Jedes Konto darf beides.
+	DMCreate = "dm.create" // eine Direktnachricht mit einem anderen Konto beginnen
+	UserList = "user.list" // die Konten dieses Servers sehen (für Direktnachrichten und Erwähnungen)
 )
 
 // Rollen und Sichtbarkeit (entsprechen den Werten in der Datenbank).
@@ -24,6 +28,9 @@ const (
 
 	VisCommunity = "community"
 	VisPrivate   = "private"
+
+	KindRoom = "room"
+	KindDM   = "dm"
 )
 
 // Subject ist, wer handeln möchte.
@@ -39,6 +46,7 @@ type Resource struct {
 	Visibility string // VisCommunity oder VisPrivate
 	IsMember   bool   // der Handelnde steht in der Mitgliederliste des Raums
 	IsAuthor   bool   // der Handelnde ist Verfasser der Nachricht (nur für message.*)
+	Kind       string // KindRoom (auch leer) oder KindDM
 }
 
 // Decision ist die Antwort. Der Client bekommt sie fertig geliefert und rechnet nicht selbst.
@@ -69,6 +77,8 @@ func Can(s Subject, a string, r Resource) Decision {
 			return allow()
 		}
 		return deny("owner_only")
+	case DMCreate, UserList:
+		return allow()
 	case RoomManage:
 		// Die Rolle zählt zuerst: Wer nicht Besitzer ist, erfährt nicht, ob der Raum existiert.
 		if s.Role != RoleOwner {
@@ -76,6 +86,10 @@ func Can(s Subject, a string, r Resource) Decision {
 		}
 		if !r.Exists {
 			return deny("no_such_room")
+		}
+		// Die beiden Teilnehmer einer Direktnachricht stehen fest; auch ein Besitzer ändert sie nicht.
+		if r.Kind == KindDM {
+			return deny("dm_fixed")
 		}
 		return allow()
 	case MessageEdit, MessageDelete:
@@ -108,5 +122,5 @@ func Can(s Subject, a string, r Resource) Decision {
 
 // Actions listet alle bekannten Aktionen (für Tests und die Handbuchseite).
 func Actions() []string {
-	return []string{RoomCreate, RoomManage, RoomRead, RoomSend, MessageEdit, MessageDelete}
+	return []string{RoomCreate, RoomManage, RoomRead, RoomSend, MessageEdit, MessageDelete, DMCreate, UserList}
 }
