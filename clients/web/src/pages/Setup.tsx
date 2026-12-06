@@ -28,8 +28,9 @@ async function waitForNormalOperation(onReady: () => void, maxWaitMs = 20_000, i
   const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline) {
     try {
-      const r = await fetch("/healthz");
-      if (r.ok) {
+      const r = await fetch("/healthz", { cache: "no-store" });
+      // Nur {"status":"ok"} zählt: Der Einrichtungsmodus antwortet mit 503 {"status":"setup"}.
+      if (r.ok && (await r.json().catch(() => null))?.status === "ok") {
         onReady();
         return;
       }

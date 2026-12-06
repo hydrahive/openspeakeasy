@@ -48,14 +48,7 @@ func runSetupMode(ctx context.Context, environ []string) (string, int) {
 		return "", 2
 	}
 
-	mux := http.NewServeMux()
-	mux.Handle("/api/v1/setup/", svc.Handler())
-	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"error":{"code":"setup_required","message":"Der Server ist noch nicht eingerichtet."}}` + "\n"))
-	})
-	mux.Handle("/", setupUI(webui.FS()))
+	mux := setupMux(svc.Handler(), webui.FS())
 
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
@@ -143,4 +136,27 @@ func setupUI(ui fs.FS) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)
 	})
+}
+
+// setupMux baut die Routen des Einrichtungsmodus: Setup-Schnittstelle, 503 für alle anderen Schnittstellen,
+// /healthz mit Status "setup" und die Weboberfläche.
+func setupMux(setupAPI http.Handler, ui fs.FS) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/setup/", setupAPI)
+	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":{"code":"setup_required","message":"Der Server ist noch nicht eingerichtet."}}` + "\n"))
+	})
+	// /healthz meldet im Einrichtungsmodus ausdrücklich „setup“ mit 503. Ohne diese Route lieferte die Weboberfläche
+	// hier index.html mit 200, und der Assistent hielt den Server nach finish sofort für bereit, obwohl der Wechsel in
+	// den Normalbetrieb noch lief (auf langsamen Rechnern landete die Anmeldung dann noch im Einrichtungsmodus).
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"setup"}` + "\n"))
+	})
+	mux.Handle("/", setupUI(ui))
+	return mux
 }
