@@ -153,8 +153,27 @@ die eigene Domain (eine fremde löst keinen Kontakt zur Stelle aus), Speicherort
 Prüfanfragen auf dem `http`-Port gehen an die ACME-Logik, alles andere bekommt `308`. **Nicht geprüft:** eine echte
 Ausstellung. Dafür braucht es eine öffentlich erreichbare Domain; das kann erst auf dem VPS geschehen.
 
+## Mit dem Installationsskript (Ubuntu/Debian, empfohlen)
+
+`deploy/install.sh` richtet einen Server in einem Schritt ein, als root:
+
+```sh
+make build && sudo deploy/install.sh            # oder: sudo deploy/install.sh /pfad/zu/speakeasyd
+```
+
+Es installiert PostgreSQL per `apt` (nur wenn noch keins da ist; speakeasyd betreibt damit seine eigene, verwaltete
+Datenbank), legt den Benutzer `speakeasy`, `/var/lib/speakeasy` und `/usr/local/bin/speakeasyd` an, schreibt
+`/etc/systemd/system/speakeasyd.service`, startet den Dienst und zeigt Adresse, Einrichtungscode und SSH-Tunnel-Befehl
+des Einrichtungsassistenten. **Aktualisieren:** dasselbe noch einmal aufrufen; es tauscht das Programm und startet den
+Dienst neu (die Einheit bleibt, wie sie ist). **Probelauf:** `DRY_RUN=1 deploy/install.sh` zeigt nur die Schritte.
+
+Geprüft: Probelauf (Erstinstallation und Update) und der Einrichtungsmodus mit derselben Umgebung wie in der Einheit.
+**Nicht geprüft:** ein echter Lauf als root auf einem frischen Server.
+
 ## Mit dem Linux-Archiv
 
+> **Geparkt (07.12.):** Das Archiv wird vorerst nicht weiterverfolgt; stattdessen gilt das Installationsskript oben.
+>
 > **Stand:** Das Archiv ist **noch nicht veröffentlicht**. Die Skripte darunter (`deploy/archiv/`) sind
 > gebaut und **lokal mit dem System-PostgreSQL als Ersatz** geprüft (siehe unten, was genau). Das
 > eigentliche, aus den Quellen übersetzte, übertragbare PostgreSQL entsteht erst in der
