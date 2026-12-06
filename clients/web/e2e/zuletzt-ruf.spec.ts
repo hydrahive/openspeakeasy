@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { person, signUp } from "./helpers";
+import { openDM, person, signUp } from "./helpers";
 import { state } from "./server";
 
 // Scheibe 6, Phase 1 (Plan M1 Nr. 7, Protokoll call_*): privates 1:1-Gespräch, nur Klingeln,
@@ -7,14 +7,6 @@ import { state } from "./server";
 // verdrahtet (siehe e2e/server.ts): media_join liefert media_unavailable, darum wird hier nur die
 // Steuerung geprüft, nicht der eigentliche Audiofluss (Phase 2, später).
 // Läuft nach den anderen Dateien (z < …, "ruf" nach "anwesenheit"), eigene Konten.
-
-async function openDM(p: Page, username: string): Promise<void> {
-  await p.goto(state().baseURL + "/#/");
-  await p.getByLabel("Konto suchen", { exact: true }).fill(username);
-  await p.getByRole("button", { name: "Suchen" }).click();
-  await p.getByRole("button", { name: `Direktnachricht an ${username}` }).click();
-  await expect(p.getByRole("heading", { level: 1 })).toContainText(username);
-}
 
 const callBtn = (p: Page, name: string) => p.getByRole("button", { name: `${name} anrufen` });
 const banner = (p: Page) => p.getByRole("alertdialog", { name: "Eingehender Anruf" });

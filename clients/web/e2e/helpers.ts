@@ -35,9 +35,28 @@ export async function write(page: Page, text: string): Promise<void> {
   await page.getByRole("button", { name: "Senden", exact: true }).click();
 }
 
+/** Raum anlegen: Knopf „+“ neben der Kategorie „Räume“ öffnet den Dialog (Vorschau-Stil). */
 export async function createRoom(page: Page, name: string, visibility: "community" | "private"): Promise<void> {
+  await page.getByRole("button", { name: "Raum anlegen" }).click();
   await page.getByLabel("Raumname").fill(name);
   await page.getByLabel("Sichtbarkeit").selectOption(visibility);
-  await page.getByRole("button", { name: "Raum anlegen" }).click();
+  await page.getByRole("button", { name: "Raum anlegen" }).last().click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+}
+
+/** Öffnet das Konto-Menü (Zahnrad in der Nutzerleiste), das Geräte/Einladungen/Passwort/Abmelden trägt. */
+export async function openAccountMenu(page: Page) {
+  await page.getByRole("button", { name: "Konto-Menü" }).click();
+  return page.getByRole("navigation", { name: "Hauptmenü" });
+}
+
+/** Öffnet die Direktnachricht an `username` über die Suche hinter „+“ bei „Direktnachrichten“. Navigiert
+ * zur Startseite dieses Tabs, falls er noch keine Seite geladen hat (neuer Tab eines Kontexts). */
+export async function openDM(page: Page, username: string, display: string = username): Promise<void> {
+  if (page.url() === "about:blank") await page.goto(state().baseURL + "/#/");
+  await page.getByRole("button", { name: "Direktnachricht beginnen" }).click();
+  await page.getByLabel("Konto suchen", { exact: true }).fill(username);
+  await page.getByRole("button", { name: "Suchen" }).click();
+  await page.getByRole("button", { name: `Direktnachricht an ${display}` }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(display);
 }

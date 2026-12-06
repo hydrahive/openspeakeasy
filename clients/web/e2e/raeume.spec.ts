@@ -123,7 +123,8 @@ test.describe.serial("Räume und Nachrichten im echten Browser", () => {
 
   test("Mitglieder legen keine Räume an; ungültige Raumnamen zeigen eine Meldung", async ({ browser }) => {
     const m = await person(browser, "member", "mona");
-    await expect(m.getByRole("form", { name: "Raum anlegen" })).toHaveCount(0);
+    // Mitglieder sehen den „+“-Knopf neben der Kategorie „Räume“ nicht (nur Besitzer dürfen Räume anlegen).
+    await expect(m.getByRole("button", { name: "Raum anlegen" })).toHaveCount(0);
     const res = await m.request.post(`${state().baseURL}/api/v1/rooms`, {
       data: { name: "Schwarzmarkt", visibility: "community" },
       headers: { Origin: state().baseURL },
@@ -131,8 +132,9 @@ test.describe.serial("Räume und Nachrichten im echten Browser", () => {
     expect(res.status()).toBe(403);
 
     const o = await person(browser, "owner", "otto");
-    await o.getByLabel("Raumname").fill("   ");
     await o.getByRole("button", { name: "Raum anlegen" }).click();
+    await o.getByLabel("Raumname").fill("   ");
+    await o.getByRole("button", { name: "Raum anlegen" }).last().click();
     await expect(o.getByRole("alert")).toContainText("Raumname muss 1 bis 64 Zeichen");
   });
 

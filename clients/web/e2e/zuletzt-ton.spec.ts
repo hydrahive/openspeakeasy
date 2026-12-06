@@ -1,21 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signUp } from "./helpers";
-import { state } from "./server";
+import { openDM, signUp } from "./helpers";
 
 // Scheibe 6, Phase 2: Echtes Gespräch zwischen zwei Browsern über den Medienserver. Chromium liefert ein
 // simuliertes Mikrofon (Testton, playwright.config.ts). Geprüft wird nicht die Anzeige, sondern, dass beim
 // Gegenüber wirklich Audiodaten ankommen (WebRTC-Statistik: empfangene Bytes steigen).
 // Grenze: beide Browser laufen auf demselben Rechner (Loopback). Das belegt den Weg über den Medienserver, aber
 // weder getrennte Netze noch Firewalls (Plan E2 Schritt 1–5 verlangen echte getrennte Netze).
-
-async function openDM(p: Page, username: string): Promise<void> {
-  await p.goto(state().baseURL + "/#/");
-  await p.getByLabel("Konto suchen", { exact: true }).fill(username);
-  await p.getByRole("button", { name: "Suchen" }).click();
-  await p.getByRole("button", { name: `Direktnachricht an ${username}` }).click();
-  // Erst weitermachen, wenn die Unterhaltung offen ist (sonst wird der Anrufen-Knopf noch neu gezeichnet).
-  await expect(p.getByRole("heading", { name: username, level: 1 })).toBeVisible();
-}
 
 const bar = (p: Page) => p.getByRole("region", { name: "Anrufleiste" });
 
@@ -69,9 +59,10 @@ test.describe.serial("Gespräch mit Ton im echten Browser", () => {
     await expect(bar(a)).toContainText("Verbunden", { timeout: 15_000 });
     await expect(bar(b)).toContainText("Verbunden", { timeout: 15_000 });
 
-    // T14: Der Hinweis „nicht Ende-zu-Ende verschlüsselt“ steht auch während des Gesprächs sichtbar auf beiden Seiten.
+    // T14: Der Hinweis „nicht Ende-zu-Ende verschlüsselt“ steht auch während des Gesprächs sichtbar auf beiden
+    // Seiten (im Hauptbereich über der Eingabe, wie in der Vorschau `div.hint`, nicht mehr in einer Fußzeile).
     for (const p of [a, b]) {
-      await expect(p.getByRole("contentinfo").getByText(/Nicht Ende-zu-Ende verschlüsselt/)).toBeVisible();
+      await expect(p.getByText(/Nicht Ende-zu-Ende verschlüsselt/)).toBeVisible();
     }
 
     console.log(`Aufbau: „Verbunden“ nach ${((Date.now() - tAnnahme) / 1000).toFixed(2)} s nach „Annehmen“ (Plan T10: unter 3 s)`);

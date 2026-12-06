@@ -1,19 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { person, signUp } from "./helpers";
+import { openAccountMenu, openDM, person, signUp } from "./helpers";
 import { state } from "./server";
 
 // Scheibe 5 (ADR 0008), Test T9 aus dem Plan: Hartes Schließen des Tabs, Status „offline“ bei anderen nach
 // höchstens 15 Sekunden. Läuft nach den anderen Dateien (z < …), eigene Konten.
 
 const dot = (p: Page, name: string) => p.getByRole("list", { name: "Direktnachrichten" }).getByRole("listitem").filter({ hasText: name }).getByRole("img");
-
-async function openDM(p: Page, username: string) {
-  await p.goto(state().baseURL + "/#/");
-  await p.getByLabel("Konto suchen", { exact: true }).fill(username);
-  await p.getByRole("button", { name: "Suchen" }).click();
-  await p.getByRole("button", { name: `Direktnachricht an ${username}` }).click();
-  await expect(p.getByRole("heading", { level: 1 })).toContainText(username);
-}
 
 test.describe.serial("Anwesenheit im echten Browser", () => {
   test("T9: A sieht B online, B schließt den Tab hart, A sieht B nach höchstens 15 s offline; B kommt zurück", async ({ browser }) => {
@@ -40,7 +32,7 @@ test.describe.serial("Anwesenheit im echten Browser", () => {
     // Anmeldung wäre hier falsch: Die Login-Sperre aus konten.spec.ts gilt für die gemeinsame Test-Adresse.
     const b2 = await (await browser.newContext({ storageState: saved })).newPage();
     await b2.goto(state().baseURL + "/#/");
-    await expect(b2.getByRole("link", { name: "Geräte" })).toBeVisible();
+    await expect((await openAccountMenu(b2)).getByRole("link", { name: "Geräte" })).toBeVisible();
     await expect(dot(a, "mepr1")).toHaveAttribute("aria-label", "online", { timeout: 5_000 });
   });
 
@@ -52,7 +44,7 @@ test.describe.serial("Anwesenheit im echten Browser", () => {
     await openDM(b1, "owpr2");
     const b2 = await ctxB.newPage();
     await b2.goto(state().baseURL + "/#/");
-    await expect(b2.getByRole("link", { name: "Geräte" })).toBeVisible();
+    await expect((await openAccountMenu(b2)).getByRole("link", { name: "Geräte" })).toBeVisible();
 
     await a.goto(state().baseURL + "/#/");
     await expect(dot(a, "mepr2")).toHaveAttribute("aria-label", "online", { timeout: 5_000 });

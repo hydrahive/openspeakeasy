@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openAccountMenu } from "./helpers";
 import { state } from "./server";
 
 const PW = "korrektes pferd batterie";
@@ -33,7 +34,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     expect(page.url()).not.toContain(token);
     await page.goto(s.baseURL + "/");
     await expect(page.getByText(/Nicht Ende-zu-Ende verschlüsselt/)).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Einladungen" })).toBeVisible();
+    await expect((await openAccountMenu(page)).getByRole("link", { name: "Einladungen" })).toBeVisible();
     // Das Cookie ist nicht aus JavaScript lesbar
     expect(await page.evaluate(() => document.cookie)).toBe("");
   });
@@ -42,8 +43,8 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     const s = state();
     await register(page, s.ownerLink, "zweiter", "Zweiter");
     await expect(page.getByRole("alert")).toContainText("abgelaufen, schon verbraucht oder zurückgezogen");
-    // Kein Konto entstanden: weiter auf der Registrierungsseite, nicht angemeldet, kein Hauptmenü
-    await expect(page.getByRole("navigation", { name: "Hauptmenü" })).toHaveCount(0);
+    // Kein Konto entstanden: weiter auf der Registrierungsseite, nicht angemeldet, kein Konto-Menü
+    await expect(page.getByRole("button", { name: "Konto-Menü" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Konto anlegen" })).toBeVisible();
     const me = await page.request.get(state().baseURL + "/api/v1/me");
     expect(me.status()).toBe(401);
@@ -55,7 +56,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     await page.getByLabel("Benutzername").fill("chef");
     await page.getByLabel("Passwort").fill(PW);
     await page.getByRole("button", { name: "Anmelden" }).click();
-    await page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Einladungen" }).click();
+    await (await openAccountMenu(page)).getByRole("link", { name: "Einladungen" }).click();
     await page.getByLabel("Notiz (nur für dich)").fill("für Anna");
     await page.getByRole("button", { name: "Einladung erstellen" }).click();
     const box = page.getByLabel("Einladungslink");
@@ -120,7 +121,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     };
     const a = await mk();
     const b = await mk();
-    await a.p.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Geräte" }).click();
+    await (await openAccountMenu(a.p)).getByRole("link", { name: "Geräte" }).click();
     await expect(a.p.getByText("dieses Gerät")).toBeVisible();
     // nur in der Geräteliste, nicht der Menü-Knopf "Abmelden" (der meldet das eigene Gerät ab)
     const buttons = a.p.locator("main").getByRole("button", { name: "Abmelden", exact: true });
@@ -152,7 +153,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     const b = await login(PW);
     await expect(signedIn(b.p, "@anna2:e2e.example.org")).toBeVisible();
 
-    await a.p.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Passwort" }).click();
+    await (await openAccountMenu(a.p)).getByRole("link", { name: "Passwort" }).click();
     // falsches aktuelles Passwort: Fehler am Feld, nichts ändert sich
     await a.p.getByLabel("Aktuelles Passwort").fill("falsch-falsch-falsch");
     await a.p.getByLabel("Neues Passwort", { exact: true }).fill(NEU);
@@ -170,7 +171,8 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     await expect(b.p.getByRole("heading", { name: "Anmelden" })).toBeVisible();
     await a.p.reload();
     await expect(a.p.getByRole("heading", { name: "Passwort ändern" })).toBeVisible(); // bleibt angemeldet, bleibt auf der Seite
-    await expect(a.p.getByRole("navigation", { name: "Hauptmenü" })).toBeVisible();
+    await a.p.goto(s.baseURL + "/#/");
+    await expect(a.p.getByRole("button", { name: "Konto-Menü" })).toBeVisible();
 
     // altes Passwort geht nicht mehr, neues geht
     const alt = await login(PW);

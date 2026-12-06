@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { createRoom, log, openRoom, person, write } from "./helpers";
+import { createRoom, log, openDM, openRoom, person, write } from "./helpers";
 import { state } from "./server";
 
 // Scheibe 4 (ADR 0006): Direktnachrichten, Ungelesen-Zähler, Erwähnungen. Eigene Konten je Test, keine Anmeldung.
@@ -11,15 +11,6 @@ const go = (p: Page, hash: string) => p.goto(state().baseURL + "/" + hash);
 const roomLink = (p: Page, name: string) => p.getByRole("list", { name: "Räume" }).getByRole("listitem").filter({ hasText: name });
 const dmLink = (p: Page, name: string) => p.getByRole("list", { name: "Direktnachrichten" }).getByRole("listitem").filter({ hasText: name });
 const msgOf = (p: Page, text: string) => log(p).locator("article.msg", { hasText: text });
-
-/** Öffnet die Direktnachricht an `username` über die Suche der Startseite. */
-async function openDM(p: Page, username: string, display: string) {
-  await go(p, "#/");
-  await p.getByLabel("Konto suchen", { exact: true }).fill(username);
-  await p.getByRole("button", { name: "Suchen" }).click();
-  await p.getByRole("button", { name: `Direktnachricht an ${display}` }).click();
-  await expect(p.getByRole("heading", { level: 1 })).toContainText(display);
-}
 
 async function two(browser: Browser, tag: string) {
   const a = await person(browser, "owner", "ow" + tag);
