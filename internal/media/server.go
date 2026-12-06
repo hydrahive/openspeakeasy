@@ -144,11 +144,19 @@ type Participant struct {
 	// bereits toten Teilnehmer als lebend zeigen (verwaister Eintrag ohne onClosed, oder ein überholter
 	// Gewinner, der den tatsächlichen Sieger aus s.live verdrängt). Beide Fälle sind mit Prüferproben belegt.
 	liveDone bool
+	// inLive wird unter s.mu gesetzt, wenn Join den Teilnehmer erfolgreich in s.live einträgt. finish meldet das Ende
+	// (onClosed) NUR dann: Ein Beitritt, den Join dem Aufrufer als gescheitert meldet (ErrReplaced, weil er schon vor
+	// seinem Eintrag verdrängt oder aufgelegt wurde), darf nicht zusätzlich als „beendet“ gemeldet werden. Früher
+	// geschah genau das, und unter Last kam bei gleichzeitigen Beitritten desselben Kontos eine Endmeldung mehr als
+	// erfolgreiche Beitritte (gemessen 8 von 80 Läufen). Im Betrieb meldete ws_calls dann womöglich einen
+	// Medienverlust für ein Konto, dessen neuer Teilnehmer lebte.
+	inLive bool
 }
 
 // Join prüft das Token (Signatur, Ablauf, Rechte) und nimmt den Teilnehmer in die Sitzung auf. send bekommt alle
 // Nachrichten des Servers an den Client (Angebot, Antwort, Kandidaten). onClosed wird genau einmal gerufen,
-// wenn der Teilnehmer endet (Close, CloseSession, Verbindungsfehler). Tritt derselbe Benutzername einer Sitzung
+// wenn der Teilnehmer endet (Close, CloseSession, Verbindungsfehler), und nur für einen Teilnehmer, den Join
+// erfolgreich zurückgegeben hat; ein gescheiterter Beitritt (Fehler, ErrReplaced) meldet nie ein Ende. Tritt derselbe Benutzername einer Sitzung
 // erneut bei (Neuladen, neuer Tab), ersetzt der neue Teilnehmer den alten; dessen onClosed feuert.
 func (s *Server) Join(token string, send func(Signal), onClosed func()) (*Participant, error) {
 	c, err := VerifyToken(s.cfg.Secret, token, s.now())
@@ -190,6 +198,7 @@ func (s *Server) Join(token string, send func(Signal), onClosed func()) (*Partic
 		s.live[c.SessionID] = map[string]*Participant{}
 	}
 	s.live[c.SessionID][c.Username] = p
+	p.inLive = true
 	s.mu.Unlock()
 	return p, nil
 }
@@ -228,6 +237,7 @@ func (p *Participant) finish() {
 	p.once.Do(func() {
 		p.srv.mu.Lock()
 		p.liveDone = true
+		melden := p.inLive // nur ein von Join erfolgreich zurückgegebener Teilnehmer wird als beendet gemeldet
 		if m := p.srv.live[p.session]; m != nil && m[p.username] == p {
 			delete(m, p.username)
 			if len(m) == 0 {
@@ -235,7 +245,7 @@ func (p *Participant) finish() {
 			}
 		}
 		p.srv.mu.Unlock()
-		if p.onClosed != nil {
+		if melden && p.onClosed != nil {
 			p.onClosed()
 		}
 	})

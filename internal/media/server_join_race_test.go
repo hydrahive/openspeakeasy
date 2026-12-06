@@ -31,6 +31,10 @@ func TestJoinRaceWithCloseSessionLeavesNoOrphanInLive(t *testing.T) {
 	if rest != 0 {
 		t.Fatalf("s.live darf nach dem Rennen keinen Eintrag für die aufgelegte Sitzung behalten, war %d", rest)
 	}
+	if p == nil && gemeldet.Load() != 0 {
+		// Ein gescheiterter Beitritt (Fehler statt Teilnehmer) darf kein Ende melden (Vertrag von Server.Join).
+		t.Fatalf("gescheiterter Beitritt (err=%v) darf kein Ende melden: %d", err, gemeldet.Load())
+	}
 	if p != nil {
 		// Ein zurückgegebenes p MUSS trotzdem als beendet gemeldet sein (sonst dächte der Aufrufer, es lebe).
 		time.Sleep(100 * time.Millisecond)
@@ -85,8 +89,11 @@ func TestJoinRaceOvertakingSameAccountNeverLeavesLiveOnTheLoser(t *testing.T) {
 
 	srv.CloseSession("s")
 	time.Sleep(300 * time.Millisecond)
-	if aEnde.Load() != 1 {
-		t.Fatalf("A muss als beendet gemeldet sein (beim Verdrängen): %d", aEnde.Load())
+	// A hat Join als gescheitert erlebt (ErrReplaced). Ein gescheiterter Beitritt meldet KEIN Ende: Sonst gäbe es
+	// eine Endmeldung mehr als erfolgreiche Beitritte (der Widerspruch zu TestConcurrentJoins…, der unter Last
+	// in 8 von 80 Läufen auftrat). Bis 4736bf5 verlangte dieser Test hier fälschlich aEnde == 1.
+	if aEnde.Load() != 0 {
+		t.Fatalf("A ist gescheitert (ErrReplaced) und darf nicht als beendet gemeldet werden: %d", aEnde.Load())
 	}
 	if bEnde.Load() != 1 {
 		t.Fatalf("B MUSS beim CloseSession als beendet gemeldet werden: %d (das ist der Kern von N3)", bEnde.Load())
