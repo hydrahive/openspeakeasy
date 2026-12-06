@@ -98,6 +98,9 @@ type unreadJSON struct {
 // anpingt. Eine Variable nur, damit Tests ihn verkürzen können.
 var wsTick = 7 * time.Second
 
+// wsSessionCheckEvery ist der kürzeste Abstand der Sitzungsprüfung bei Weckrufen (Variable nur für Tests).
+var wsSessionCheckEvery = time.Second
+
 // wsConns zählt offene Verbindungen je Konto.
 type wsConns struct {
 	mu sync.Mutex
@@ -487,14 +490,26 @@ func (w *wsConn) send(in wsIn) {
 func (w *wsConn) pump(wake <-chan struct{}, pres <-chan struct{}) {
 	tick := time.NewTicker(wsTick)
 	defer tick.Stop()
+	letztePruefung := time.Now()
 	for {
 		select {
 		case <-w.ctx.Done():
 			return
 		case <-wake:
+			// Eine abgemeldete oder gesperrte Sitzung darf nicht bis zum nächsten Takt weiter Ereignisse bekommen
+			// (Prüfbericht W1). Die Prüfung kostet eine Datenbankabfrage, daher höchstens einmal je Sekunde.
+			if time.Since(letztePruefung) >= wsSessionCheckEvery {
+				letztePruefung = time.Now()
+				if !w.sessionAlive() {
+					_ = w.c.Close(websocket.StatusPolicyViolation, "Sitzung beendet")
+					w.cancel()
+					return
+				}
+			}
 		case <-pres:
 		case <-w.kick:
 		case <-tick.C:
+			letztePruefung = time.Now()
 			if !w.sessionAlive() {
 				_ = w.c.Close(websocket.StatusPolicyViolation, "Sitzung beendet")
 				w.cancel()

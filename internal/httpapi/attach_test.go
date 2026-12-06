@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -438,5 +441,57 @@ func TestFileFetchNeedsHTTPSInHostMode(t *testing.T) {
 	r := e.at("GET", "/api/v1/files/AAAAAAAAAAAAAAAAAAAAAA?t=1.2.3", "192.0.2.10", nil)
 	if r.Code != 400 || r.errCode() != "insecure_transport" {
 		t.Errorf("Abruf über http: %d %s", r.Code, r.Body)
+	}
+}
+
+// Prüfbericht A1: Die Grenze für ungesendete Uploads gilt auch bei gleichzeitigen Anfragen. Früher las der Server den
+// Zähler, bevor er die Datei speicherte: 100 gleichzeitige Uploads wurden alle angenommen (Grenze 20).
+func TestPendingUploadLimitHoldsUnderParallelUploads(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	room := e.createRoom(owner, "Allgemein", "community")
+	const n = 60
+	var wg sync.WaitGroup
+	var ok, refused atomic.Int32
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			r := e.upload(owner, room, "f"+itoa(i)+".bin", bytes.Repeat([]byte{byte(i + 1)}, 1<<20))
+			switch {
+			case r.Code == 201:
+				ok.Add(1)
+			case r.errCode() == "too_many_pending":
+				refused.Add(1)
+			default:
+				t.Errorf("unerwartet: %d %s", r.Code, r.Body)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if ok.Load() != int32(rooms.MaxPendingUploads) {
+		t.Errorf("angenommen: %d, erwartet genau %d (abgewiesen: %d)", ok.Load(), rooms.MaxPendingUploads, refused.Load())
+	}
+	// Auch die Dateien auf der Platte entsprechen der Grenze: Abgewiesene hinterlassen nichts.
+	var inDB int
+	if err := e.db.Pool.QueryRow(context.Background(), "SELECT count(*) FROM attachments").Scan(&inDB); err != nil {
+		t.Fatal(err)
+	}
+	if inDB != rooms.MaxPendingUploads {
+		t.Errorf("in der Datenbank %d Anhänge, erwartet %d", inDB, rooms.MaxPendingUploads)
+	}
+	// Ein Fehlschlag gibt seinen Platz zurück: Nach einem zu großen Upload bleibt der Zähler unverändert.
+	e2 := newEnv(t)
+	o2 := e2.account(accounts.RoleOwner, "chef")
+	r2 := e2.createRoom(o2, "Allgemein", "community")
+	for i := 0; i < 25; i++ {
+		if r := e2.upload(o2, r2, "gross.bin", make([]byte, 25*1024*1024+1)); r.Code != 413 {
+			t.Fatalf("zu groß: %d", r.Code)
+		}
+	}
+	for i := 0; i < rooms.MaxPendingUploads; i++ {
+		if r := e2.upload(o2, r2, "x"+itoa(i), []byte("x")); r.Code != 201 {
+			t.Fatalf("Platz nach Fehlschlägen nicht zurückgegeben (Upload %d): %d %s", i, r.Code, r.Body)
+		}
 	}
 }

@@ -179,12 +179,40 @@ func (s *Server) secureHeaders(next http.Handler) http.Handler {
 		if s.secure(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
+		// Lese-Frist für den Rumpf (Prüfbericht A4): Ohne sie hält jede Anfrage, deren Rumpf nur tröpfelt, eine Verbindung
+		// beliebig lange offen (ReadHeaderTimeout gilt nur für den Kopf). Normale Anfragen haben höchstens 16 KiB; Uploads
+		// brauchen mehr Zeit (25 MiB über eine langsame Leitung). Die Echtzeit-Verbindung bekommt keine Frist, sie lebt
+		// lange und prüft sich selbst mit Ping. (Gemessen: Auch mit Frist würde sie nicht getrennt, denn die
+		// WebSocket-Bibliothek übernimmt die Verbindung und setzt die Fristen zurück. Die Ausnahme ist also Vorsicht,
+		// kein nötiger Schutz, und ein Test dafür würde nichts beweisen.)
+		if frist := readDeadline(r); frist > 0 {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(frist))
+		}
 		// Programmschnittstellen nie zwischenspeichern; die Oberfläche setzt ihre eigenen Regeln.
 		if !strings.HasPrefix(r.URL.Path, "/assets/") && r.URL.Path != "/" && !strings.HasSuffix(r.URL.Path, ".html") {
 			h.Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Lese-Fristen je Art der Anfrage (Variablen nur, damit ein Test sie verkürzen kann).
+var (
+	readTimeoutAPI    = 30 * time.Second // JSON-Anfragen (höchstens 16 KiB)
+	readTimeoutUpload = 15 * time.Minute // Dateiupload (25 MiB); gilt für die ganze Übertragung, nicht je Bytes
+)
+
+// readDeadline liefert die Lese-Frist für den Rumpf dieser Anfrage; 0 heißt keine Frist.
+func readDeadline(r *http.Request) time.Duration {
+	switch {
+	case r.URL.Path == "/api/v1/ws":
+		return 0
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/rooms/") && strings.HasSuffix(r.URL.Path, "/attachments"):
+		return readTimeoutUpload
+	case r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions:
+		return 0 // kein Rumpf zu lesen
+	}
+	return readTimeoutAPI
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

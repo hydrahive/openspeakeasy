@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"shipit-connect/internal/accounts"
 	"strconv"
 	"strings"
 	"testing"
@@ -101,5 +105,82 @@ func TestOpenRejectsMalformedIDEvenIfSigned(t *testing.T) {
 		if _, err := f.svc.Open(context.Background(), id, token(f, id, owner.UserID, time.Now().Add(time.Minute))); !errors.Is(err, ErrBadLink) {
 			t.Errorf("Kennung %q: %v", id, err)
 		}
+	}
+}
+
+// Prüfbericht A1: Ein Upload, der scheitert (zu groß, leer, abgebrochen), gibt seinen Platz zurück. Sonst könnte ein
+// Konto sich mit Fehlschlägen selbst sperren oder, schlimmer, die Zählung dauerhaft verfälschen.
+func TestFailedUploadsReleaseTheirSlot(t *testing.T) {
+	f := attachFixture(t)
+	owner := f.user(accounts.RoleOwner, "chef")
+	r := f.room(owner, "community")
+	ctx := context.Background()
+	// Zu groß (ohne Längenangabe, der Dienst bricht im Strom ab), leer, und vom Leser abgebrochen.
+	for i := 0; i < MaxPendingUploads+5; i++ {
+		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "gross", io.LimitReader(zeros{}, MaxAttachmentBytes+1)); err == nil {
+			t.Fatal("zu große Datei muss abgelehnt werden")
+		}
+		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "leer", strings.NewReader("")); err == nil {
+			t.Fatal("leere Datei muss abgelehnt werden")
+		}
+		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "kaputt", io.MultiReader(strings.NewReader("anfang"), errReader{})); err == nil {
+			t.Fatal("abgebrochener Upload muss einen Fehler melden")
+		}
+	}
+	f.svc.uploadMu.Lock()
+	n := f.svc.inflight[owner.UserID]
+	f.svc.uploadMu.Unlock()
+	if n != 0 {
+		t.Fatalf("nach Fehlschlägen stehen noch %d Vormerkungen", n)
+	}
+	for i := 0; i < MaxPendingUploads; i++ {
+		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "ok", strings.NewReader("x")); err != nil {
+			t.Fatalf("Platz nach Fehlschlägen nicht zurückgegeben (Upload %d): %v", i, err)
+		}
+	}
+	if _, err := f.svc.Upload(ctx, owner, r.RoomID, "zuviel", strings.NewReader("x")); err == nil {
+		t.Fatal("der 21. Upload muss abgelehnt werden")
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("Verbindung abgebrochen") }
+
+// Prüfbericht A3: Das Aufräumen entfernt auch unfertige Dateien aus einem harten Abbruch, aber keine frischen.
+func TestCleanupOrphansAlsoSweepsOldTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	f := newFixture(t)
+	store, err := blobs.NewFS(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.SetBlobs(store)
+	sub := filepath.Join(dir, "ab")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alt, neu := filepath.Join(sub, ".tmp-alt"), filepath.Join(sub, ".tmp-neu")
+	for _, p := range []string{alt, neu} {
+		if err := os.WriteFile(p, []byte("halb"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vor := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(alt, vor, vor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CleanupOrphans(context.Background(), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(alt); err == nil {
+		t.Error("die alte unfertige Datei muss aufgeräumt sein")
+	}
+	if _, err := os.Stat(neu); err != nil {
+		t.Errorf("die frische unfertige Datei (laufender Upload) darf nicht aufgeräumt werden: %v", err)
 	}
 }

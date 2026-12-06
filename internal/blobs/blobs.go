@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -43,6 +44,9 @@ type Store interface {
 	Open(id string) (File, error)
 	Delete(id string) error
 	List() ([]Entry, error)
+	// SweepTemp entfernt unfertige Dateien (`.tmp-…`), die seit olderThan nicht mehr beschrieben wurden. Sie bleiben nur
+	// nach einem harten Abbruch (SIGKILL, Stromausfall) zurück und erscheinen in List nie (Prüfbericht A3).
+	SweepTemp(olderThan time.Duration) (int, error)
 }
 
 var idRE = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
@@ -183,4 +187,37 @@ func (f *FS) List() ([]Entry, error) {
 		}
 	}
 	return out, nil
+}
+
+// SweepTemp siehe Store. Ein laufender Upload schreibt fortlaufend und ist daher nie älter als olderThan; wähle olderThan
+// deutlich länger als der längste denkbare Upload ohne Lebenszeichen.
+func (f *FS) SweepTemp(olderThan time.Duration) (int, error) {
+	subs, err := os.ReadDir(f.dir)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	cutoff := time.Now().Add(-olderThan)
+	for _, d := range subs {
+		if !d.IsDir() {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(f.dir, d.Name()))
+		if err != nil {
+			return removed, err
+		}
+		for _, e := range files {
+			if !strings.HasPrefix(e.Name(), ".tmp-") || e.IsDir() {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil || !info.ModTime().Before(cutoff) {
+				continue
+			}
+			if os.Remove(filepath.Join(f.dir, d.Name(), e.Name())) == nil {
+				removed++
+			}
+		}
+	}
+	return removed, nil
 }

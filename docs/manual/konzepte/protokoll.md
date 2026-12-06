@@ -211,7 +211,7 @@ Die **Lesemarke** setzt `PUT /api/v1/rooms/{room}/read` mit `{"seq": N}`. Sie **
 
 Eine Datei wird in zwei Schritten gesendet ([ADR 0009](../../adr/0009-anhaenge.md)): `POST /api/v1/rooms/{room}/attachments?name=…` mit der Datei als rohem Rumpf liefert `id`, `name`, `size` und `type`; diese vier Angaben stehen danach in `content.attachments` der Nachricht. Beim Senden prüft der Server, dass jeder Anhang vom Absender stammt, zu **diesem** Raum gehört, noch frei ist und in Name, Größe und Typ stimmt; sonst scheitert die Nachricht mit 409 (`attachment_unavailable` oder `attachment_mismatch`) und nichts bleibt halb verknüpft.
 
-- **Grenzen:** 25 MiB (26 214 400 Bytes) je Datei, 413 darüber (auch ohne Längenangabe der Anfrage); leere Datei 400; höchstens 10 Anhänge je Nachricht; höchstens 20 noch nicht gesendete Uploads je Konto (429).
+- **Grenzen:** 25 MiB (26 214 400 Bytes) je Datei, 413 darüber (auch ohne Längenangabe der Anfrage); leere Datei 400; höchstens 10 Anhänge je Nachricht; höchstens 20 noch nicht gesendete Uploads je Konto (429), auch bei gleichzeitigen Uploads.
 - **Typ:** wird aus den ersten Bytes erkannt, nicht aus Angaben des Clients. Nur PNG, JPEG, GIF und WebP werden angezeigt, alles andere ist Download.
 - **Name:** ohne Pfad (auch Windows-Pfade), ohne Steuer- und Umkehrzeichen, höchstens 200 Zeichen.
 - **Link:** `GET /api/v1/attachments/{id}/link` (Leserecht im Raum nötig) liefert einen **Pfad**, der **5 Minuten** gilt. Er trägt eine Signatur über Datei, Konto und Frist; keine dieser drei Angaben lässt sich austauschen.

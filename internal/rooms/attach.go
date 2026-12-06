@@ -124,13 +124,27 @@ func (s *Service) Upload(ctx context.Context, a Actor, roomID, name string, body
 	if d := rights.Can(a.subject(), rights.AttachmentUpload, resource(r, member)); !d.Allowed {
 		return Attachment{}, ErrForbidden{d.Reason}
 	}
-	var pending int
-	if err := s.db.Pool.QueryRow(ctx, `SELECT count(*) FROM attachments WHERE uploader_id = $1 AND event_seq IS NULL`, a.UserID).Scan(&pending); err != nil {
+	// Platz vormerken, BEVOR die Datei gespeichert wird: Zählen und Vormerken geschehen unter einer Sperre, und der
+	// Eintrag der Zeile später ebenfalls. So sehen gleichzeitige Uploads einen stimmigen Stand (Prüfbericht A1).
+	if err := s.reserveUpload(ctx, a.UserID); err != nil {
 		return Attachment{}, err
 	}
-	if pending >= MaxPendingUploads {
-		return Attachment{}, ErrInput{"file", "too_many_pending", fmt.Sprintf("Du hast schon %d Dateien hochgeladen, die noch an keiner Nachricht hängen. Sende zuerst eine Nachricht oder entferne Dateien.", MaxPendingUploads)}
+	reserved := true
+	// unreserve gibt die Vormerkung zurück (genau einmal). Der Aufrufer hält s.uploadMu.
+	unreserve := func() {
+		if reserved {
+			reserved = false
+			s.inflight[a.UserID]--
+			if s.inflight[a.UserID] <= 0 {
+				delete(s.inflight, a.UserID)
+			}
+		}
 	}
+	defer func() {
+		s.uploadMu.Lock()
+		unreserve()
+		s.uploadMu.Unlock()
+	}()
 	id, err := newAttachmentID()
 	if err != nil {
 		return Attachment{}, err
@@ -147,12 +161,37 @@ func (s *Service) Upload(ctx context.Context, a Actor, roomID, name string, body
 		return Attachment{}, ErrInput{"file", "empty_file", "Die Datei ist leer."}
 	}
 	att := Attachment{ID: id, Name: cleanName(name), Size: n, Type: detectType(head), Sum: sum, Pending: true}
-	if _, err := s.db.Pool.Exec(ctx, `INSERT INTO attachments (id, room_pk, uploader_id, name, size, content_type, sha256) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		att.ID, r.pk, a.UserID, att.Name, att.Size, att.Type, att.Sum); err != nil {
+	// Eintragen und Vormerkung zurückgeben unter derselben Sperre: Zwischen beiden Schritten sieht ein Zählender die
+	// Datei weder doppelt (Zeile und Vormerkung) noch gar nicht.
+	s.uploadMu.Lock()
+	_, err = s.db.Pool.Exec(ctx, `INSERT INTO attachments (id, room_pk, uploader_id, name, size, content_type, sha256) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		att.ID, r.pk, a.UserID, att.Name, att.Size, att.Type, att.Sum)
+	unreserve()
+	s.uploadMu.Unlock()
+	if err != nil {
 		_ = s.blobs.Delete(id)
 		return Attachment{}, err
 	}
 	return att, nil
+}
+
+// reserveUpload merkt einen Upload vor, wenn das Konto unter der Grenze der ungesendeten Dateien liegt. Gezählt werden
+// die Zeilen in der Datenbank und die gerade laufenden Uploads dieses Prozesses.
+func (s *Service) reserveUpload(ctx context.Context, userID int64) error {
+	s.uploadMu.Lock()
+	defer s.uploadMu.Unlock()
+	var pending int
+	if err := s.db.Pool.QueryRow(ctx, `SELECT count(*) FROM attachments WHERE uploader_id = $1 AND event_seq IS NULL`, userID).Scan(&pending); err != nil {
+		return err
+	}
+	if pending+s.inflight[userID] >= MaxPendingUploads {
+		return ErrInput{"file", "too_many_pending", fmt.Sprintf("Du hast schon %d Dateien hochgeladen, die noch an keiner Nachricht hängen. Sende zuerst eine Nachricht oder entferne Dateien.", MaxPendingUploads)}
+	}
+	if s.inflight == nil {
+		s.inflight = map[int64]int{}
+	}
+	s.inflight[userID]++
+	return nil
 }
 
 // AttachmentRef ist, was eine Nachricht über einen Anhang enthält. Der Server prüft, dass es der Datei entspricht.
@@ -397,6 +436,10 @@ func (s *Service) CleanupOrphans(ctx context.Context, olderThan time.Duration) (
 		if err := s.blobs.Delete(id); err == nil {
 			removed++
 		}
+	}
+	// Unfertige Dateien nach hartem Abbruch (Prüfbericht A3): `.tmp-…` in den Unterordnern, die List nicht zeigt.
+	if n, err := s.blobs.SweepTemp(olderThan); err == nil {
+		removed += n
 	}
 	entries, err := s.blobs.List()
 	if err != nil {

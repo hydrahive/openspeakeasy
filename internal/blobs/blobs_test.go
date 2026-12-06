@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const id1 = "AAAAAAAAAAAAAAAAAAAAAA"
@@ -145,5 +146,51 @@ func TestCancelledContextStopsAndLeavesNothing(t *testing.T) {
 	}
 	if _, err := s.Open(id1); !errors.Is(err, ErrNotFound) {
 		t.Error("nach Abbruch darf nichts da sein")
+	}
+}
+
+// Prüfbericht A3: Nach einem harten Abbruch bleibt eine unfertige Datei (.tmp-…) liegen, die List nie zeigt. SweepTemp
+// räumt sie weg, aber nur, wenn sie alt ist: Ein laufender Upload schreibt fortlaufend und darf nicht getroffen werden.
+func TestSweepTempRemovesOnlyOldUnfinishedFiles(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewFS(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "AAAAAAAAAAAAAAAAAAAAAA"
+	if _, _, _, err := st.Put(context.Background(), id, strings.NewReader("fertig"), 100); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, id[:2])
+	alt := filepath.Join(sub, ".tmp-alt")
+	neu := filepath.Join(sub, ".tmp-neu")
+	fremd := filepath.Join(sub, "notiz.txt")
+	for _, p := range []string{alt, neu, fremd} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vorStunden := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(alt, vorStunden, vorStunden); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(fremd, vorStunden, vorStunden); err != nil {
+		t.Fatal(err)
+	}
+	n, err := st.SweepTemp(time.Hour)
+	if err != nil || n != 1 {
+		t.Fatalf("erwartet genau 1 entfernte Datei: n=%d err=%v", n, err)
+	}
+	if _, err := os.Stat(alt); err == nil {
+		t.Error("die alte unfertige Datei muss entfernt sein")
+	}
+	for name, p := range map[string]string{"frische unfertige Datei": neu, "fremde Datei": fremd, "fertige Datei": filepath.Join(sub, id)} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s darf nicht entfernt werden: %v", name, err)
+		}
+	}
+	// Ein laufender Upload (Put) ist nie betroffen, auch mit sehr kurzer Frist, solange er gerade schreibt.
+	if n, _ := st.SweepTemp(0); n < 1 {
+		t.Error("mit Frist 0 gilt alles Unfertige als alt")
 	}
 }

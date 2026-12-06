@@ -104,6 +104,11 @@ type Service struct {
 	hub    *Hub
 	blobs  blobs.Store // Speicher für Anhänge (ADR 0009); leer = Anhänge aus
 	clock  func() time.Time
+
+	// Uploads, die gerade laufen (Datei wird gespeichert, Zeile noch nicht eingetragen), je Konto. Sie zählen zur Grenze
+	// MaxPendingUploads, sonst sähen gleichzeitige Uploads alle denselben Zählerstand (Prüfbericht A1).
+	uploadMu sync.Mutex
+	inflight map[int64]int
 }
 
 func (s *Service) now() time.Time {

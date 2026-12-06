@@ -633,3 +633,44 @@ func TestWSSubscriptionLimit(t *testing.T) {
 		t.Errorf("nach Abmelden: %v", m)
 	}
 }
+
+// Prüfbericht W1: Eine abgemeldete Sitzung bekommt keine Ereignisse mehr, auch wenn der Takt (7 s) noch lange nicht
+// abgelaufen ist. Früher prüfte nur der Takt die Sitzung; bis dahin lieferte jeder Weckruf weiter Ereignisse aus.
+func TestWSLoggedOutSessionGetsNoMoreEventsOnWake(t *testing.T) {
+	old, oldCheck := wsTick, wsSessionCheckEvery
+	wsTick = time.Hour // der Takt kann hier nichts bewirken: Es muss der Weckruf sein
+	wsSessionCheckEvery = 0
+	t.Cleanup(func() { wsTick, wsSessionCheckEvery = old, oldCheck })
+
+	e := newWSEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	other := e.account(accounts.RoleOwner, "chef2")
+	room := e.createRoom(owner, "Allgemein", "community")
+	idle := e.open(other) // ein öffentlicher Raum: Alle Konten lesen mit
+	idle.send(map[string]any{"type": "subscribe", "id": "s", "room_id": room, "since": 0})
+	idle.until("synced", 2*time.Second)
+
+	if r := e.do("POST", "/api/v1/logout", nil, other); r.Code != 204 {
+		t.Fatalf("Abmelden: %d", r.Code)
+	}
+	// Ein anderes Konto schreibt: Das weckt alle Verbindungen. Die abgemeldete darf die Nachricht nicht mehr erhalten.
+	if r := e.send(owner, room, "geheim nach dem Abmelden", "t-w1"); r.Code != 200 && r.Code != 201 {
+		t.Fatalf("senden: %d %s", r.Code, r.Body)
+	}
+	// Alles lesen, bis der Server die Verbindung schließt: Darunter darf kein Ereignis sein.
+	deadline := time.Now().Add(3 * time.Second)
+	geschlossen := false
+	for time.Now().Before(deadline) {
+		m, err := idle.tryNext(time.Until(deadline))
+		if err != nil {
+			geschlossen = websocket.CloseStatus(err) != -1
+			break
+		}
+		if m["type"] == "event" {
+			t.Errorf("abgemeldete Sitzung hat nach dem Abmelden noch ein Ereignis erhalten: %v", m)
+		}
+	}
+	if !geschlossen {
+		t.Error("die Verbindung der abgemeldeten Sitzung muss vom Server geschlossen werden")
+	}
+}
