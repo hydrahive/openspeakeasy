@@ -17,6 +17,11 @@ mehreren Servern, mit je einem eigenen Konto (M7 bleibt). Daraus folgt:
 - **Direktnachrichten** bleiben auf einem Server zwischen zwei Konten dieses Servers. Neu: Der Client zeigt einen
   **gemeinsamen Posteingang** mit Direktnachrichten, Zählern und Erwähnungen aller Server, auf denen man ein Konto
   hat (Teil von M7). Der Servername bleibt dabei immer sichtbar (`@anna:a` ≠ `@anna:b`).
+- **Kontakte über alle Server (Entscheidung 15:35):** Der Client führt eine **Kontaktliste über alle Server**, auf
+  denen man ein Konto hat, und wählt für eine Direktnachricht automatisch einen gemeinsamen Server (Teil von M7).
+  Haben zwei Menschen **keinen** gemeinsamen Server, tritt einer dem Server des anderen bei (wie bei Discord).
+  **Zustellung von Direktnachrichten zwischen Servern** (eine eng begrenzte Ausnahme nur für DMs) wird **eingeplant**
+  als eigener späterer Schritt **M10** (Abschnitt 3.8); Räume, Sprache und alles andere bleiben getrennt.
 - Der Test **E4** (Abgleich zweier Server) entfällt ersatzlos, weil es keinen Server-zu-Server-Abgleich mehr gibt.
 - Neuer Abschnitt **„Erweiterungsmodule"** (Abschnitt 3.9): Communitys bauen eigene Erweiterungen ohne Änderung am
   Core. Eingeordnet nach M4 (Webhooks, Agenten-API), Größe **offen**.
@@ -132,9 +137,10 @@ Begründung für LiveKit schon in Version 1:
 | **M4** | Bildschirmfreigabe, Markierungen, Thread-zu-Sprachraum, „gelöst", Git-Verweise, Suche, Moderation, Bots | Web |
 | **M5** | Gemeinsamer Editor (Yjs) mit Cursorn | Web |
 | **M6** | Desktop-Client (Electron) und Fernhilfe-Helfer | Windows, Linux, macOS |
-| **M7** | Mehrere Serverkonten in einem Client | Web und Desktop |
+| **M7** | Mehrere Serverkonten in einem Client, gemeinsamer Posteingang, Kontaktliste über alle Server | Web und Desktop |
 | **M8** | Serververzeichnis (Telefonbuch): Server entdecken und auswählen | Server |
 | **M9** | Eigene Daten exportieren, Sicherung/Wiederherstellung des eigenen Servers, mobile Clients | alle |
+| **M10** | Direktnachrichten zwischen Servern (nur DMs, eng begrenzt, ADR 0013 Ausnahme) **[EINGEPLANT, Umfang offen]** | Server |
 
 Der Stand bedeutet: **K** = Kernziel (aus deinem Auftrag), **A** = Vorschlag für den Ausbau, **O** = offene Entscheidung.
 
@@ -264,6 +270,7 @@ Servergrenzen. Der Client verbindet sich mit mehreren Servern, auf jedem mit ein
 | Fähigkeit | Nutzen | Stand | Abhängigkeiten | Stufe | Abnahmetest |
 |---|---|---|---|---|---|
 | Mehrere Serverkonten im Client | Zwei Communities, ein Fenster | K | Pro Server ein Konto und eine Sitzung; Serverliste ist Nutzerdaten, kein Build-Inhalt (5.8) | M7 | Siehe 3.2. Server 1 fällt aus, Server 2 arbeitet weiter. |
+| Kontaktliste über alle Server | Freunde einmal sehen, mit Status, egal auf welchem Server; nicht suchen müssen, wo jemand ist | K | Mehrere Serverkonten (M7). Der Client führt die Kontakte zusammen, die auf mehreren eigenen Servern vorkommen, nur auf ausdrücklichen Wunsch des Nutzers (gleicher Name heißt nicht gleicher Mensch). „Nachricht senden“ wählt automatisch einen gemeinsamen Server | M7 | Konten auf Server 1 und 8, Freund Max nur auf Server 8. Die Ansicht von Server 1 ist offen. Max erscheint in der Kontaktliste mit Status; eine Nachricht an ihn geht ohne Serverwechsel über Server 8 und kommt an. |
 | Gemeinsamer Posteingang für Direktnachrichten | Alle DMs, Zähler und Erwähnungen aller eigenen Konten an einer Stelle sehen | K | Mehrere Serverkonten (M7); Servername bleibt je Eintrag sichtbar, da `@anna:a` ≠ `@anna:b` | M7 | Konten auf Server A und B, je eine ungelesene DM. Der Posteingang zeigt beide mit Servername und Gesamtzähler. |
 | Serververzeichnis (Telefonbuch) | Server zum Beitreten finden und auswählen, wie bei Discord „Server entdecken" | K, Variante **[OFFEN]** | Signiertes Selbstzeugnis je Server, abonnierbare Serverlisten (siehe Vorschlag unten) | M8 | Siehe Abschnitt 7.2, neues Abnahmekriterium für M8. |
 | Eigene Daten exportieren | Nutzer nimmt seine Daten mit | O | Exportformat (Abschnitt 9, O7) | M9 | Export enthält eigene Nachrichten, Konto- und Profildaten als Datei. Ein neuer Server übernimmt nichts automatisch. |
@@ -294,6 +301,30 @@ Servergrenzen. Der Client verbindet sich mit mehreren Servern, auf jedem mit ein
   (falsche Signatur) wird abgewiesen. Beitritt zu A aus dem Verzeichnis führt zum normalen Einladungs- oder
   Registrierungsweg von A; zwischen A und der Liste fließen keine Nutzerdaten.
 - **Größe:** klein bis mittel, genaue Schätzung erst nach Klärung der Variante.
+
+## Eingeplant: M10 „Direktnachrichten zwischen Servern“ **[EINGEPLANT, Umfang und Zeitpunkt offen]**
+
+Entscheidung des Auftraggebers (2026-12-06, 15:35): „zu start reicht a, aber b auf jeden fall in die planung mit
+einbeziehen“. Zum Start gilt: Ohne gemeinsamen Server tritt einer dem Server des anderen bei. Später soll eine
+Direktnachricht auch dann ankommen, wenn beide **keinen** gemeinsamen Server haben.
+
+- **Eng begrenzt:** Nur Direktnachrichten zwischen zwei Menschen (später ggf. Anwesenheit des Gegenübers). **Keine**
+  gemeinsamen Räume, **keine** Sprache, **keine** Kopien von Räumen zwischen Servern. ADR 0013 gilt sonst weiter.
+- **Wie (Vorschlag, nicht entschieden):** Server 8 stellt die Nachricht direkt bei Server 1 zu. Die Server weisen
+  sich mit ihrem Serverschlüssel aus (signierte Anfragen, Schlüssel über `/.well-known/shipit/server`). Der Server
+  des Empfängers speichert die Unterhaltung; Antworten gehen den umgekehrten Weg.
+- **Schutz:** Der Betreiber schaltet es ein oder aus und kann Server sperren. Der Empfänger entscheidet, ob er
+  Nachrichten von Fremden anderer Server annimmt (Voreinstellung: nur von Kontakten oder als „Anfrage“). Drosselung
+  je fremdem Server. Ohne Zustimmung des Empfängers fließen keine Daten.
+- **Vorarbeit, die schon da ist oder nichts kostet:** Kennungen enthalten den Servernamen (N1), Ereignisse sind
+  signiert (ADR 0004), jeder Server hat einen eigenen Schlüssel. Neue Funktionen bauen wir so, dass eine
+  Direktnachricht eine eigene Einheit bleibt (Grundlage dafür, sie später zuzustellen).
+- **Abnahme (Vorschlag):** Konto A nur auf Server 1, Konto B nur auf Server 8, beide Server haben die Funktion
+  eingeschaltet. B schreibt A; A erhält eine Anfrage, nimmt an, antwortet; beide sehen die Unterhaltung. Server 1
+  sperrt Server 8: weitere Nachrichten werden abgewiesen. Ein gefälschter Absender (falsche Signatur) wird
+  abgewiesen. Räume von Server 8 bleiben für A unsichtbar.
+- **Größe:** offen; kleiner als die frühere Föderation, aber mit eigenem Aufwand (Serverschlüssel, Zustellung,
+  Wiederholung bei Ausfall, Spamschutz).
 
 ### 3.9 Erweiterungsmodule **[ENTSCHIEDEN: Weg A zuerst, Stufe 3 nie; Details siehe [ADR 0014](../adr/0014-erweiterungsmodule.md)]**
 
@@ -951,9 +982,10 @@ Jeder Meilenstein ist einzeln abnehmbar und lieferbar. Zeitangaben sind grobe Sc
 | M4 | Bildschirmfreigabe, Markierung, Thread→Sprachraum, „gelöst", Git-Verweise, Suche, Moderation, Bots, Webhooks | 8–10 Wochen | Support-Fluss Schritte 1–4 und 6–7 aus 3.5 |
 | M5 | Gemeinsamer Editor (Yjs) mit Cursorn, Momentaufnahmen | 4–6 Wochen | Test 3.5 „Editor" plus Zugriffstest ohne Recht |
 | M6 | Desktop-Client (Electron) und Fernhilfe-Helfer, globale Hotkeys | 10–14 Wochen | **E3** (unten) plus Wayland-/macOS-Rechtetests |
-| M7 | Mehrere Serverkonten im Client, gemeinsamer Posteingang für Direktnachrichten | 3–4 Wochen | Test 3.2 „mehrere Server" plus Ausfall eines Servers, Posteingangstest (3.8) |
+| M7 | Mehrere Serverkonten im Client, gemeinsamer Posteingang, Kontaktliste über alle Server | 4–5 Wochen | Test 3.2 „mehrere Server" plus Ausfall eines Servers, Posteingangs- und Kontakttest (3.8) |
 | M8 | Serververzeichnis (Telefonbuch), Variante **[OFFEN]** | Schätzung offen, abhängig von der Variante | **Abnahme M8 (Vorschlag, unten)** |
 | M9 | Eigene Daten exportieren, Sicherung/Wiederherstellung des eigenen Servers, Mobil (PWA, dann Capacitor) | 6–10 Wochen (ohne Kontoumzug/Server-Ausfallsicherung, die entfallen) | Exporttest, T13 (Sicherung/Wiederherstellung), Mobil-Anruftest |
+| M10 | Direktnachrichten zwischen Servern (nur DMs) **[EINGEPLANT]** | offen | Abnahme M10 (Vorschlag, 3.8) |
 | **Erweiterungsmodule** | Eigenes Programm je Modul (Weg A), Karten (Stufe 1), danach iframe-Panels (Stufe 2) | Größe **offen** | nach M4, siehe 3.9 |
 
 Reihenfolge begründet: M2 (Schlüssel) steht vor M3 (Medien), weil SFrame keine eigene Schlüsselverwaltung hat (4.11). M5 (Editor) steht vor M6 (Helfer), weil der Editor den größten Teil der Hilfefälle ohne Desktopzugriff löst. M7 steht vor M8, weil der Mehrkonten-Client die Voraussetzung ist, um im Client überhaupt mehrere Server anzuzeigen und auszuwählen.

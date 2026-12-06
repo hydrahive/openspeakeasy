@@ -51,8 +51,18 @@ mit einem eigenen Konto auf jedem Server an (M7).
 - **M9** heißt jetzt „eigene Daten exportieren" statt „Kontoumzug" und „Sicherung/Wiederherstellung des eigenen
   Servers" statt „Ausfallsicherung" (die gibt es als Sicherung/Wiederherstellung schon, siehe T13). Beides ist
   Sache eines einzelnen Servers, keine Zusammenarbeit zwischen Servern.
-- **Direktnachrichten** bleiben auf einem Server, zwischen zwei Konten dieses Servers. Eine Direktnachricht an
-  jemanden, der nur auf einem anderen Server ein Konto hat, gibt es nicht; das wäre Föderation.
+- **Direktnachrichten** bleiben auf einem Server, zwischen zwei Konten dieses Servers. Der Client führt eine
+  Kontaktliste über alle eigenen Server und wählt für eine Direktnachricht automatisch einen gemeinsamen Server (M7).
+
+## Eingeplante Ausnahme: Direktnachrichten zwischen Servern (M10)
+
+Nachtrag 2026-12-06, 15:35. Der Auftraggeber fragte, was passiert, wenn zwei Menschen keinen gemeinsamen Server
+haben. Entscheidung: „zu start reicht a, aber b auf jeden fall in die planung mit einbeziehen“.
+
+- **Zum Start (A):** Ohne gemeinsamen Server tritt einer dem Server des anderen bei.
+- **Eingeplant (B, M10):** Server dürfen sich **nur Direktnachrichten** zustellen, mit signierten Anfragen,
+  Zustimmung des Empfängers und Sperrmöglichkeit des Betreibers. Räume, Sprache und Raumkopien bleiben getrennt;
+  der Rest dieser Entscheidung gilt unverändert. Einzelheiten und Abnahme-Vorschlag: Plan, Abschnitt 3.8 (M10).
 
 ## Betroffene Stellen
 
