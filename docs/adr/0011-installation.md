@@ -1,13 +1,14 @@
 ---
-titel: "ADR 0011: Installation durch Fremde (Entwurf)"
+titel: "ADR 0011: Installation durch Fremde"
 zielgruppe: Entwickler
-stand: entwurf
+stand: aktuell
+geprüft: 2026-12-06
 seit: M1
 ---
 
 # ADR 0011: Installation durch Fremde
 
-> **Status: Entwurf** – Zwei Fragen an den Auftraggeber sind offen (Abschnitt „Offen"). Gebaut ist davon noch nichts. Der Plan (Abschnitt 8) kennt bisher nur ein „kurzes Handbuch: Einrichtung"; ein Einrichtungsassistent und ein mitgelieferter Datenbankserver sind **Erweiterungen des Plans** auf Wunsch des Auftraggebers vom 2026-12-06.
+> **Status: entschieden** (2026-12-06, 15:46). Gebaut ist davon noch nichts; die Scheiben unten werden einzeln umgesetzt. Ein Einrichtungsassistent und ein mitgelieferter Datenbankserver sind **Erweiterungen des Plans** auf Wunsch des Auftraggebers.
 
 Datum: 2026-12-06
 
@@ -21,6 +22,8 @@ Der Auftraggeber testet die Sprachverbindung aus einem zweiten, getrennten Netz 
 2. **Datenbank:** **PostgreSQL wird mitgebracht**, „alles, was für den Betrieb nötig ist". PostgreSQL bleibt Pflicht (ADR 0002); neu ist nur, dass der Server sie selbst einrichtet und betreibt, statt dass der Betreiber sie installiert. Eine fremde Datenbank über `SHIPIT_DATABASE_URL` bleibt möglich.
 3. **HTTPS:** **beide Fälle** müssen gehen: mit eigener Domain (öffentliches Zertifikat) und im Heimnetz ohne Domain.
 4. **B4** (Proxy-Kopfzeilen nur von vertrauenswürdigen Proxys) ist umgesetzt (Commit 54309ee).
+5. **HTTPS macht `shipitd` selbst** (Frage 1, Antwort A, 15:46): mit Domain ein öffentliches Zertifikat über ACME (`acme/autocert` aus den schon eingebundenen Go-Erweiterungsmodulen), im Heimnetz ein selbst erzeugtes. Caddy entfällt als Voraussetzung; ein vorhandener Reverse-Proxy bleibt möglich.
+6. **PostgreSQL kommt im Archiv mit** (Frage 2, Antwort A, 15:46): in der CI aus den Quellen übersetzt, mit möglichst wenigen Abhängigkeiten. Als Rückfall installiert der Installer PostgreSQL über die Paketverwaltung der Verteilung (zuerst Ubuntu/Debian).
 
 ## Was geprüft ist (am 2026-12-06 auf dem Entwicklungsrechner und im Testcontainer)
 
@@ -35,33 +38,25 @@ Der Auftraggeber testet die Sprachverbindung aus einem zweiten, getrennten Netz 
 - Auf dem Entwicklungsrechner sind Downloads, Binär-Installationen und das Übersetzen fremder Quellen gesperrt. Ein **übertragbares PostgreSQL-Archiv** lässt sich deshalb hier **nicht bauen und nicht prüfen**. Es kann nur in der CI (GitHub Actions) entstehen und dort geprüft werden. Ich kann den Ablauf schreiben, aber nicht am Rechner ausprobieren.
 - Windows und macOS: nicht Teil dieses Schritts, also auch nicht geprüft.
 
-## Vorschlag (noch nicht beschlossen)
+## Umsetzung (beschlossen)
 
 Scheiben, jede mit Test, Handbuch und Beleg:
 
 1. **Verwaltete Datenbank:** `shipitd` richtet bei Bedarf ein eigenes PostgreSQL im Datenverzeichnis ein (nur Unix-Socket, kein Passwort), startet und beendet es mit sich und prüft vor dem Start die Version. Testbar auf dem Entwicklungsrechner mit den vorhandenen Programmen (`PGBIN`).
 2. **Einrichtungsassistent im Browser:** Ohne Konfiguration startet `shipitd` im Einrichtungsmodus und lauscht nur auf der eigenen Maschine. Der Assistent fragt Servername und Erreichbarkeit ab, legt die Datenbank an, erzeugt den ersten Besitzer und zeigt den ersten Einladungslink. Browser-Test mit echtem Chromium.
-3. **HTTPS:** siehe Frage 1.
+3. **HTTPS im Server:** ACME für Domains (Ports 80/443 direkt am Server), selbst erzeugtes Zertifikat im Heimnetz, Betrieb hinter einem Proxy weiter möglich.
 4. **Archiv für Linux** mit Dienstanlage (systemd) und dem Datenbankserver. Das Archiv wird in der CI gebaut und dort geprüft.
 5. **Erreichbarkeitsprüfung:** Der Assistent sagt klar, was fehlt (Ports, Zertifikat, Medienport).
 
 Grenzen, die schon feststehen: Ein **Hauptversionswechsel** des mitgelieferten PostgreSQL ist kein automatischer Vorgang (Weg: Sicherung, neue Version, Wiederherstellung mit dem vorhandenen Skript). Hinter einem Heimrouter muss der Nutzer Ports weiterleiten; das kann kein Programm für ihn tun.
 
-## Offen
+## Entschiedene Fragen
 
-**Frage 1: Wer macht HTTPS?**
-
-- **A:** `shipitd` übernimmt es selbst (Go-Standardbibliothek und das Paket `acme/autocert` aus den bereits eingebundenen Go-Erweiterungsmodulen für Kryptografie, also ohne neue Fremdsoftware. Geprüft am 2026-12-06: Ein Programm, das `autocert` einbindet, baut mit den schon in `go.mod` stehenden Modulen; `go.mod` ändert sich nicht. `THIRD_PARTY.md` müsste das Paket zusätzlich nennen): mit Domain ein öffentliches Zertifikat, im Heimnetz ein selbst erzeugtes. Caddy entfällt. **Das ändert den Plan**, der einen Reverse-Proxy (Caddy) nennt.
-- **B:** Caddy wird mitgeliefert und vom Assistenten eingerichtet. Der Plan bleibt, aber es kommt eine zweite Fremdsoftware ins Archiv, die der Assistent starten und konfigurieren muss.
-
-Empfehlung: **A**, weil es für Fremde ein Programm weniger zu installieren und zu verstehen ist und weil Caddy aus dem Ordner der Verteilung (2.6.2) für Fremde nicht verlässlich vorhanden ist. Der Reverse-Proxy bleibt als Möglichkeit für Betreiber erhalten, die ihn schon haben.
-
-**Frage 2: Woher kommt PostgreSQL im Archiv?**
-
-- **A:** Die CI übersetzt PostgreSQL aus den Quellen der PostgreSQL-Entwickler mit möglichst wenigen Abhängigkeiten (ohne ICU, LDAP, Kerberos, PAM, systemd; nur Unix-Socket). Archiv samt Prüfsumme und Lizenztext.
-- **B:** Der Installer nutzt die Paketverwaltung der Verteilung (zuerst Ubuntu/Debian): einfacher und hier prüfbar, aber nicht „mitgebracht" und nur für die Verteilungen, die ich testen kann.
-
-Empfehlung: **A** für das Archiv (so hast du es verlangt), **B** zusätzlich als Rückfall, wenn das Archiv auf einer Verteilung nicht läuft.
+- **Frage 1, wer macht HTTPS?** Antwort A: `shipitd` selbst. Begründung: ein Programm weniger für Fremde; Caddy aus
+  der Verteilung (2.6.2) ist nicht verlässlich vorhanden. Das ändert den Plan an der Stelle „Reverse-Proxy-Vorlage
+  für Caddy“: Die Vorlage bleibt als Möglichkeit, ist aber keine Voraussetzung mehr.
+- **Frage 2, woher kommt PostgreSQL?** Antwort A: im Archiv mitgebracht, in der CI übersetzt; Rückfall B über die
+  Paketverwaltung.
 
 ## Folgen
 
