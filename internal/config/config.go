@@ -25,6 +25,7 @@ type Config struct {
 	DatabaseURL       string // Geheimnis: nie ausgeben
 	SessionDays       int
 	ProxyHeader       string
+	TrustedProxies    []*net.IPNet // Netze, deren Kopfzeilen (ProxyHeader, X-Forwarded-Proto) gelten; leer = nur Loopback
 
 	// Medienserver (SFU, ADR 0010). Ein einzelner Port genügt sowohl für UDP als auch für TCP (Pion-Mux),
 	// damit eine Firewall nur eine Regel braucht (Plan 5.7 N6, 7.2 E2 Schritt 4). Ohne öffentliche Adresse
@@ -121,6 +122,20 @@ func Load(environ []string) (*Config, error) {
 			c.SessionDays = n
 		case "SHIPIT_TRUSTED_PROXY_HEADER":
 			c.ProxyHeader = http.CanonicalHeaderKey(strings.TrimSpace(v))
+		case "SHIPIT_TRUSTED_PROXIES":
+			c.TrustedProxies = nil
+			for _, e := range strings.Split(v, ",") {
+				e = strings.TrimSpace(e)
+				if e == "" {
+					continue
+				}
+				n, err := ParseProxyNet(e)
+				if err != nil {
+					problems = append(problems, fmt.Sprintf("SHIPIT_TRUSTED_PROXIES: %q ist keine IP-Adresse und kein Bereich (z. B. Adresse oder Adresse/Länge)", e))
+					continue
+				}
+				c.TrustedProxies = append(c.TrustedProxies, n)
+			}
 		case "SHIPIT_MEDIA_PORT":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 || n > 65535 {
@@ -235,7 +250,42 @@ func (c *Config) Redacted() map[string]string {
 		"database":         "gesetzt",
 		"session_days":     strconv.Itoa(c.SessionDays),
 		"proxy_header":     c.ProxyHeader,
+		"trusted_proxies":  strconv.Itoa(len(c.TrustedProxies)) + " Eintrag/Einträge (leer: nur Loopback)",
 		"media_port":       strconv.Itoa(c.MediaPort),
 		"media_public_ips": strings.Join(c.MediaPublicIPs, ","),
 	}
+}
+
+// ParseProxyNet liest eine Einzeladresse oder einen Bereich (Adresse/Länge).
+func ParseProxyNet(e string) (*net.IPNet, error) {
+	if strings.Contains(e, "/") {
+		_, n, err := net.ParseCIDR(e)
+		return n, err
+	}
+	ip := net.ParseIP(e)
+	if ip == nil {
+		return nil, errors.New("keine IP-Adresse")
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return &net.IPNet{IP: v4, Mask: net.CIDRMask(32, 32)}, nil
+	}
+	return &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)}, nil
+}
+
+// TrustsProxy sagt, ob eine Verbindung von dieser Adresse einem Proxy gehört, dessen Kopfzeilen gelten. Ohne
+// Einstellung sind das nur Verbindungen von der eigenen Maschine (Loopback): Ein Proxy auf demselben Rechner ist der
+// Normalfall, und von dort kann sich niemand von außen als Proxy ausgeben.
+func (c *Config) TrustsProxy(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if len(c.TrustedProxies) == 0 {
+		return ip.IsLoopback()
+	}
+	for _, n := range c.TrustedProxies {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }

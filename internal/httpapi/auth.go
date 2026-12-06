@@ -53,9 +53,20 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// fromTrustedProxy sagt, ob die Verbindung von einem Proxy kommt, dessen Kopfzeilen gelten (SHIPIT_TRUSTED_PROXIES;
+// ohne Einstellung nur Loopback). Ohne diese Prüfung könnte jeder, der den Server direkt erreicht, die Kopfzeilen
+// fälschen und damit die Sperre je Adresse umgehen oder sich zu https erklären (Prüfbericht B4).
+func (s *Server) fromTrustedProxy(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return s.cfg.TrustsProxy(net.ParseIP(host))
+}
+
 // clientIP liefert die Adresse des Besuchers für die Sperre nach Fehlversuchen.
 func (s *Server) clientIP(r *http.Request) string {
-	if h := s.cfg.ProxyHeader; h != "" {
+	if h := s.cfg.ProxyHeader; h != "" && s.fromTrustedProxy(r) {
 		if v := r.Header.Get(h); v != "" {
 			parts := strings.Split(v, ",")
 			// der letzte Eintrag stammt vom eigenen Proxy; frühere kann der Besucher fälschen

@@ -23,6 +23,7 @@ Konfiguration prüfen, ohne zu starten: `shipitd -check-config`.
 | [`SHIPIT_DATABASE_URL`](#shipit_database_url) | **ja** | – | M1 |
 | [`SHIPIT_SESSION_DAYS`](#shipit_session_days) | nein | `30` | M1 |
 | [`SHIPIT_TRUSTED_PROXY_HEADER`](#shipit_trusted_proxy_header) | nein | – | M1 |
+| [`SHIPIT_TRUSTED_PROXIES`](#shipit_trusted_proxies) | nein | – | M1 |
 | [`SHIPIT_LISTEN`](#shipit_listen) | nein | `:8080` | M1 |
 | [`SHIPIT_ALLOW_INSECURE_HTTP`](#shipit_allow_insecure_http) | nein | `false` | M1 |
 | [`SHIPIT_LOG_LEVEL`](#shipit_log_level) | nein | `info` | M1 |
@@ -85,10 +86,20 @@ Danach muss sich der Nutzer auf diesem Gerät neu anmelden. Nutzer können Gerä
 
 **`SHIPIT_TRUSTED_PROXY_HEADER`** – Kopfzeile, aus der die Adresse des Besuchers gelesen wird, wenn ein Reverse-Proxy davor steht.
 
-Leer (Standard): Es zählt die Adresse der Verbindung. Hinter einem Reverse-Proxy ist das die Adresse des Proxys, und die Sperre nach Fehlversuchen würde alle Besucher gemeinsam treffen. Setze dann den Namen der Kopfzeile, die dein Proxy setzt (bei Caddy `X-Forwarded-For`). **Nur setzen, wenn ausschließlich der Proxy den Server erreichen kann**, sonst kann jeder die Zeile fälschen und die Sperre umgehen. Es wird der letzte Eintrag der Zeile verwendet (der vom Proxy angefügte).
+Leer (Standard): Es zählt die Adresse der Verbindung. Hinter einem Reverse-Proxy ist das die Adresse des Proxys, und die Sperre nach Fehlversuchen würde alle Besucher gemeinsam treffen. Setze dann den Namen der Kopfzeile, die dein Proxy setzt (bei Caddy `X-Forwarded-For`). **Nur setzen, wenn ausschließlich der Proxy den Server erreichen kann**, sonst kann jeder die Zeile fälschen und die Sperre umgehen. Es wird der letzte Eintrag der Zeile verwendet (der vom Proxy angefügte). **Zusätzlich glaubt der Server die Kopfzeile nur, wenn die Verbindung von einem vertrauenswürdigen Proxy kommt** (siehe `SHIPIT_TRUSTED_PROXIES`): Wer den Server direkt erreicht, kann die Zeile nicht mehr fälschen.
 
 - Standard: ``
 - Beispiel: `SHIPIT_TRUSTED_PROXY_HEADER=X-Forwarded-For`
+- Eingeführt in: M1
+
+## shipit_trusted_proxies
+
+**`SHIPIT_TRUSTED_PROXIES`** – Adressen oder Bereiche der Reverse-Proxys, deren Kopfzeilen der Server glaubt (optional, kommagetrennt).
+
+Gilt nur zusammen mit `SHIPIT_TRUSTED_PROXY_HEADER`. Der Server liest `X-Forwarded-For` (Adresse des Besuchers) und `X-Forwarded-Proto` (https oder http) nur, wenn die **Verbindung selbst** von einer der hier genannten Adressen kommt. Eine Verbindung von jeder anderen Adresse bekommt keinen Glauben: Dort zählt die Adresse der Verbindung, und `X-Forwarded-Proto` wird ignoriert. **Leer (Standard): nur Verbindungen von der eigenen Maschine** (Loopback, also ein Proxy auf demselben Rechner, wie in der Anleitung). Läuft der Proxy auf einem anderen Rechner, trage hier dessen Adresse oder Netz ein (Einzeladresse oder Bereich mit `/`, IPv4 und IPv6). Fehlt der Eintrag, sieht der Server dann die Adresse des Proxys statt der des Besuchers: Das ist die sichere Richtung (die Sperre trifft alle gemeinsam), nicht die gefährliche.
+
+- Standard: ``
+- Beispiel: `SHIPIT_TRUSTED_PROXIES=<adresse-oder-bereich-deines-proxys>`
 - Eingeführt in: M1
 
 ## shipit_listen

@@ -174,10 +174,12 @@ func TestHostModeProxyHeaderIsTrustedOnlyWhenConfigured(t *testing.T) {
 	if r := e.at("POST", "/api/v1/login", "192.0.2.10", map[string]any{"username": "x", "password": "y"}, forwarded); r.errCode() != "insecure_transport" {
 		t.Errorf("Login mit gefälschtem X-Forwarded-Proto: %d %s", r.Code, r.Body)
 	}
-	// Mit dem Proxy-Kopf zählt der LETZTE Eintrag (der des eigenen Proxys)
+	// Mit dem Proxy-Kopf zählt der LETZTE Eintrag (der des eigenen Proxys), sofern die Verbindung von einem
+	// vertrauenswürdigen Proxy kommt (ohne Einstellung: Loopback, ein Proxy auf demselben Rechner).
 	p := hostEnv(t, func(c *config.Config) { c.ProxyHeader = "X-Forwarded-For" })
+	vonLoopback := func(r *http.Request) { r.RemoteAddr = "127.0.0.1:4000" }
 	for val, want := range map[string]string{"https": "https", "http": "http", "http, https": "https", "https, http": "http", "HTTPS": "https", "": "http", "ftp": "http"} {
-		r := p.at("GET", "/config", "192.0.2.10", nil, func(r *http.Request) {
+		r := p.at("GET", "/config", "192.0.2.10", nil, vonLoopback, func(r *http.Request) {
 			if val != "" {
 				r.Header.Set("X-Forwarded-Proto", val)
 			}
@@ -233,5 +235,71 @@ func TestHostModeWebSocketOriginFollowsTheHost(t *testing.T) {
 			t.Errorf("Origin %s: angenommen=%v, erwartet %v (HTTP %d)", origin, got, want, code)
 		}
 		_ = c
+	}
+}
+
+// Prüfbericht B4: Die Kopfzeilen des Proxys gelten nur für Verbindungen von einem vertrauenswürdigen Proxy. Wer den
+// Server direkt erreicht, kann weder die Adresse (Sperre) fälschen noch sich zu https erklären.
+func TestProxyHeadersAreIgnoredFromUntrustedConnections(t *testing.T) {
+	versuche := func(e *env, remote string) (sperreBlockiert bool, schema string) {
+		// 12 falsche Anmeldungen, jede mit anderer gefälschter Besucheradresse. Wird sie geglaubt, trifft die Sperre nie.
+		var th int
+		for i := 0; i < 12; i++ {
+			r := e.at("POST", "/api/v1/login", "192.0.2.10", map[string]any{"username": "gibtsnicht" + itoa(i), "password": "falsch-falsch-falsch"},
+				func(r *http.Request) {
+					r.RemoteAddr = remote
+					r.Header.Set("X-Forwarded-For", "203.0.113."+itoa(i+1))
+					// Die Anmeldung braucht https. Hier trägt die Verbindung selbst TLS, damit der Test die Sperre
+					// prüft und nicht schon an „nur über https“ scheitert; X-Forwarded-Proto bleibt davon unabhängig.
+					viaTLS(r)
+				})
+			if r.Code == 429 {
+				th++
+			}
+		}
+		c := e.at("GET", "/config", "192.0.2.10", nil, func(r *http.Request) {
+			r.RemoteAddr = remote
+			r.Header.Set("X-Forwarded-Proto", "https")
+		})
+		return th > 0, strings.SplitN(c.json()["public_base_url"].(string), ":", 2)[0]
+	}
+	proxy := func(c *config.Config) { c.ProxyHeader = "X-Forwarded-For" }
+
+	// Fremde Verbindung, keine Einstellung: Die Kopfzeilen werden nicht geglaubt. Die Sperre greift (alle Versuche
+	// zählen für die Adresse der Verbindung), und das Schema bleibt http.
+	gesperrt, schema := versuche(hostEnv(t, proxy), "198.51.100.77:4000")
+	if !gesperrt {
+		t.Error("gefälschtes X-Forwarded-For wurde geglaubt: Die Sperre je Adresse ließ sich umgehen")
+	}
+	if schema != "http" {
+		t.Errorf("gefälschtes X-Forwarded-Proto wurde geglaubt: %s", schema)
+	}
+	// Proxy auf demselben Rechner (Loopback, ohne Einstellung): Kopfzeilen gelten. Jede gefälschte Adresse ist hier die
+	// „Adresse des Besuchers“, also greift die Sperre nicht, und das Schema ist https.
+	gesperrt, schema = versuche(hostEnv(t, proxy), "127.0.0.1:4000")
+	if gesperrt || schema != "https" {
+		t.Errorf("Loopback-Proxy: Kopfzeilen müssen gelten (gesperrt=%v, Schema=%s)", gesperrt, schema)
+	}
+	// IPv6-Loopback zählt ebenso.
+	if _, schema = versuche(hostEnv(t, proxy), "[::1]:4000"); schema != "https" {
+		t.Errorf("IPv6-Loopback-Proxy: Schema %s", schema)
+	}
+	// Konfigurierter Proxy in einem anderen Netz: gilt; Loopback gilt dann NICHT mehr (nur die Liste zählt).
+	mit := func(c *config.Config) {
+		c.ProxyHeader = "X-Forwarded-For"
+		n, err := config.ParseProxyNet("198.51.100.0/24")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.TrustedProxies = append(c.TrustedProxies, n)
+	}
+	if _, schema = versuche(hostEnv(t, mit), "198.51.100.77:4000"); schema != "https" {
+		t.Errorf("Proxy aus dem eingetragenen Netz: Schema %s", schema)
+	}
+	if _, schema = versuche(hostEnv(t, mit), "127.0.0.1:4000"); schema != "http" {
+		t.Errorf("mit eingetragener Liste gilt Loopback nicht mehr automatisch: Schema %s", schema)
+	}
+	if gesperrt, _ = versuche(hostEnv(t, mit), "203.0.113.200:4000"); !gesperrt {
+		t.Error("Verbindung außerhalb der Liste: Kopfzeile wurde geglaubt")
 	}
 }

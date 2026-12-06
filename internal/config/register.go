@@ -85,7 +85,23 @@ var Fields = []Field{
 		Details: "Leer (Standard): Es zählt die Adresse der Verbindung. Hinter einem Reverse-Proxy ist das die Adresse des Proxys, " +
 			"und die Sperre nach Fehlversuchen würde alle Besucher gemeinsam treffen. Setze dann den Namen der Kopfzeile, die dein Proxy setzt " +
 			"(bei Caddy `X-Forwarded-For`). **Nur setzen, wenn ausschließlich der Proxy den Server erreichen kann**, sonst kann jeder " +
-			"die Zeile fälschen und die Sperre umgehen. Es wird der letzte Eintrag der Zeile verwendet (der vom Proxy angefügte).",
+			"die Zeile fälschen und die Sperre umgehen. Es wird der letzte Eintrag der Zeile verwendet (der vom Proxy angefügte). " +
+			"**Zusätzlich glaubt der Server die Kopfzeile nur, wenn die Verbindung von einem vertrauenswürdigen Proxy kommt** " +
+			"(siehe `SHIPIT_TRUSTED_PROXIES`): Wer den Server direkt erreicht, kann die Zeile nicht mehr fälschen.",
+		Since: "M1",
+	},
+	{
+		Env:     "SHIPIT_TRUSTED_PROXIES",
+		Default: "",
+		Example: "<adresse-oder-bereich-deines-proxys>",
+		Summary: "Adressen oder Bereiche der Reverse-Proxys, deren Kopfzeilen der Server glaubt (optional, kommagetrennt).",
+		Details: "Gilt nur zusammen mit `SHIPIT_TRUSTED_PROXY_HEADER`. Der Server liest `X-Forwarded-For` (Adresse des Besuchers) und " +
+			"`X-Forwarded-Proto` (https oder http) nur, wenn die **Verbindung selbst** von einer der hier genannten Adressen kommt. " +
+			"Eine Verbindung von jeder anderen Adresse bekommt keinen Glauben: Dort zählt die Adresse der Verbindung, und " +
+			"`X-Forwarded-Proto` wird ignoriert. **Leer (Standard): nur Verbindungen von der eigenen Maschine** (Loopback, also ein Proxy " +
+			"auf demselben Rechner, wie in der Anleitung). Läuft der Proxy auf einem anderen Rechner, trage hier dessen Adresse oder " +
+			"Netz ein (Einzeladresse oder Bereich mit `/`, IPv4 und IPv6). Fehlt der Eintrag, sieht der Server dann die Adresse des Proxys " +
+			"statt der des Besuchers: Das ist die sichere Richtung (die Sperre trifft alle gemeinsam), nicht die gefährliche.",
 		Since: "M1",
 	},
 	{

@@ -32,7 +32,7 @@ func (s *Server) scheme(r *http.Request) string {
 	if r.TLS != nil {
 		return "https"
 	}
-	if s.cfg.ProxyHeader != "" {
+	if s.cfg.ProxyHeader != "" && s.fromTrustedProxy(r) {
 		if v := r.Header.Get("X-Forwarded-Proto"); v != "" {
 			parts := strings.Split(v, ",")
 			if strings.EqualFold(strings.TrimSpace(parts[len(parts)-1]), "https") {

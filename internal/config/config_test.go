@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,5 +161,41 @@ func TestPublicBaseURLIsOptionalAndEmptyMeansHostMode(t *testing.T) {
 	m["SHIPIT_PUBLIC_BASE_URL"] = ""
 	if c, err := Load(env(m)); err != nil || c.PublicBaseURL != "" {
 		t.Errorf("leerer Wert: %v %+v", err, c)
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	c := &Config{}
+	for ip, want := range map[string]bool{"127.0.0.1": true, "::1": true, "198.51.100.5": false, "203.0.113.1": false} {
+		if got := c.TrustsProxy(net.ParseIP(ip)); got != want {
+			t.Errorf("ohne Liste %s: %v statt %v", ip, got, want)
+		}
+	}
+	if c.TrustsProxy(nil) {
+		t.Error("keine Adresse ist kein Proxy")
+	}
+	// Eingetragen: eine Einzeladresse (198.51.100.5), ein IPv4-Bereich (203.0.113.0/25) und ein IPv6-Bereich (2001:db8:1::/48).
+	for _, e := range []string{"198.51.100.5", "203.0.113.0/25", "2001:db8::1", "2001:db8:1::/48"} {
+		n, err := ParseProxyNet(e)
+		if err != nil {
+			t.Fatalf("%s: %v", e, err)
+		}
+		c.TrustedProxies = append(c.TrustedProxies, n)
+	}
+	for ip, want := range map[string]bool{
+		"198.51.100.5": true, "198.51.100.6": false, // Einzeladresse trifft nur sich selbst
+		"203.0.113.1": true, "203.0.113.127": true, "203.0.113.128": false, // Bereichsgrenze /25
+		"2001:db8::1": true, "2001:db8::2": false,
+		"2001:db8:1::7": true, "2001:db8:2::7": false,
+		"127.0.0.1": false, // mit eingetragener Liste gilt Loopback nicht mehr automatisch
+	} {
+		if got := c.TrustsProxy(net.ParseIP(ip)); got != want {
+			t.Errorf("mit Liste %s: %v statt %v", ip, got, want)
+		}
+	}
+	for _, schlecht := range []string{"nicht-ip", "300.1.1.1", "198.51.100.0/99", "198.51.100.0/"} {
+		if _, err := ParseProxyNet(schlecht); err == nil {
+			t.Errorf("%q muss abgelehnt werden", schlecht)
+		}
 	}
 }
