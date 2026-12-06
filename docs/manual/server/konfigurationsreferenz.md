@@ -20,7 +20,8 @@ Konfiguration prüfen, ohne zu starten: `shipitd -check-config`.
 | [`SHIPIT_SERVER_NAME`](#shipit_server_name) | **ja** | – | M1 |
 | [`SHIPIT_PUBLIC_BASE_URL`](#shipit_public_base_url) | nein | – | M1 |
 | [`SHIPIT_DATA_DIR`](#shipit_data_dir) | **ja** | – | M1 |
-| [`SHIPIT_DATABASE_URL`](#shipit_database_url) | **ja** | – | M1 |
+| [`SHIPIT_DATABASE_URL`](#shipit_database_url) | nein | – | M1 |
+| [`SHIPIT_PGBIN`](#shipit_pgbin) | nein | – | M1 |
 | [`SHIPIT_SESSION_DAYS`](#shipit_session_days) | nein | `30` | M1 |
 | [`SHIPIT_TRUSTED_PROXY_HEADER`](#shipit_trusted_proxy_header) | nein | – | M1 |
 | [`SHIPIT_TRUSTED_PROXIES`](#shipit_trusted_proxies) | nein | – | M1 |
@@ -71,14 +72,24 @@ Wird beim ersten Start angelegt (Rechte 0700). Gehört in die Datensicherung. Ei
 
 ## shipit_database_url
 
-**`SHIPIT_DATABASE_URL`** – Adresse der PostgreSQL-Datenbank (enthält das Datenbankpasswort).
+**`SHIPIT_DATABASE_URL`** – Adresse der PostgreSQL-Datenbank (enthält das Datenbankpasswort). Leer: `shipitd` betreibt eine eigene PostgreSQL-Instanz.
 
-Üblicher Aufbau: `postgres://<benutzer>:<passwort>@<host>/<datenbank>`. Der Server legt beim Start fehlende Tabellen an und führt neue Schema-Änderungen selbst aus (Migrationen). Die Adresse enthält ein Geheimnis: Sie steht nur in deiner `.env`, wird nie ausgegeben oder protokolliert und gehört nicht in Git. Die Datenbank gehört in die Datensicherung. Eine Datenbank gehört genau zu einem Servernamen: Wird sie unter einem anderen Namen betrieben, startet der Server nicht.
+Üblicher Aufbau: `postgres://<benutzer>:<passwort>@<host>/<datenbank>`. Der Server legt beim Start fehlende Tabellen an und führt neue Schema-Änderungen selbst aus (Migrationen). Die Adresse enthält ein Geheimnis: Sie steht nur in deiner `.env`, wird nie ausgegeben oder protokolliert und gehört nicht in Git. Die Datenbank gehört in die Datensicherung. Eine Datenbank gehört genau zu einem Servernamen: Wird sie unter einem anderen Namen betrieben, startet der Server nicht. **Leer lassen** (ADR 0011, Scheibe 1): Dann richtet `shipitd` eine eigene PostgreSQL-Instanz in `<SHIPIT_DATA_DIR>/pg/data` ein und betreibt sie (nur über einen Unix-Socket, ohne Passwort, ohne Netzwerkport). Voraussetzung dafür sind vorhandene PostgreSQL-Programme (siehe `SHIPIT_PGBIN`); fehlen sie, nennt der Server, was zu tun ist.
 
-- Pflichtwert, kein Standard.
+- Standard: ``
 - Beispiel: `SHIPIT_DATABASE_URL=postgres://shipit:CHANGE-ME@db.example.org/shipit`
 - Eingeführt in: M1
 - Geheimnis: wird nie ausgegeben oder protokolliert.
+
+## shipit_pgbin
+
+**`SHIPIT_PGBIN`** – Ordner mit den PostgreSQL-Programmen (initdb, pg_ctl, postgres, psql, createdb) für die eigene Datenbank (ADR 0011).
+
+Nur wirksam, wenn `SHIPIT_DATABASE_URL` leer ist. Leer (Standard): Der Server sucht zuerst neben seiner eigenen Programmdatei (Ordner `pgsql/bin`, so bringt das Linux-Archiv PostgreSQL mit), danach `/usr/lib/postgresql/*/bin` (höchste gefundene Version). Setze diese Einstellung nur, wenn PostgreSQL an einem anderen Ort liegt (zum Beispiel über die Paketverwaltung installiert, aber unter einem abweichenden Pfad). Ohne auffindbare Programme startet der Server mit einer Fehlermeldung, was zu installieren oder einzutragen ist.
+
+- Standard: ``
+- Beispiel: `SHIPIT_PGBIN=/usr/lib/postgresql/18/bin`
+- Eingeführt in: M1
 
 ## shipit_session_days
 

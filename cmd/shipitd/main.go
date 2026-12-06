@@ -21,7 +21,6 @@ import (
 	"shipit-connect/internal/blobs"
 	"shipit-connect/internal/buildinfo"
 	"shipit-connect/internal/config"
-	"shipit-connect/internal/db"
 	"shipit-connect/internal/httpapi"
 	"shipit-connect/internal/media"
 	"shipit-connect/internal/rooms"
@@ -30,31 +29,39 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+// run enthält die eigentliche Logik und liefert den Exit-Code als normalen Rückgabewert (statt
+// os.Exit mitten im Ablauf aufzurufen). Begründung: os.Exit bricht sofort ab und überspringt ALLE
+// defer-Anweisungen; bei einer verwalteten PostgreSQL-Instanz (ADR 0011) muss aber defer pg.Stop()
+// in jedem Fall laufen, auch wenn ein späterer Schritt (Migration, Konten, Räume, ...) scheitert.
+func run() int {
 	check := flag.Bool("check-config", false, "Konfiguration prüfen und beenden (ohne etwas zu starten oder zu speichern)")
 	version := flag.Bool("version", false, "Version ausgeben und beenden")
 	flag.Parse()
 
 	if *version {
 		fmt.Printf("shipitd %s (%s), API %s\n", buildinfo.Version, buildinfo.Commit, buildinfo.APIVersion)
-		return
+		return 0
 	}
 
 	cfg, err := config.Load(os.Environ())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Konfiguration ungültig:")
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
 	if *check {
 		fmt.Println("Konfiguration in Ordnung.")
-		return
+		return 0
 	}
 
 	log := newLogger(cfg.LogLevel)
 	first, err := servername.Pin(cfg.DataDir, cfg.ServerName)
 	if err != nil {
 		log.Error("Servername", "fehler", err)
-		os.Exit(2)
+		return 2
 	}
 	if first {
 		log.Info("Servername festgeschrieben", "server_name", cfg.ServerName)
@@ -62,48 +69,89 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	database, err := db.Open(ctx, cfg.DatabaseURL)
+	// Ist ein Unterbefehl (invite, reset-password, ...) gemeint? Der entscheidet mit, ob eine
+	// verwaltete PostgreSQL-Instanz am Ende gestoppt werden darf (siehe unten).
+	isCommand := len(os.Args) > 1 && os.Args[1] != "" && os.Args[1][0] != '-'
+
+	database, pg, err := openDatabase(ctx, cfg, log)
 	if err != nil {
 		log.Error("Datenbank", "fehler", err.Error())
-		os.Exit(2)
+		return 2
 	}
 	defer database.Close()
+	if pg != nil {
+		defer func() {
+			// Der Server selbst (kein Unterbefehl) ist für die GESAMTE Lebensdauer seiner eigenen
+			// PostgreSQL-Instanz verantwortlich und stoppt sie immer. Ein Unterbefehl wie `invite`
+			// darf eine vorgefundene, bereits von einem laufenden Server betriebene Instanz dagegen
+			// NICHT mitbeenden (würde den laufenden Server lahmlegen) - nur eine Instanz, die der
+			// Befehl selbst gestartet hat (StartedHere), wird am Ende auch von ihm wieder gestoppt.
+			if isCommand && !pg.StartedHere() {
+				return
+			}
+			stopCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			if err := pg.Stop(stopCtx); err != nil {
+				log.Error("PostgreSQL beenden", "fehler", err)
+			}
+		}()
+	}
+
 	if err := database.Migrate(ctx); err != nil {
 		log.Error("Datenbank-Migration", "fehler", err)
-		os.Exit(2)
+		return 2
 	}
 	if _, err := database.PinServerName(ctx, cfg.ServerName); err != nil {
 		log.Error("Servername in der Datenbank", "fehler", err)
-		os.Exit(2)
+		return 2
 	}
 	acc, err := accounts.New(database, accounts.Options{SessionTTL: time.Duration(cfg.SessionDays) * 24 * time.Hour})
 	if err != nil {
 		log.Error("Konten", "fehler", err)
-		os.Exit(2)
+		return 2
 	}
 	rms, err := rooms.New(ctx, database, cfg.ServerName)
 	if err != nil {
 		log.Error("Räume", "fehler", err)
-		os.Exit(2)
+		return 2
 	}
 	store, err := blobs.NewFS(filepath.Join(cfg.DataDir, "anhaenge"))
 	if err != nil {
 		log.Error("Anhänge", "fehler", err)
-		os.Exit(2)
+		return 2
 	}
 	rms.SetBlobs(store)
 	// Speicherkontingent je Konto und Mindest-Freispeicher (Prüfbericht M2).
 	rms.SetAttachLimits(int64(cfg.AttachQuotaMB)<<20, uint64(cfg.AttachMinFreeMB)<<20)
-	if len(os.Args) > 1 && os.Args[1] != "" && os.Args[1][0] != '-' {
-		os.Exit(runCommand(ctx, os.Args[1:], cfg, acc))
+	if isCommand {
+		return runCommand(ctx, os.Args[1:], cfg, acc)
 	}
-	// Erst nach der Befehlsverzweigung: Befehle wie `invite` laufen neben dem Server und dürfen den Medienport nicht belegen.
+
+	// Erst ab hier läuft der Server selbst (nicht nur ein Befehl wie `invite`): Jetzt lohnt sich die
+	// Überwachung der eigenen PostgreSQL-Instanz auf einen Absturz im Betrieb. Begründung für das
+	// Verhalten bei Absturz (shipitd beendet sich SELBST mit Fehler, statt intern neu zu starten):
+	//   - systemd (Restart=on-failure) übernimmt den Neustart mit seiner eigenen, im Journal sichtbaren
+	//     Backoff-Logik (RestartSec), statt dass shipitd eine zweite, weniger sichtbare Neustart-Logik
+	//     mitbringen muss,
+	//   - ein wiederholt abstürzendes PostgreSQL (Datenträger voll, Datenkorruption) soll NICHT zu einer
+	//     Neustart-Schleife innerhalb eines einzelnen, scheinbar durchgehend laufenden shipitd-Prozesses
+	//     führen, die kein Administrator als "der Dienst wurde neu gestartet" im Journal sieht,
+	//   - der HTTP-Server kann ohne Datenbank ohnehin nichts Sinnvolles mehr tun (Login, Nachrichten,
+	//     alles scheitert): ein lautloser Teilausfall ist schlechter als ein klar protokollierter Absturz.
+	if pg != nil {
+		stopWatch := pg.Watch(func(err error) {
+			log.Error("PostgreSQL abgestürzt, beende shipitd", "fehler", err)
+			os.Exit(1)
+		})
+		defer stopWatch()
+	}
+
 	// Medienserver (ADR 0010): bindet UDP und TCP auf dem Medienport. Ein belegter Port ist ein klarer Startfehler.
 	msecret := rms.MediaSigningKey()
 	msrv, err := media.New(media.Config{Port: cfg.MediaPort, PublicIPs: cfg.MediaPublicIPs, AllowLoopback: cfg.MediaAllowLoopback, Secret: msecret, Logger: log})
 	if err != nil {
 		log.Error("Medienserver", "fehler", err, "port", cfg.MediaPort)
-		os.Exit(2)
+		return 2
 	}
 	defer msrv.Close()
 	mediaDep := &mediaAdapter{srv: msrv, secret: msecret}
@@ -125,9 +173,10 @@ func main() {
 	}()
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("Server beendet", "fehler", err)
-		os.Exit(1)
+		return 1
 	}
 	log.Info("Server sauber beendet")
+	return 0
 }
 
 func newLogger(level string) *slog.Logger {

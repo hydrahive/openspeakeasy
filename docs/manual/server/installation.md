@@ -41,6 +41,32 @@ Danach antwortet `http://127.0.0.1:8080/healthz` mit `{"status":"ok"}`. Das ist 
 
 Anschließend legst du den ersten Besitzer an ([Server betreiben](betrieb.md), Abschnitt „Den ersten Besitzer anlegen“) und öffnest den Einladungslink im Browser.
 
+## Ohne eigene Datenbank (verwaltete Datenbank)
+
+Seit ADR 0011 braucht `shipitd` keinen eingerichteten Datenbankserver mehr. Ist `SHIPIT_DATABASE_URL` **nicht**
+gesetzt, richtet der Server beim ersten Start selbst ein PostgreSQL im Datenverzeichnis ein und betreibt es:
+
+- **Ort:** `<SHIPIT_DATA_DIR>/pg/data`; Protokoll in `<SHIPIT_DATA_DIR>/pg/server.log`.
+- **Erreichbar nur über einen Unix-Socket** (kein Netzwerkport, kein Passwort). Der Socket liegt im kurzen
+  Laufzeitverzeichnis des Benutzers (`$XDG_RUNTIME_DIR`), sonst in `<SHIPIT_DATA_DIR>/pg/s`. Der ganze Pfad darf
+  höchstens 107 Byte lang sein (Grenze von PostgreSQL); sonst bricht der Start mit einer klaren Meldung ab. Wähle dann
+  ein kürzeres Datenverzeichnis.
+- **Programme:** `SHIPIT_PGBIN`, sonst `pgsql/bin` neben `shipitd` (so bringt es das spätere Archiv mit), sonst
+  `/usr/lib/postgresql/<höchste Version>/bin`. Fehlen sie, nennt der Start, was zu tun ist.
+- **Start und Ende:** Der Server startet die Datenbank mit sich und beendet sie sauber mit sich. Stürzt die Datenbank
+  im Betrieb ab, beendet sich auch `shipitd` mit Fehler; systemd (`Restart=on-failure`) startet ihn neu.
+- **Befehle** wie `shipitd invite` funktionieren damit auch: Läuft der Server, nutzen sie seine Datenbank; läuft er
+  nicht, starten sie sie kurz selbst und beenden sie wieder.
+- **Versionswechsel:** Passt die Datenbank im Datenordner nicht zur Hauptversion der Programme, startet der Server
+  nicht und erklärt den Weg (Sicherung, neue Version, Wiederherstellung, siehe [Server betreiben](betrieb.md#sicherung-und-wiederherstellung)).
+  Es gibt keine automatische Umstellung.
+
+Geprüft auf dem Entwicklungsrechner mit PostgreSQL 18 aus der Verteilung: Erststart, Neustart mit vorhandenen Daten,
+sauberes Ende, harter Abbruch von `shipitd` (die Datenbank läuft weiter, der nächste Start übernimmt sie), Absturz der
+Datenbank (shipitd beendet sich), falsche Version, fehlende Programme, zu langer Socket-Pfad, `invite` mit und ohne
+laufenden Server, Sicherung und Wiederherstellung. **Nicht geprüft:** ein mitgeliefertes PostgreSQL im Archiv
+(kommt mit ADR 0011, Scheibe 4) und andere Verteilungen.
+
 ## Auf einem Linux-Server ohne Docker (geprüft am Testserver)
 
 Diese Schritte entsprechen dem Testserver (Ubuntu 26.04 als Container, PostgreSQL 18, Caddy). Statt `chat.example.org` setzt du deine Adresse ein. **Nicht geprüft:** andere Linux-Verteilungen, ein echtes öffentliches Zertifikat.

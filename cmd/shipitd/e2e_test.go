@@ -187,7 +187,9 @@ func TestT18_Pflichtwerte(t *testing.T) {
 	dir := t.TempDir()
 	voll := []string{"SHIPIT_SERVER_NAME=a.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR=" + dir, "SHIPIT_DATABASE_URL=" + dbtest.NewSchema(t)}
 
-	for i, fehlt := range []string{"SHIPIT_SERVER_NAME", "SHIPIT_DATA_DIR", "SHIPIT_DATABASE_URL"} {
+	// SHIPIT_DATABASE_URL ist seit ADR 0011 (verwaltete Datenbank) kein Pflichtwert mehr: Ohne sie betreibt shipitd
+	// eine eigene PostgreSQL-Instanz im Datenverzeichnis.
+	for i, fehlt := range []string{"SHIPIT_SERVER_NAME", "SHIPIT_DATA_DIR"} {
 		var env []string
 		for _, kv := range voll {
 			if !strings.HasPrefix(kv, fehlt+"=") {

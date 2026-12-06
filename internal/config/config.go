@@ -22,7 +22,8 @@ type Config struct {
 	Listen            string
 	AllowInsecureHTTP bool
 	LogLevel          string
-	DatabaseURL       string // Geheimnis: nie ausgeben
+	DatabaseURL       string // Geheimnis: nie ausgeben; leer = verwaltete PostgreSQL-Instanz (ADR 0011)
+	PGBin             string // SHIPIT_PGBIN: nur wirksam, wenn DatabaseURL leer ist
 	SessionDays       int
 	ProxyHeader       string
 	TrustedProxies    []*net.IPNet // Netze, deren Kopfzeilen (ProxyHeader, X-Forwarded-Proto) gelten; leer = nur Loopback
@@ -127,6 +128,8 @@ func Load(environ []string) (*Config, error) {
 			c.LogLevel = strings.ToLower(v)
 		case "SHIPIT_DATABASE_URL":
 			c.DatabaseURL = v
+		case "SHIPIT_PGBIN":
+			c.PGBin = v
 		case "SHIPIT_SESSION_DAYS":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 || n > 365 {
@@ -222,8 +225,11 @@ func Load(environ []string) (*Config, error) {
 			c.AttachMinFreeMB = n
 		}
 	}
-	if u, err := url.Parse(c.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		problems = append(problems, "SHIPIT_DATABASE_URL: muss mit postgres:// oder postgresql:// beginnen (der Wert wird aus Sicherheitsgründen nicht angezeigt)")
+	// Leer ist erlaubt: Dann richtet shipitd eine eigene PostgreSQL-Instanz ein (ADR 0011, Scheibe 1).
+	if c.DatabaseURL != "" {
+		if u, err := url.Parse(c.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+			problems = append(problems, "SHIPIT_DATABASE_URL: muss mit postgres:// oder postgresql:// beginnen (der Wert wird aus Sicherheitsgründen nicht angezeigt)")
+		}
 	}
 	if err := servername.Validate(c.ServerName); err != nil {
 		problems = append(problems, fmt.Sprintf("SHIPIT_SERVER_NAME %q: %v", c.ServerName, err))
@@ -308,7 +314,7 @@ func (c *Config) Redacted() map[string]string {
 		"data_dir":           c.DataDir,
 		"listen":             c.Listen,
 		"log_level":          c.LogLevel,
-		"database":           "gesetzt",
+		"database":           databaseRedacted(c.DatabaseURL),
 		"session_days":       strconv.Itoa(c.SessionDays),
 		"proxy_header":       c.ProxyHeader,
 		"trusted_proxies":    strconv.Itoa(len(c.TrustedProxies)) + " Eintrag/Einträge (leer: nur Loopback)",
@@ -320,6 +326,14 @@ func (c *Config) Redacted() map[string]string {
 		"attach_quota_mb":    strconv.Itoa(c.AttachQuotaMB),
 		"attach_min_free_mb": strconv.Itoa(c.AttachMinFreeMB),
 	}
+}
+
+// databaseRedacted beschreibt die Datenbankeinstellung ohne das Geheimnis.
+func databaseRedacted(dbURL string) string {
+	if dbURL == "" {
+		return "eigene PostgreSQL-Instanz (verwaltet, ADR 0011)"
+	}
+	return "gesetzt"
 }
 
 // ParseProxyNet liest eine Einzeladresse oder einen Bereich (Adresse/Länge).

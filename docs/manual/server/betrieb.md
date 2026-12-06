@@ -170,6 +170,15 @@ Einladung 3 zurückgezogen.
 
 ## Sicherung und Wiederherstellung
 
+**Mit verwalteter Datenbank** (ohne `SHIPIT_DATABASE_URL`, siehe [Installation](installation.md#ohne-eigene-datenbank-verwaltete-datenbank)):
+Das Sicherungsskript findet die Datenbank selbst über den Socket, den `shipitd` beim Start in
+`<SHIPIT_DATA_DIR>/pg/socket_dir` hinterlegt. Läuft der Server nicht, startet das Skript die Datenbank kurz und
+beendet sie danach wieder. Die Dateien der Datenbank selbst (`pg/`) sichert es nicht mit `tar`, sondern sauber über
+`pg_dump`. Bei `zurueck` in ein leeres Datenverzeichnis legt das Skript die Datenbank neu an und spielt die
+Sicherung ein. Das ist auch der Weg bei einem **Wechsel der PostgreSQL-Hauptversion**: mit der alten Version sichern,
+neue Programme bereitstellen, in ein leeres Verzeichnis zurückspielen.
+
+
 Das Skript `deploy/backup/shipit-backup.sh` sichert **alles, was zusammengehört**: die Datenbank (`pg_dump`) und das Datenverzeichnis mit `identity.json` und den Anhängen. Eine Sicherung nur der Datenbank enthält keine Dateien, eine nur des Verzeichnisses keine Zuordnung.
 
 **Sichern:**
