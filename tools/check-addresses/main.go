@@ -71,7 +71,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		bv, bveraltet, err := Pruefen(*root, bdateien, bausn)
+		bv, bveraltet, err := PruefenMit(*root, bdateien, bausn, Optionen{Build: true})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)

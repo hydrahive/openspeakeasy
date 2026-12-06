@@ -75,7 +75,7 @@ Kontrolle: `https://<deine-adresse>/healthz` antwortet mit `{"status":"ok"}`, un
 | Docker-Compose-Aufbau (Server, Datenbank, Medienserver, Reverse-Proxy) | geplant (M1) |
 | Reverse-Proxy-Vorlage für Caddy | gebaut und mit `tls internal` geprüft; **automatisches TLS über ein öffentliches Zertifikat nicht geprüft** |
 | Datenbank-Anbindung (PostgreSQL) | gebaut (Server legt Tabellen selbst an); Betrieb **ohne** Anleitung für Einrichtung des Datenbankservers |
-| Datensicherung (Datenbank, `identity.json` und Anhänge) | **gebaut und geprüft** (Skript und tägliche systemd-Einheit, siehe [Sicherung und Wiederherstellung](betrieb.md#sicherung-und-wiederherstellung)); ein echter nächtlicher Lauf unter systemd ist nicht geprüft |
+| Datensicherung (Datenbank, `identity.json` und Anhänge) | **gebaut und geprüft** (Skript und tägliche systemd-Einheit, siehe [Sicherung und Wiederherstellung](betrieb.md#sicherung-und-wiederherstellung)); ein echter nächtlicher Lauf unter systemd ist nicht geprüft; die Einheit bricht eine hängende Sicherung nach vier Stunden ab, meldet einen Fehlschlag aber nicht von selbst (Benachrichtigung selbst einrichten) |
 | Medienserver für Sprachgespräche | **gebaut** (eigener Code, kein LiveKit, [ADR 0010](../../adr/0010-medienserver.md)); auf einem Rechner geprüft, **nicht aus getrennten Netzen** |
 | Relay für Netze, die nur Port 443 erlauben (TURN) | **nicht gebaut, Entscheidung offen** (der Plan sah es über LiveKit vor) |
 | Fertige Pakete (Binärdateien je Plattform) | geplant |

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -217,13 +218,19 @@ type Ausnahme struct {
 	zeile   int
 }
 
-func (a *Ausnahme) passt(rel, wert string) bool {
+func (a *Ausnahme) passt(rel, wert string, exakt bool) bool {
 	ok, _ := filepath.Match(a.Glob, filepath.ToSlash(rel))
 	if !ok && strings.HasSuffix(a.Glob, "/**") {
 		ok = strings.HasPrefix(filepath.ToSlash(rel), strings.TrimSuffix(a.Glob, "**"))
 	}
 	if !ok {
 		return false
+	}
+	if exakt {
+		// Im Build gilt eine Ausnahme nur für genau den eingetragenen Wert. Ein Fehlalarm (eine
+		// Eigenschaft im minimierten Code, die wie eine Domain aussieht) darf nie eine URL auf diesen Namen freistellen (Prüfbericht Befund 12).
+		// Für „alles in diesen Dateien" bleibt der Wert `*`.
+		return a.Wert == "*" || strings.EqualFold(a.Wert, wert)
 	}
 	return a.Wert == "*" || strings.EqualFold(a.Wert, wert) || strings.HasPrefix(strings.ToLower(wert), strings.ToLower(a.Wert)+"/") ||
 		strings.EqualFold(strings.TrimRight(urlHost(wert), "/"), a.Wert)
@@ -265,29 +272,66 @@ func LadeAusnahmen(path string) ([]*Ausnahme, error) {
 // Pruefen durchsucht die Dateien (relative Pfade zu root) und liefert Verstöße sowie
 // Ausnahmen, die nichts mehr bewirken (veraltet).
 func Pruefen(root string, dateien []string, ausn []*Ausnahme) (verstoesse []Treffer, veraltet []*Ausnahme, err error) {
+	return PruefenMit(root, dateien, ausn, Optionen{})
+}
+
+// Optionen steuert die strengere Prüfung des gebauten Web-Clients.
+type Optionen struct {
+	// Build: Alles gilt als Anwendungscode (auch ein Dateiname mit `.dev.` oder `.test.` stellt nichts frei), Ausnahmen
+	// gelten nur für den genau eingetragenen Wert, und eine Datei, die sich nicht als Text lesen lässt (NUL-Byte,
+	// Bilder, Archive), ist ein Verstoß mit dem Wert `<binär>`, statt still übersprungen zu werden.
+	Build bool
+}
+
+const wertBinaer = "<binär>"
+
+func PruefenMit(root string, dateien []string, ausn []*Ausnahme, opt Optionen) (verstoesse []Treffer, veraltet []*Ausnahme, err error) {
+	erlaubt := func(rel string, t Treffer) bool {
+		ok := false
+		for _, a := range ausn {
+			if a.passt(rel, t.Wert, opt.Build) {
+				a.benutzt = true
+				ok = true
+			}
+		}
+		return ok
+	}
 	for _, rel := range dateien {
 		raw, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			return nil, nil, err
 		}
 		if istBinaer(raw) {
+			if opt.Build {
+				t := Treffer{rel, 0, wertBinaer, "Datei lässt sich nicht als Text prüfen (Binärdatei oder NUL-Byte); nur mit eigener Ausnahme `" + wertBinaer + "` erlaubt"}
+				if !erlaubt(rel, t) {
+					verstoesse = append(verstoesse, t)
+				}
+			}
 			continue
 		}
 		k := kategorieVon(rel)
-		sc := bufio.NewScanner(strings.NewReader(string(raw)))
-		sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
-		for n := 1; sc.Scan(); n++ {
-			for _, t := range scanZeile(rel, n, sc.Text(), k) {
-				erlaubt := false
-				for _, a := range ausn {
-					if a.passt(rel, t.Wert) {
-						a.benutzt = true
-						erlaubt = true
+		if opt.Build {
+			k = code
+		}
+		// Ohne Zeilenlänge-Grenze: Ein Scanner mit Puffer würde bei einer zu langen Zeile still aufhören und den Rest der
+		// Datei ungeprüft lassen (Prüfbericht Befund 11). Gebündelte Skripte haben oft sehr lange Zeilen.
+		rd := bufio.NewReader(strings.NewReader(string(raw)))
+		for n := 1; ; n++ {
+			zeile, rerr := rd.ReadString('\n')
+			if rerr != nil && rerr != io.EOF {
+				return nil, nil, fmt.Errorf("%s: Lesefehler: %w", rel, rerr)
+			}
+			if zeile != "" {
+				zeile = strings.TrimRight(zeile, "\r\n")
+				for _, t := range scanZeile(rel, n, zeile, k) {
+					if !erlaubt(rel, t) {
+						verstoesse = append(verstoesse, t)
 					}
 				}
-				if !erlaubt {
-					verstoesse = append(verstoesse, t)
-				}
+			}
+			if rerr == io.EOF {
+				break
 			}
 		}
 	}

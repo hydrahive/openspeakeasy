@@ -204,3 +204,131 @@ func TestBuildGegenprobeUndBegrenzteAusnahme(t *testing.T) {
 		t.Error("ähnlich klingende Domains dürfen von der Ausnahme nicht erfasst werden")
 	}
 }
+
+// ---- Prüfbericht (pruefer-code), Befunde 11 bis 14 ----
+
+func buildMit(t *testing.T, dateien map[string][]byte) (dir string, liste []string) {
+	t.Helper()
+	dir = t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "dist", "assets"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "dist", "index.html"), []byte("<html></html>\n"), 0o644)
+	for name, inhalt := range dateien {
+		p := filepath.Join(dir, "dist", name)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, inhalt, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	liste, err := BuildDateien(dir, "dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, liste
+}
+
+func ausnahmen(t *testing.T, inhalt string) []*Ausnahme {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "a.txt")
+	_ = os.WriteFile(f, []byte(inhalt), 0o644)
+	a, err := LadeAusnahmen(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// Befund 11: Eine Zeile über 16 MB ließ den Prüfer früher still aufhören; alles dahinter blieb ungeprüft.
+func TestBuildLangeZeileVerdecktNichts(t *testing.T) {
+	lang := append(bytesMit('x', 17_000_000), []byte("\nfetch(\"https://boese-firma.com/x\")\n")...)
+	dir, liste := buildMit(t, map[string][]byte{"assets/l.js": lang})
+	v, _, err := PruefenMit(dir, liste, nil, Optionen{Build: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v) == 0 {
+		t.Fatal("die Adresse hinter einer sehr langen Zeile wurde nicht gefunden")
+	}
+	// Eine Adresse IN der langen Zeile wird ebenfalls gefunden.
+	lang2 := append(bytesMit('x', 17_000_000), []byte(" fetch(\"https://boese-firma.com/y\")\n")...)
+	dir2, liste2 := buildMit(t, map[string][]byte{"assets/l.js": lang2})
+	if v, _, _ := PruefenMit(dir2, liste2, nil, Optionen{Build: true}); len(v) == 0 {
+		t.Fatal("die Adresse in der sehr langen Zeile wurde nicht gefunden")
+	}
+}
+
+func bytesMit(b byte, n int) []byte {
+	out := make([]byte, n)
+	for i := range out {
+		out[i] = b
+	}
+	return out
+}
+
+// Befund 12: Im Build gilt eine Ausnahme nur für den genau eingetragenen Wert. Der Fehlalarm `t.online` (ein Name ohne
+// Schema) stellt keine URL auf diesen Namen frei.
+func TestBuildAusnahmeGiltNurFuerDenEingetragenenWert(t *testing.T) {
+	ausn := func() []*Ausnahme {
+		return ausnahmen(t, "dist/assets/*.js | t.online | Fehlalarm\ndist/assets/*.js | http://www.w3.org | Kennung\n")
+	}
+	// erlaubt: genau die eingetragenen Werte
+	dir, liste := buildMit(t, map[string][]byte{"assets/ok.js": []byte("var a=t.online;var n=\"http://www.w3.org/2000/svg\"\n")})
+	v, alt, _ := PruefenMit(dir, liste, ausn(), Optionen{Build: true})
+	for _, x := range v {
+		// `www.w3.org` ohne Schema wird zusätzlich gemeldet und ist hier nicht eingetragen: das ist beabsichtigt streng
+		if x.Wert != "www.w3.org" {
+			t.Errorf("unerwarteter Verstoß: %v", x)
+		}
+	}
+	if len(alt) != 0 {
+		t.Errorf("veraltet: %v", alt)
+	}
+	// nicht erlaubt: eine URL auf den freigestellten Namen
+	dir2, liste2 := buildMit(t, map[string][]byte{"assets/b.js": []byte("fetch(\"https://t.online/sammeln\")\n")})
+	if v, _, _ := PruefenMit(dir2, liste2, ausn(), Optionen{Build: true}); len(v) == 0 {
+		t.Error("eine URL auf t.online darf durch die Ausnahme für den Namen t.online nicht freigestellt sein")
+	}
+	// Im Quellcode (kein Build) bleibt das bisherige Verhalten: Ein Host-Eintrag erlaubt URLs auf den Host.
+	dir3 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir3, "x.txt"), []byte("see https://hilfe.example.invalid/x und https://chat.mein-server.de/x\n"), 0o644)
+	a3 := ausnahmen(t, "x.txt | chat.mein-server.de | Quellcode-Ausnahme\n")
+	if v, _, _ := Pruefen(dir3, []string{"x.txt"}, a3); len(v) != 0 {
+		t.Errorf("Quellcode: Host-Ausnahme soll URLs auf den Host erlauben: %v", v)
+	}
+}
+
+// Befund 13: Im Build stellt ein Dateiname mit `.dev.` oder `.test.` nichts frei, und eine Datei, die sich nicht als Text
+// lesen lässt, ist ein Verstoß statt still übersprungen.
+func TestBuildKategorienUndBinaerdateien(t *testing.T) {
+	for _, name := range []string{"assets/app.dev.js", "assets/app.test.js", "assets/app.spec.js", "assets/e2e/x.js", "assets/testdata/x.js"} {
+		dir, liste := buildMit(t, map[string][]byte{name: []byte("x=\"http://127.0.0.1:9\"\n")})
+		if v, _, _ := PruefenMit(dir, liste, nil, Optionen{Build: true}); len(v) == 0 {
+			t.Errorf("%s: Loopback im Build muss gemeldet werden (Dateiname stellt nichts frei)", name)
+		}
+	}
+	dir, liste := buildMit(t, map[string][]byte{"assets/n.js": []byte("a\x00b\nfetch(\"https://boese-firma.com/x\")\n")})
+	v, _, _ := PruefenMit(dir, liste, nil, Optionen{Build: true})
+	if len(v) == 0 || v[0].Wert != wertBinaer {
+		t.Errorf("eine Datei mit NUL-Byte muss gemeldet werden: %v", v)
+	}
+	// Mit ausdrücklicher Ausnahme (zum Beispiel ein Bild im Build) ist sie erlaubt.
+	dir2, liste2 := buildMit(t, map[string][]byte{"assets/logo.png": []byte("\x89PNG\r\n\x1a\n\x00\x00")})
+	if v, _, _ := PruefenMit(dir2, liste2, ausnahmen(t, "dist/assets/*.png | "+wertBinaer+" | Bild ohne Text\n"), Optionen{Build: true}); len(v) != 0 {
+		t.Errorf("ausdrücklich erlaubte Binärdatei wurde gemeldet: %v", v)
+	}
+	// Im Quellcode ändert sich nichts: Binärdateien werden weiter nicht geprüft.
+	dir3 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir3, "b.bin"), []byte("a\x00https://boese-firma.com\n"), 0o644)
+	if v, _, _ := Pruefen(dir3, []string{"b.bin"}, nil); len(v) != 0 {
+		t.Errorf("Quellcode: Binärdatei darf nicht gemeldet werden: %v", v)
+	}
+}
+
+// Befund 14: Eine Ausnahme gilt nur in den Dateien, die ihr Pfadmuster trifft.
+func TestAusnahmeGiltNurImPassendenPfad(t *testing.T) {
+	dir, liste := buildMit(t, map[string][]byte{"assets/a.js": []byte("x=\"react.dev\"\n"), "andere/b.js": []byte("x=\"react.dev\"\n")})
+	ausn := ausnahmen(t, "dist/assets/*.js | react.dev | nur in assets\n")
+	v, _, _ := PruefenMit(dir, liste, ausn, Optionen{Build: true})
+	if len(v) != 1 || v[0].Datei != filepath.Join("dist", "andere", "b.js") {
+		t.Errorf("nur die Datei außerhalb des Musters darf gemeldet werden: %v", v)
+	}
+}

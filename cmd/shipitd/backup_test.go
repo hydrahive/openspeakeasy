@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -424,5 +425,336 @@ func TestT13_GleichzeitigeSicherungenKommenSichNichtInDieQuere(t *testing.T) {
 	}
 	if halb, _ := filepath.Glob(filepath.Join(ziel, ".neu-*")); len(halb) != 0 {
 		t.Fatalf("halbe Sicherungen übrig: %v", halb)
+	}
+}
+
+// ---- Prüfbericht (pruefer-code): Befunde 1 bis 5, 8, 9 ----
+
+// einfacheDatenbank legt die zwei Tabellen an, die das Skript für den Vergleichsstand liest.
+func einfacheDatenbank(t *testing.T) string {
+	t.Helper()
+	db := neueDatenbank(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for _, q := range []string{
+		"CREATE TABLE rooms (id bigint PRIMARY KEY, room_id text)",
+		"CREATE TABLE events (room_pk bigint, seq bigint, event_id text)",
+		"INSERT INTO rooms VALUES (1, '!a:example.org')",
+		"INSERT INTO events VALUES (1, 1, 'e1')",
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+func sicherungen(t *testing.T, ziel string) []string {
+	t.Helper()
+	g, _ := filepath.Glob(filepath.Join(ziel, "sicherung-*"))
+	var out []string
+	for _, p := range g {
+		out = append(out, filepath.Base(p))
+	}
+	return out
+}
+
+// Befund 1: Das Passwort der Datenbank darf nicht in den Argumenten der PostgreSQL-Programme stehen (sichtbar mit ps).
+// Die Hüllprogramme schreiben Argumente und PGPASSWORD mit und rufen dann das echte Programm auf.
+func TestT13_PasswortStehtNichtInDenArgumenten(t *testing.T) {
+	echt := pgProgramme(t)
+	hue := t.TempDir()
+	logDatei := filepath.Join(t.TempDir(), "aufrufe.log")
+	for _, prog := range []string{"pg_dump", "pg_restore", "psql"} {
+		sk := fmt.Sprintf("#!/bin/sh\n{ echo \"ARGS: $*\"; echo \"PGPASSWORD=${PGPASSWORD:-}\"; } >> %q\nexec %q \"$@\"\n", logDatei, filepath.Join(echt, prog))
+		if err := os.WriteFile(filepath.Join(hue, prog), []byte(sk), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const geheim = "Geh@eim/x:y%z"
+	db := einfacheDatenbank(t)
+	u, err := url.Parse(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(u.User.Username(), geheim)
+	mitPasswort := u.String()
+	if strings.Contains(mitPasswort, geheim) {
+		t.Fatal("Testaufbau: das Passwort muss in der Adresse kodiert stehen")
+	}
+	dir := t.TempDir()
+	ziel := t.TempDir()
+	cmd := exec.Command("sh", skriptPfad(t), "sichern", ziel)
+	cmd.Env = append(umgebung(), "SHIPIT_DATABASE_URL="+mitPasswort, "SHIPIT_DATA_DIR="+dir, "PGBIN="+hue)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("sichern: %v\n%s", err, out)
+	}
+	s := sicherungen(t, ziel)
+	if len(s) != 1 {
+		t.Fatalf("erwartet eine Sicherung: %v", s)
+	}
+	// Wiederherstellen in eine frische Datenbank, ebenfalls mit Passwort in der Adresse
+	u2, _ := url.Parse(neueDatenbank(t))
+	u2.User = url.UserPassword(u2.User.Username(), geheim)
+	cmd = exec.Command("sh", skriptPfad(t), "zurueck", filepath.Join(ziel, s[0]))
+	cmd.Env = append(umgebung(), "SHIPIT_DATABASE_URL="+u2.String(), "SHIPIT_DATA_DIR="+filepath.Join(t.TempDir(), "neu"), "PGBIN="+hue)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("zurueck: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(logDatei)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(b)
+	for _, kodiert := range []string{geheim, url.QueryEscape(geheim), "Geh%40eim"} {
+		for _, zeile := range strings.Split(log, "\n") {
+			if strings.HasPrefix(zeile, "ARGS:") && strings.Contains(zeile, kodiert) {
+				t.Fatalf("Passwort steht in den Argumenten: %s", zeile)
+			}
+		}
+	}
+	if n := strings.Count(log, "PGPASSWORD="+geheim+"\n"); n < 5 {
+		t.Fatalf("PGPASSWORD muss das entkodierte Passwort enthalten (5 Aufrufe erwartet, %d gefunden):\n%s", n, log)
+	}
+}
+
+// Befund 2: Die Wiederherstellung schreibt nie in eine Datenbank, in der schon etwas liegt, auch nicht in einem
+// anderen Schema als dem Standardschema.
+func TestT13_WiederherstellungLehntFremdeSchemataAb(t *testing.T) {
+	pgProgramme(t)
+	quelle := einfacheDatenbank(t)
+	dir := t.TempDir()
+	ziel := t.TempDir()
+	out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+quelle, "SHIPIT_DATA_DIR="+dir)
+	if err != nil {
+		t.Fatalf("sichern: %v\n%s", err, out)
+	}
+	sich := strings.TrimSpace(out[strings.LastIndex(out, "\n")+1:])
+	for name, vorher := range map[string]string{
+		"Tabelle in fremdem Schema": "CREATE SCHEMA app; CREATE TABLE app.kunden (id int)",
+		"leeres fremdes Schema":     "CREATE SCHEMA app",
+		"Tabelle im Standardschema": "CREATE TABLE fremd (id int)",
+		"Sicht":                     "CREATE VIEW v AS SELECT 1",
+	} {
+		db := neueDatenbank(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		pool, err := pgxpool.New(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, vorher); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		pool.Close()
+		cancel()
+		neu := filepath.Join(t.TempDir(), "n")
+		o, err := skript(t, []string{"zurueck", sich}, "SHIPIT_DATABASE_URL="+db, "SHIPIT_DATA_DIR="+neu)
+		if err == nil || !strings.Contains(o, "nicht leer") {
+			t.Errorf("%s: muss abgelehnt werden: err=%v out=%s", name, err, o)
+		}
+		if _, e := os.Stat(neu); e == nil {
+			t.Errorf("%s: abgelehnt, aber das Zielverzeichnis wurde angelegt", name)
+		}
+	}
+}
+
+// Befund 3 und 9: Die Aufbewahrung behält genau die neuesten KEEP echten Sicherungen und rührt nichts an, was das
+// Skript nicht selbst angelegt hat (eigene Kopien, Notizen, Ordner ohne Prüfsummen).
+func TestT13_AufbewahrungLoeschtNurEigeneSicherungen(t *testing.T) {
+	pgProgramme(t)
+	db := einfacheDatenbank(t)
+	dir := t.TempDir()
+	ziel := t.TempDir()
+	fremd := []string{"sicherung-manuell-vor-update", "sicherung-00-alt-kopie", "sicherung-20250101-000000-ohne-endung"}
+	for _, f := range fremd {
+		if err := os.MkdirAll(filepath.Join(ziel, f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ziel, "sicherung-0notiz.txt"), []byte("wichtig"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Zwei alte, aber echte Sicherungen (richtiger Name und Prüfsummendatei) und eine ohne Prüfsummen (halb).
+	for _, echt := range []string{"sicherung-20250101-000001", "sicherung-20250101-000002"} {
+		_ = os.MkdirAll(filepath.Join(ziel, echt), 0o700)
+		_ = os.WriteFile(filepath.Join(ziel, echt, "pruefsummen.txt"), nil, 0o600)
+	}
+	_ = os.MkdirAll(filepath.Join(ziel, "sicherung-20250101-000003"), 0o700) // passt im Namen, hat aber keine Prüfsummen
+	var letzte string
+	for i := 0; i < 3; i++ {
+		out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+db, "SHIPIT_DATA_DIR="+dir, "SHIPIT_BACKUP_KEEP=2")
+		if err != nil {
+			t.Fatalf("sichern: %v\n%s", err, out)
+		}
+		letzte = filepath.Base(strings.TrimSpace(out[strings.LastIndex(out, "\n")+1:]))
+		time.Sleep(1100 * time.Millisecond) // verschiedene Sekunden, damit die Namen verschieden sind
+	}
+	echte := 0
+	for _, s := range sicherungen(t, ziel) {
+		if _, err := os.Stat(filepath.Join(ziel, s, "pruefsummen.txt")); err == nil {
+			echte++
+		}
+	}
+	if echte != 2 {
+		t.Errorf("erwartet genau 2 echte Sicherungen (KEEP=2), gefunden %d: %v", echte, sicherungen(t, ziel))
+	}
+	if _, err := os.Stat(filepath.Join(ziel, letzte, "pruefsummen.txt")); err != nil {
+		t.Errorf("die neueste Sicherung %s muss erhalten bleiben", letzte)
+	}
+	for _, f := range append(fremd, "sicherung-0notiz.txt", "sicherung-20250101-000003") {
+		if _, err := os.Stat(filepath.Join(ziel, f)); err != nil {
+			t.Errorf("%s gehört nicht zu den Sicherungen und muss bleiben: %v", f, err)
+		}
+	}
+}
+
+// Befund 4: Nach einem harten Abbruch (SIGKILL) bleibt ein halber Arbeitsordner zurück, in dem ein halber Dump liegen
+// kann. Der nächste Lauf räumt ihn weg. Bei SIGTERM räumt das Skript selbst auf.
+func TestT13_RestNachHartemAbbruchWirdBeimNaechstenLaufEntfernt(t *testing.T) {
+	pgProgramme(t)
+	db := einfacheDatenbank(t)
+	dir := t.TempDir()
+	ziel := t.TempDir()
+	rest := filepath.Join(ziel, ".neu-20250101-000000")
+	if err := os.MkdirAll(rest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rest, "datenbank.dump"), []byte("halb"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+db, "SHIPIT_DATA_DIR="+dir); err != nil {
+		t.Fatalf("sichern: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(rest); err == nil {
+		t.Error("der Rest eines abgebrochenen Laufs muss beim nächsten Lauf entfernt werden")
+	}
+	if h, _ := filepath.Glob(filepath.Join(ziel, ".neu-*")); len(h) != 0 {
+		t.Errorf("Arbeitsordner übrig: %v", h)
+	}
+}
+
+func TestT13_TermAbbruchRaeumtAufUndBeendetMitFehler(t *testing.T) {
+	echt := pgProgramme(t)
+	hue := t.TempDir()
+	// pg_dump wird durch ein langsames Programm ersetzt, damit das Signal sicher mitten im Lauf eintrifft. Es endet nach
+	// SIGTERM mit ERFOLG (Code 0): So hängt das Ergebnis allein an der Falle des Skripts. Ein Programm, das nach dem
+	// Signal mit Fehler endet, ließe `set -e` das Skript ohnehin abbrechen und die Falle bliebe ungeprüft.
+	// Es legt die Dump-Datei an, damit ein Skript, das nach dem Signal weiterliefe, eine vollständige Sicherung
+	// erzeugen würde und der Test das sähe.
+	sk := "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --file=*) : > \"${a#--file=}\";; esac; done\ntrap 'exit 0' TERM\nsleep 30 &\nwait\n"
+	if err := os.WriteFile(filepath.Join(hue, "pg_dump"), []byte(sk), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"pg_restore", "psql"} {
+		if err := os.Symlink(filepath.Join(echt, p), filepath.Join(hue, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ziel := t.TempDir()
+	cmd := exec.Command("sh", skriptPfad(t), "sichern", ziel)
+	cmd.Env = append(umgebung(), "SHIPIT_DATABASE_URL="+einfacheDatenbank(t), "SHIPIT_DATA_DIR="+t.TempDir(), "PGBIN="+hue)
+	// Eigene Prozessgruppe: systemd schickt das Signal an die ganze Gruppe (KillMode=control-group), nicht nur an das
+	// Skript. Ein `sh` schiebt ein Signal auf, solange sein Kindprogramm läuft; erst wenn das endet, läuft die Falle.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// warten, bis der Arbeitsordner existiert
+	for i := 0; i < 100; i++ {
+		if h, _ := filepath.Glob(filepath.Join(ziel, ".neu-*")); len(h) == 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if h, _ := filepath.Glob(filepath.Join(ziel, ".neu-*")); len(h) != 1 {
+		t.Fatalf("Arbeitsordner nicht entstanden: %v", h)
+	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("nach SIGTERM muss das Skript mit Fehler enden")
+		}
+	case <-time.After(15 * time.Second):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		t.Fatal("das Skript reagiert nicht auf SIGTERM")
+	}
+	if h, _ := filepath.Glob(filepath.Join(ziel, ".neu-*")); len(h) != 0 {
+		t.Errorf("nach SIGTERM darf kein Arbeitsordner bleiben: %v", h)
+	}
+	if s := sicherungen(t, ziel); len(s) != 0 {
+		t.Errorf("nach SIGTERM darf keine Sicherung entstehen: %v", s)
+	}
+}
+
+// Befund 8: Der Vergleichsstand steht in den Prüfsummen und wird beim Wiederherstellen kontrolliert.
+func TestT13_VergleichsstandIstGeschuetzt(t *testing.T) {
+	pgProgramme(t)
+	db := einfacheDatenbank(t)
+	ziel := t.TempDir()
+	out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+db, "SHIPIT_DATA_DIR="+t.TempDir())
+	if err != nil {
+		t.Fatalf("sichern: %v\n%s", err, out)
+	}
+	sich := strings.TrimSpace(out[strings.LastIndex(out, "\n")+1:])
+	ps, err := os.ReadFile(filepath.Join(sich, "pruefsummen.txt"))
+	if err != nil || !strings.Contains(string(ps), "verlauf.txt") {
+		t.Fatalf("verlauf.txt muss in den Prüfsummen stehen: %v\n%s", err, ps)
+	}
+	f, err := os.OpenFile(filepath.Join(sich, "verlauf.txt"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("gefälscht\n")
+	f.Close()
+	o, err := skript(t, []string{"zurueck", sich}, "SHIPIT_DATABASE_URL="+neueDatenbank(t), "SHIPIT_DATA_DIR="+filepath.Join(t.TempDir(), "x"))
+	if err == nil || !strings.Contains(o, "beschädigt") {
+		t.Fatalf("veränderter Vergleichsstand muss erkannt werden: err=%v out=%s", err, o)
+	}
+}
+
+// Befund 5: Ändert sich eine Datei, während tar sie liest (zum Beispiel ein Upload), scheitert die Sicherung nicht,
+// sondern versucht es erneut.
+func TestT13_TarWiederholtBeiGeaenderterDatei(t *testing.T) {
+	echt := pgProgramme(t)
+	hue := t.TempDir()
+	zaehler := filepath.Join(t.TempDir(), "zaehler")
+	// Das erste tar endet mit Code 1 (wie GNU tar bei „Datei hat sich beim Lesen geändert“), danach läuft das echte.
+	echtesTar, err := exec.LookPath("tar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Absoluter Pfad: Ein Aufruf über den Suchpfad fände das Hüllprogramm wieder und liefe endlos im Kreis.
+	sk := fmt.Sprintf("#!/bin/sh\nif [ ! -e %q ]; then : > %q; %q \"$@\"; exit 1; fi\nexec %q \"$@\"\n", zaehler, zaehler, echtesTar, echtesTar)
+	if err := os.WriteFile(filepath.Join(hue, "tar"), []byte(sk), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"pg_dump", "pg_restore", "psql"} {
+		if err := os.Symlink(filepath.Join(echt, p), filepath.Join(hue, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "datei"), []byte("x"), 0o600)
+	ziel := t.TempDir()
+	cmd := exec.Command("sh", skriptPfad(t), "sichern", ziel)
+	cmd.Env = append(umgebung(), "SHIPIT_DATABASE_URL="+einfacheDatenbank(t), "SHIPIT_DATA_DIR="+dir, "PGBIN="+echt,
+		"PATH="+hue+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Sicherung muss nach einem Wiederholungsversuch gelingen: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "neuer Versuch") {
+		t.Errorf("der Wiederholungsversuch muss gemeldet werden:\n%s", out)
+	}
+	if s := sicherungen(t, ziel); len(s) != 1 {
+		t.Errorf("erwartet eine Sicherung: %v", s)
 	}
 }

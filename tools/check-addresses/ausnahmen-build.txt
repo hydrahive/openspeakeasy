@@ -6,9 +6,14 @@
 #
 # Alle Einträge stammen aus gebündelten Bibliotheken (React, React Router), nicht aus eigenem Code. Der Build
 # enthält keine Serveradresse. Belegt am Build vom 2026-12-06: Der Client holt Adresse und Servername beim Start
-# von GET /config. Die Namen stehen als Wert, die Prüfung erlaubt danach jede URL auf genau diesem Host.
+# von GET /config. Eine Ausnahme gilt nur für den genau eingetragenen Wert, nicht für Verwandtes.
 
-internal/webui/dist/assets/*.js | www.w3.org | XML-Namensräume (SVG, MathML, XHTML) in React-DOM. Das sind Kennungen, die der Browser nie aufruft, keine Verbindungsziele
-internal/webui/dist/assets/*.js | react.dev  | Verweis in Reacts Fehlermeldungstext (https://react.dev/errors/<Nummer>). Er wird nur als Text ausgegeben und nie abgerufen
-internal/webui/dist/assets/*.js | e.info     | Fehlalarm: Eigenschaft `info` einer minimierten Variable (e.info === "react-transition" in React Router), kein Domainname
-internal/webui/dist/assets/*.js | t.online   | Fehlalarm: Eigenschaft `online` einer minimierten Variable, kein Domainname
+# Im Build gilt eine Ausnahme nur für den GENAU eingetragenen Wert (Prüfbericht Befund 12): Der Prüfer meldet eine URL
+# als `Schema://Host` und einen Namen ohne Schema getrennt, beide stehen deshalb einzeln hier. Das Pfadstück einer URL
+# sieht der Prüfer nicht: Ein Aufruf einer anderen Adresse auf demselben Host würde also ebenfalls durchgehen.
+internal/webui/dist/assets/*.js | http://www.w3.org | XML-Namensräume (SVG, MathML, XLink, XML) in React-DOM, zum Beispiel http://www.w3.org/2000/svg. Das sind Kennungen, die der Browser nie aufruft, keine Verbindungsziele
+internal/webui/dist/assets/*.js | www.w3.org       | Derselbe Namensraum, als Name ohne Schema gemeldet
+internal/webui/dist/assets/*.js | https://react.dev | Verweis in Reacts Fehlermeldungstext (https://react.dev/errors/<Nummer>). Er wird nur als Text ausgegeben und nie abgerufen
+internal/webui/dist/assets/*.js | react.dev         | Derselbe Verweis, als Name ohne Schema gemeldet
+internal/webui/dist/assets/*.js | e.info | Fehlalarm: Eigenschaft `info` einer minimierten Variable (e.info === "react-transition" in React Router), kein Domainname
+internal/webui/dist/assets/*.js | t.online | Fehlalarm: Eigenschaft `online` einer minimierten Variable, kein Domainname

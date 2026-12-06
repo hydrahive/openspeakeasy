@@ -5,6 +5,8 @@
 [Unit]
 Description=shipit-connect Sicherung
 After=postgresql.service
+# Ein Fehlschlag bleibt sonst still. Trage hier eine eigene Einheit ein, die dich benachrichtigt (nicht Teil der Vorlage):
+#OnFailure=shipit-backup-fehler@%n.service
 
 [Service]
 Type=oneshot
@@ -13,6 +15,9 @@ Group=shipit
 EnvironmentFile=/etc/shipit/shipit.env
 # Anzahl der aufbewahrten Sicherungen (Standard 14).
 Environment=SHIPIT_BACKUP_KEEP=14
+# Eine hängende Sicherung bricht nach vier Stunden ab, statt alle folgenden zu blockieren (das Skript wartet auf eine
+# laufende Sicherung höchstens SHIPIT_BACKUP_LOCK_WAIT Sekunden, Standard 7200).
+TimeoutStartSec=4h
 ExecStart=/usr/local/bin/shipit-backup.sh sichern /var/backups/shipit
 NoNewPrivileges=true
 ProtectSystem=strict

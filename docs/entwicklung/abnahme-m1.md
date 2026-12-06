@@ -162,7 +162,9 @@ Plan: „Datenbankwiederherstellung aus Sicherung auf frischer Instanz liefert d
 
 - `TestT13_SicherungUndWiederherstellung` (`cmd/shipitd/backup_test.go`): echte Programmdatei, echte Datenbank, echtes Skript. Wiederherstellung auf einer frischen, leeren Instanz: gleiche Anmeldung, Verlauf Zeile für Zeile gleich, Anhang Byte für Byte, `identity.json` gleich; Neustart des Servers verliert nichts.
 - `TestT13_WiederherstellungSchuetztVorUeberschreiben`, `TestT13_AufbewahrungUndFehlendeEinstellung`, `TestT13_GleichzeitigeSicherungenKommenSichNichtInDieQuere`.
-- Mutationen am Skript (fünf Stück plus Sperre) lassen die Tests scheitern.
+- Mutationen am Skript (zwölf Stück: Verzeichnis nicht gesichert, Prüfsummen nicht geprüft, Schutz vor nicht leerem Ziel, halbe Sicherung, Sperre, Passwort in der Adresse, Prüfung nur im Standardschema, Aufbewahrung löscht Fremdes, Rest nach hartem Abbruch, `SIGTERM` ohne Abbruch, Vergleichsstand ohne Prüfsumme, `tar` ohne Wiederholung) lassen jeweils den zuständigen Test scheitern.
+- **Nachgebessert nach dem unabhängigen Code-Review (Befunde 1 bis 5, 7 bis 9):** Passwort steht nicht mehr in den Argumenten von `pg_dump`/`psql`; Wiederherstellung prüft alle Schemata und läuft in einer Transaktion; Aufbewahrung rührt nur eigene Sicherungen an; Reste nach hartem Abbruch räumt der nächste Lauf weg; `SIGTERM` beendet das Skript; Vergleichsstand steht in den Prüfsummen und wird beim Wiederherstellen verglichen; `tar` wiederholt bei geänderter Datei; die Sperre hat ein Zeitlimit.
+- **Vorher falsch im Handbuch und im Skriptkommentar:** „Passwörter erscheinen so nicht in der Prozessliste", „überschreibt nie etwas" und „behält die neuesten KEEP Sicherungen". Alle drei Aussagen stimmten nicht und sind korrigiert.
 - **Nicht belegt:** Wiederherstellung auf einem **anderen Rechner** oder mit **anderer PostgreSQL-Hauptversion**; große Datenmengen; Schreiben während der Sicherung; ein echter nächtlicher Lauf unter systemd (`systemd-analyze` akzeptiert die Dateien, mehr nicht). Details: `docs/manual/server/betrieb.md`.
 - **„Neustart aller Dienste":** Es gibt nur **einen** Dienst (`shipitd`), PostgreSQL gehört dem Betreiber. Getestet ist der Neustart von `shipitd`. Ein Neustart der Datenbank wurde nicht getestet.
 - **Compose:** Der Plan nennt Betrieb mit „Compose (oder Systemd-Dateien)". Gebaut sind **systemd-Dateien** (Alternative im Plan). Eine Compose-Datei gibt es nicht; Docker ist auf dem Entwicklungsrechner nicht verfügbar. Bei Bedarf eigener Auftrag.
@@ -179,7 +181,9 @@ Plan: „Datenbankwiederherstellung aus Sicherung auf frischer Instanz liefert d
 ### T16 Keine festen Adressen
 
 - `tools/check-addresses` (`make addresses`) durchsucht alle versionierten Dateien **und den gebauten Web-Client**. Gegenproben: eingeschleuste IP, Domain, URL im Quelltext und im Build werden gefunden, ähnlich klingende Domains werden nicht freigestellt (`scan_test.go`). Mutation am Client-Quelltext: `make addresses` scheitert.
-- Der Build hat vier begründete Ausnahmen (React-Kennungen und -Fehlertext, zwei Fehlalarme), eigene Liste.
+- Der Build hat vier begründete Werte (sechs Einträge: React-Kennungen und -Fehlertext je mit und ohne Schema, zwei Fehlalarme), eigene Liste.
+- **Nachgebessert nach dem unabhängigen Code-Review (Befunde 11 bis 14):** Eine Zeile über 16 MB ließ den Prüfer früher still aufhören (alles dahinter ungeprüft, Ausgang „in Ordnung"); jetzt wird jede Zeile geprüft. Im Build gilt eine Ausnahme nur für den **genau eingetragenen Wert** (früher stellte ein Fehlalarm, der wie eine Domain aussah, jede URL auf diesen Namen frei). Im Build stellt ein Dateiname mit `.dev.`/`.test.` nichts mehr frei, und eine Datei mit NUL-Byte oder eine Binärdatei ist ein Verstoß statt übersprungen. Vier Gegenproben am Prüfer.
+- **Weiterhin nicht erkannt:** der Pfad hinter einem erlaubten Host, seltene Endungen, zusammengesetzte Adressen (`adressregel.md`).
 - Grenze: geprüft ist der **Text**. Ein Aufruf einer fremden Adresse zur Laufzeit wäre nicht sichtbar, ebenso zusammengesetzte Adressen.
 
 ### T17 Zwei Server, ein Build
@@ -199,9 +203,11 @@ Plan: Start ohne `server_name` oder `public_base_url` bricht ab; Änderung von `
 
 | Nr. | Punkt | Wer entscheidet oder handelt |
 |---|---|---|
+| 0 | **Review in Teilen:** Sicherheitsprüfung Teil 1 (Konten, Sitzungen, Rechte) und Code-Review Teil 1 (Sicherung, `check-addresses`) sind durch, ihre Befunde behoben oder entschieden. **Es fehlen** Sicherheit Teil 2 (Anhänge, Medienserver, Signalisierung, Eingaben) und Code-Review für den Rest. | Agent beauftragt |
+| 0a | **B3 (Aussperren über die Sperre je Name) und B4 (gefälschte Proxy-Kopfzeile bei direkt erreichbarem Server)** aus der Sicherheitsprüfung sind **nicht geändert**, Entwurfsfragen | Auftraggeber |
 | 1 | **T10 aus zwei getrennten Netzen** (Schritte 1 bis 6, Laufzeit, Log, UDP gesperrt, Netzwechsel) fehlt | Auftraggeber (zweites Netz) gemeinsam mit dem Agenten |
 | 2 | **T13 am VPS** und mit anderem Rechner oder anderer Datenbankversion fehlt | Auftraggeber, sobald ein VPS freigegeben ist |
-| 3 | **Unabhängiger Review** (`code-review`, `security-audit`) steht aus | Agent beauftragt Prüfer |
+| 3 | **Unabhängiger Review vollständig** (siehe Zeile 0) | Agent beauftragt Prüfer |
 | 4 | **T8 Wortlaut** „25 MB" gegen 25 MiB | Auftraggeber: Plan angleichen oder Meldung ändern |
 | 5 | **T18 Wortlaut** („oder `public_base_url`") ist durch ADR 0007 überholt | Plantext nachführen, auf Anweisung |
 | 6 | **Compose-Datei** fehlt (systemd-Dateien gebaut) | Auftraggeber: Bedarf klären |
