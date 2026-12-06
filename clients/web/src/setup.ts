@@ -6,14 +6,32 @@ import type { SetupFinishInput } from "./api";
 
 export type TLSChoice = "off" | "proxy" | "self" | "acme";
 
-/** TLS-Wahlmöglichkeiten im Server (setup.finishInput.TLS): off und proxy sind gebaut und wählbar;
- * self (selbst erzeugtes Zertifikat) und acme (automatisch über eine Domain) kommen erst mit ADR 0011
- * Scheibe 3 — bis dahin ausgegraut mit Badge, nichts vortäuschen (Projektregel). */
+/** TLS-Wahlmöglichkeiten im Server (setup.finishInput.TLS, ADR 0011 Scheibe 3): alle vier sind gebaut. */
 export const TLS_CHOICES: readonly TLSChoice[] = ["off", "proxy", "self", "acme"];
-export const TLS_COMING_LATER: readonly TLSChoice[] = ["self", "acme"];
 
-export function isTLSSelectable(choice: TLSChoice): boolean {
-  return !TLS_COMING_LATER.includes(choice);
+/** Prüft die Kombination aus öffentlicher Adresse und TLS-Wahl wie der Server (config.Load):
+ * acme braucht eine https-Adresse mit einem Hostnamen (keine IP, kein localhost). null = in Ordnung. */
+export function reachabilityProblem(data: Pick<SetupData, "publicBaseURL" | "tls">): string | null {
+  if (data.tls !== "acme") return null;
+  const raw = data.publicBaseURL.trim();
+  if (!raw) return "Für ein automatisches Zertifikat braucht es eine öffentliche Adresse (https://<deine-domain>).";
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "Die öffentliche Adresse ist keine gültige Adresse.";
+  }
+  if (u.protocol !== "https:") return "Für ein automatisches Zertifikat muss die öffentliche Adresse mit https:// beginnen.";
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (host === "localhost" || /^[0-9.]+$/.test(host) || host.includes(":")) {
+    return "Ein automatisches Zertifikat gibt es nur für einen Domainnamen, nicht für eine IP-Adresse oder localhost.";
+  }
+  return null;
+}
+
+/** Ob die Seite nach dem Abschluss unter https erreichbar ist (der Server macht TLS selbst). */
+export function serverDoesTLS(tls: TLSChoice): boolean {
+  return tls === "self" || tls === "acme";
 }
 
 export const SETUP_STEPS = ["code", "servername", "reachability", "database", "owner", "summary", "done"] as const;
@@ -109,7 +127,7 @@ export function canAdvance(step: SetupStep, data: SetupData): boolean {
     case "servername":
       return data.serverName.trim().length > 0;
     case "reachability":
-      return isTLSSelectable(data.tls);
+      return reachabilityProblem(data) === null;
     case "database":
       return data.dataDir.trim().length > 0 && (data.managedDB || data.databaseURL.trim().length > 0);
     case "owner":
@@ -118,4 +136,13 @@ export function canAdvance(step: SetupStep, data: SetupData): boolean {
     case "done":
       return true;
   }
+}
+
+/** Ziel des Knopfs „Zur Anmeldung“: Macht der Server TLS selbst, liegt die Anmeldung unter https. Mit fester
+ * öffentlicher Adresse dort, sonst unter derselben Adresse wie diese Seite, nur mit https. */
+export function loginURL(data: Pick<SetupData, "publicBaseURL" | "tls">, loc: Pick<Location, "protocol" | "host"> = window.location): string {
+  const base = data.publicBaseURL.trim().replace(/\/+$/, "");
+  if (base) return base + "/#/anmelden";
+  if (serverDoesTLS(data.tls)) return "https://" + loc.host + "/#/anmelden";
+  return "/#/anmelden";
 }

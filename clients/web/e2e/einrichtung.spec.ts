@@ -136,11 +136,13 @@ test.describe.serial("Einrichtungsassistent #/einrichtung (eigene, vom Server ve
     // ---- Schritt 3: Erreichbarkeit ----
     await expect(page.getByRole("heading", { name: "Erreichbarkeit" })).toBeVisible();
     await shot("03-erreichbarkeit.png");
-    // self/acme sind ausgegraut (kommen mit Scheibe 3) und dürfen nicht wählbar sein.
-    await expect(page.getByRole("radio", { name: /Selbst erzeugtes Zertifikat/ })).toBeDisabled();
-    await expect(page.getByRole("radio", { name: /Automatisch über eine Domain/ })).toBeDisabled();
-    await expect(page.getByText("kommt mit Scheibe 3")).toHaveCount(2);
-    // "off" ist schon vorgewählt (Voreinstellung); einfach weiter.
+    // Alle vier TLS-Wahlen sind wählbar (Scheibe 3). acme ohne öffentliche Adresse sperrt "Weiter" mit Hinweis.
+    await page.getByRole("radio", { name: /Automatisches Zertifikat für eine eigene Domain/ }).check();
+    await expect(page.getByRole("note")).toContainText("öffentliche Adresse");
+    await expect(page.getByRole("button", { name: "Weiter" })).toBeDisabled();
+    // Zurück auf "off" (dieser Durchlauf prüft den http-Weg); "off" war die Voreinstellung.
+    await page.getByRole("radio", { name: /Kein TLS/ }).check();
+    await expect(page.getByRole("note")).toHaveCount(0);
     await page.getByRole("button", { name: "Weiter" }).click();
 
     // ---- Schritt 4: Datenverzeichnis und Datenbank (eigene Datenbank, Voreinstellung) ----
@@ -181,5 +183,101 @@ test.describe.serial("Einrichtungsassistent #/einrichtung (eigene, vom Server ve
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(page.getByRole("button", { name: "Konto-Menü" })).toBeVisible({ timeout: 10_000 });
     await shot("10-angemeldet.png");
+  });
+});
+
+// Zweiter Durchlauf (ADR 0011, Scheibe 3, Teil C): Der Assistent wählt "Selbst erzeugtes Zertifikat". Nach dem
+// Abschluss spricht der Server auf derselben Adresse https mit eigener Stelle; die Anmeldung gelingt dort OHNE
+// SPEAKEASY_ALLOW_INSECURE_HTTP. Der Browser bestätigt die unbekannte Stelle per ignoreHTTPSErrors (entspricht
+// dem einmaligen Bestätigen der Warnung durch den Nutzer).
+test.describe.serial("Einrichtungsassistent mit selbst erzeugtem Zertifikat", () => {
+  let dataDir: string;
+  let child: ChildProcess | null = null;
+  let listen: string;
+  let stderrLog = "";
+
+  test.beforeAll(async () => {
+    if (!existsSync(bin)) throw new Error(`${bin} fehlt: erst \`make build\` ausführen`);
+    dataDir = mkdtempSync(join("/tmp", "sp-setls-"));
+    const port = await freePort();
+    listen = `127.0.0.1:${port}`;
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      SPEAKEASY_SETUP_LISTEN: listen,
+      SPEAKEASY_CONFIG_FILE: join(dataDir, "speakeasy.env"),
+      SPEAKEASY_LISTEN: listen,
+      SPEAKEASY_MEDIA_PORT: String(await freePort()),
+      SPEAKEASY_MEDIA_ALLOW_LOOPBACK: "true",
+    };
+    child = spawn(bin, [], { env, stdio: ["ignore", "ignore", "pipe"] });
+    child.stderr?.on("data", (d) => {
+      stderrLog += d.toString();
+    });
+    const deadline = Date.now() + 10_000;
+    while (!stderrLog.includes("Einrichtungscode:") && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (child.exitCode !== null) throw new Error("speakeasyd ist vorzeitig beendet:\n" + stderrLog);
+    }
+    if (!stderrLog.includes("Einrichtungscode:")) throw new Error("Kein Einrichtungscode im Protokoll gefunden:\n" + stderrLog);
+  });
+
+  test.afterAll(async () => {
+    if (child && child.exitCode === null) {
+      child.kill("SIGTERM");
+      for (let i = 0; i < 200 && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
+      if (child.exitCode === null) child.kill("SIGKILL");
+    }
+    const left = postgresPidsUnder(dataDir);
+    for (const pid of left) {
+      try {
+        process.kill(Number(pid), "SIGTERM");
+      } catch {
+        /* schon beendet */
+      }
+    }
+    rmSync(dataDir, { recursive: true, force: true });
+    expect(left, "nach dem Beenden von speakeasyd darf kein PostgreSQL übrig sein").toEqual([]);
+  });
+
+  test("TLS self wählen, danach Anmeldung über https", async ({ browser }) => {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    const page = await context.newPage();
+    const code = stderrLog.match(/Einrichtungscode:\s*([A-Za-z0-9]+)/)![1]!;
+    await page.goto(`http://${listen}/#/einrichtung`);
+    await page.getByLabel("Einrichtungscode").fill(code);
+    await page.getByRole("button", { name: "Weiter" }).click();
+    await page.getByLabel("Servername", { exact: true }).fill("heim.example.org");
+    await page.getByRole("button", { name: "Weiter" }).click();
+    await expect(page.getByRole("heading", { name: "Erreichbarkeit" })).toBeVisible();
+    await page.getByRole("radio", { name: /Selbst erzeugtes Zertifikat/ }).check();
+    await expect(page.getByText(/eigenen Zertifizierungsstelle/)).toBeVisible();
+    await page.getByRole("button", { name: "Weiter" }).click();
+    await page.getByLabel("Datenverzeichnis", { exact: true }).fill(join(dataDir, "d"));
+    await page.getByRole("button", { name: "Weiter" }).click();
+    await page.getByLabel("Benutzername").fill("berta");
+    await page.getByLabel("Anzeigename").fill("Berta");
+    await page.getByLabel("Passwort", { exact: true }).fill("korrektes pferd batterie");
+    await page.getByLabel("Passwort wiederholen").fill("korrektes pferd batterie");
+    await page.getByRole("button", { name: "Weiter" }).click();
+    await page.getByRole("button", { name: "Einrichtung abschließen" }).click();
+    await expect(page.getByRole("heading", { name: "Einrichtung abgeschlossen" })).toBeVisible({ timeout: 10_000 });
+
+    // Der Normalbetrieb spricht jetzt https; die Seite (noch über http geladen) kann /healthz nicht mehr per http
+    // erreichen. Der Knopf führt zur https-Adresse. Erst warten, bis der Server dort antwortet.
+    const httpsBase = `https://${listen}`;
+    await expect
+      .poll(async () => (await context.request.get(`${httpsBase}/healthz`).then((r) => r.status(), () => 0)), { timeout: 30_000 })
+      .toBe(200);
+    await expect(page.getByRole("link", { name: "Zur Anmeldung" })).toHaveAttribute("href", `${httpsBase}/#/anmelden`, { timeout: 30_000 });
+    await page.goto(`${httpsBase}/#/anmelden`);
+    await expect(page.getByRole("heading", { name: "Anmelden" })).toBeVisible();
+    await page.getByLabel("Benutzername").fill("berta");
+    await page.getByLabel("Passwort").fill("korrektes pferd batterie");
+    await page.getByRole("button", { name: "Anmelden" }).click();
+    await expect(page.getByRole("button", { name: "Konto-Menü" })).toBeVisible({ timeout: 10_000 });
+    // Die Stelle liegt im Datenverzeichnis, ihr Fingerabdruck steht im Protokoll.
+    expect(existsSync(join(dataDir, "d", "tls", "ca.crt"))).toBe(true);
+    expect(stderrLog).toContain("tls_ca_fingerprint_sha256=");
+    await context.close();
   });
 });

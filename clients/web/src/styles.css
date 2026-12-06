@@ -323,6 +323,8 @@ button:has(svg.icon), .btn:has(svg.icon), .linklike:has(svg.icon) { display: inl
 .tls-option, .db-option { display: flex; align-items: flex-start; gap: .5rem; font-weight: 400; cursor: pointer; }
 .tls-option input, .db-option input { margin-top: .2rem; flex: none; width: auto; }
 .tls-option.coming-later { color: var(--mu); cursor: not-allowed; }
+.tls-hint { display: block; margin-top: .2rem; }
+.hint.warn { color: var(--warn); }
 .tls-option .badge.plan { margin-left: auto; flex: none; }
 .setup-summary { display: grid; grid-template-columns: 11rem 1fr; gap: .35rem 1rem; margin: 0 0 1rem; }
 .setup-summary dt { color: var(--mu); font-size: 12.5px; }

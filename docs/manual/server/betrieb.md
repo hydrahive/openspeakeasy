@@ -93,8 +93,9 @@ Fehlt die Einrichtung, startet `speakeasyd` nicht mit einer Fehlerliste, sondern
 > eine beliebige Seite eines unkonfigurierten Servers auf, leitet der Client automatisch zur Einrichtung weiter.
 > Geprüft (automatischer Browser-Test, Playwright, echte Programmdatei): kompletter Ablauf von `speakeasyd` ohne jede
 > Konfiguration bis zur Anmeldung als neu angelegter Besitzer, über alle sechs Schritte der Seite, mit eigener (vom
-> Server selbst betriebener) Datenbank; dabei auch falscher Code (Fehlertext), die ausgegrauten TLS-Optionen „self“
-> und „acme“ mit Schild „kommt mit Scheibe 3“, und kein verbleibender PostgreSQL-Prozess nach dem Testlauf. Go-Tests im
+> Server selbst betriebener) Datenbank; dabei auch falscher Code (Fehlertext), die Sperre von „acme“ ohne öffentliche
+> Adresse, ein zweiter Durchlauf mit „self“ bis zur Anmeldung über `https`, und kein verbleibender PostgreSQL-Prozess
+> nach dem Testlauf. Go-Tests im
 > Paket `internal/setup`: falscher und richtiger Code, Sperre nach Fehlversuchen, fremde `Origin`, Abschluss mit
 > fremder und mit eigener Datenbank (die eigene Instanz ist danach gestoppt), nicht beschreibbares Konfigurationsziel
 > (mit und ohne explizit gesetztes `SPEAKEASY_CONFIG_FILE`, jeweils kein Besitzer und keine Datei irgendwo), ein

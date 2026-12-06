@@ -3,13 +3,15 @@ import {
   buildFinishInput,
   canAdvance,
   initialSetupData,
-  isTLSSelectable,
+  reachabilityProblem,
+  serverDoesTLS,
+  loginURL,
   nextStep,
   passwordMismatch,
   prevStep,
   SETUP_STEPS,
   stepIndex,
-  TLS_COMING_LATER,
+  TLS_CHOICES,
   usernamePreview,
   type SetupData,
 } from "./setup";
@@ -34,15 +36,23 @@ describe("Schrittfolge", () => {
   });
 });
 
-describe("TLS-Wahl (nur off und proxy sind gebaut, Scheibe 3 bringt self/acme)", () => {
-  it("off und proxy sind wählbar, self und acme (noch) nicht", () => {
-    expect(isTLSSelectable("off")).toBe(true);
-    expect(isTLSSelectable("proxy")).toBe(true);
-    expect(isTLSSelectable("self")).toBe(false);
-    expect(isTLSSelectable("acme")).toBe(false);
+describe("TLS-Wahl (ADR 0011 Scheibe 3: alle vier gebaut)", () => {
+  it("off, proxy und self brauchen keine Adresse", () => {
+    for (const tls of ["off", "proxy", "self"] as const) {
+      expect(reachabilityProblem({ tls, publicBaseURL: "" })).toBeNull();
+    }
   });
-  it("TLS_COMING_LATER nennt genau self und acme", () => {
-    expect(TLS_COMING_LATER).toEqual(["self", "acme"]);
+  it("acme verlangt eine https-Adresse mit Domainnamen (wie config.Load im Server)", () => {
+    expect(reachabilityProblem({ tls: "acme", publicBaseURL: "" })).toMatch(/öffentliche Adresse/);
+    expect(reachabilityProblem({ tls: "acme", publicBaseURL: "http://chat.example.org" })).toMatch(/https/);
+    expect(reachabilityProblem({ tls: "acme", publicBaseURL: "https://192.0.2.7" })).toMatch(/IP-Adresse/);
+    expect(reachabilityProblem({ tls: "acme", publicBaseURL: "https://[2001:db8::1]" })).toMatch(/IP-Adresse/);
+    expect(reachabilityProblem({ tls: "acme", publicBaseURL: "https://localhost" })).toMatch(/localhost/);
+    expect(reachabilityProblem({ tls: "acme", publicBaseURL: "kein url" })).toMatch(/gültige/);
+    expect(reachabilityProblem({ tls: "acme", publicBaseURL: " https://chat.example.org " })).toBeNull();
+  });
+  it("serverDoesTLS: nur self und acme", () => {
+    expect(TLS_CHOICES.filter(serverDoesTLS)).toEqual(["self", "acme"]);
   });
 });
 
@@ -109,11 +119,11 @@ describe("canAdvance (reine Formprüfung je Schritt, keine Serverantwort)", () =
     expect(canAdvance("servername", initialSetupData())).toBe(false);
     expect(canAdvance("servername", { ...initialSetupData(), serverName: "chat.example.org" })).toBe(true);
   });
-  it("Schritt 'reachability' lässt nur eine wählbare TLS-Option zu", () => {
+  it("Schritt 'reachability': acme nur mit passender Adresse", () => {
     expect(canAdvance("reachability", { ...initialSetupData(), tls: "off" })).toBe(true);
-    expect(canAdvance("reachability", { ...initialSetupData(), tls: "proxy" })).toBe(true);
-    expect(canAdvance("reachability", { ...initialSetupData(), tls: "self" })).toBe(false);
+    expect(canAdvance("reachability", { ...initialSetupData(), tls: "self" })).toBe(true);
     expect(canAdvance("reachability", { ...initialSetupData(), tls: "acme" })).toBe(false);
+    expect(canAdvance("reachability", { ...initialSetupData(), tls: "acme", publicBaseURL: "https://chat.example.org" })).toBe(true);
   });
   it("Schritt 'database' braucht ein Datenverzeichnis, und bei fremder DB auch eine Adresse", () => {
     expect(canAdvance("database", initialSetupData())).toBe(false); // dataDir fehlt
@@ -130,5 +140,19 @@ describe("canAdvance (reine Formprüfung je Schritt, keine Serverantwort)", () =
   it("Schritt 'summary' und 'done' sind immer fortsetzbar", () => {
     expect(canAdvance("summary", initialSetupData())).toBe(true);
     expect(canAdvance("done", initialSetupData())).toBe(true);
+  });
+});
+
+describe("loginURL (Knopf „Zur Anmeldung“ nach dem Abschluss)", () => {
+  const loc = { protocol: "http:", host: "127.0.0.1:8080" };
+  it("feste öffentliche Adresse gewinnt", () => {
+    expect(loginURL({ tls: "acme", publicBaseURL: "https://chat.example.org/" }, loc)).toBe("https://chat.example.org/#/anmelden");
+  });
+  it("ohne Adresse, aber mit TLS im Server: dieselbe Adresse unter https", () => {
+    expect(loginURL({ tls: "self", publicBaseURL: "" }, loc)).toBe("https://127.0.0.1:8080/#/anmelden");
+  });
+  it("ohne TLS im Server: relativ (wie bisher)", () => {
+    expect(loginURL({ tls: "off", publicBaseURL: "" }, loc)).toBe("/#/anmelden");
+    expect(loginURL({ tls: "proxy", publicBaseURL: "" }, loc)).toBe("/#/anmelden");
   });
 });

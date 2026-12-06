@@ -4,12 +4,12 @@
 import { useState } from "react";
 import { setupApi } from "../api";
 import { Button, ErrorBox, errorText, Field, Form } from "../components/ui";
-import { IconClock } from "../icons/Icons";
 import {
   buildFinishInput,
   canAdvance,
   initialSetupData,
-  isTLSSelectable,
+  reachabilityProblem,
+  serverDoesTLS,
   nextStep,
   passwordMismatch,
   prevStep,
@@ -17,6 +17,8 @@ import {
   type SetupData,
   type SetupStep,
   type TLSChoice,
+  TLS_CHOICES,
+  loginURL,
 } from "../setup";
 
 /** Pollt /healthz, bis der Server im Normalbetrieb antwortet (oder das Zeitlimit erreicht ist), dann
@@ -104,10 +106,20 @@ export function Setup() {
       setConfigPath(r.config_path);
       setStep("done");
       setWaiting(true);
-      void waitForNormalOperation(() => {
-        setWaiting(false);
-        setReady(true);
-      });
+      if (serverDoesTLS(data.tls)) {
+        // Der Normalbetrieb spricht https, diese Seite ist über http geladen: /healthz ist von hier aus nicht
+        // mehr prüfbar (anderes Schema, beim selbst erzeugten Zertifikat zudem eine unbekannte Stelle). Kurz
+        // warten, bis der Wechsel durch ist, dann den Weg zur https-Adresse zeigen.
+        setTimeout(() => {
+          setWaiting(false);
+          setReady(true);
+        }, 3000);
+      } else {
+        void waitForNormalOperation(() => {
+          setWaiting(false);
+          setReady(true);
+        });
+      }
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -227,10 +239,17 @@ function StepServerName({
 }
 
 const TLS_LABEL: Record<TLSChoice, string> = {
-  off: "Kein TLS (nur http, z. B. im Heimnetz oder hinter einem Proxy)",
-  proxy: "TLS endet an einem vorgeschalteten Proxy (empfohlen für öffentliche Server)",
-  self: "Selbst erzeugtes Zertifikat",
-  acme: "Automatisch über eine Domain (Let's-Encrypt-artig)",
+  off: "Kein TLS (nur http, z. B. hinter einem Proxy oder zum Ausprobieren)",
+  proxy: "TLS endet an einem vorgeschalteten Proxy",
+  self: "Selbst erzeugtes Zertifikat (Heimnetz ohne Domain)",
+  acme: "Automatisches Zertifikat für eine eigene Domain",
+};
+
+const TLS_HINT: Record<TLSChoice, string> = {
+  off: "Der Server spricht nur http. Anmelden geht dann nur über einen Proxy mit https oder mit ausdrücklicher Freigabe für unsichere Verbindungen.",
+  proxy: "Ein Proxy wie Caddy macht https und leitet an diesen Server weiter.",
+  self: "Der Server macht https selbst mit einer eigenen Zertifizierungsstelle. Der Browser warnt einmal; nach dem Bestätigen (oder dem Import von ca.crt) funktionieren Anmeldung und Mikrofon.",
+  acme: "Der Server holt sich selbst ein öffentliches Zertifikat. Die Domain muss auf diesen Server zeigen und von außen über Port 443 (oder 80) erreichbar sein.",
 };
 
 function StepReachability({
@@ -260,21 +279,21 @@ function StepReachability({
         />
         <fieldset className="tls-choice">
           <legend>TLS (Verschlüsselung der Verbindung)</legend>
-          {(["off", "proxy", "self", "acme"] as const).map((choice) => {
-            const selectable = isTLSSelectable(choice);
-            return (
-              <label key={choice} className={"tls-option" + (selectable ? "" : " coming-later")}>
-                <input type="radio" name="tls" value={choice} checked={data.tls === choice} disabled={!selectable} onChange={() => set("tls", choice)} />
-                <span>{TLS_LABEL[choice]}</span>
-                {!selectable && (
-                  <span className="badge plan">
-                    <IconClock aria-hidden="true" size={11} /> kommt mit Scheibe 3
-                  </span>
-                )}
-              </label>
-            );
-          })}
+          {TLS_CHOICES.map((choice) => (
+            <label key={choice} className="tls-option">
+              <input type="radio" name="tls" value={choice} checked={data.tls === choice} onChange={() => set("tls", choice)} />
+              <span>
+                {TLS_LABEL[choice]}
+                {data.tls === choice && <span className="hint tls-hint">{TLS_HINT[choice]}</span>}
+              </span>
+            </label>
+          ))}
         </fieldset>
+        {reachabilityProblem(data) && (
+          <p className="hint warn" role="note">
+            {reachabilityProblem(data)}
+          </p>
+        )}
         <div className="row end">
           <Button onClick={onBack}>Zurück</Button>
           <Button type="submit" kind="primary" disabled={!canAdvance("reachability", data)}>
@@ -432,15 +451,30 @@ function StepDone({ data, configPath, waiting, ready }: { data: SetupData; confi
       )}
       {ready && (
         <>
-          <p className="ok-box" role="status">
-            Der Server läuft. {data.publicBaseURL ? <>Erreichbar unter <strong>{target}</strong>.</> : <>Erreichbar über diese Adresse.</>}
-          </p>
-          <p className="hint">
-            Die Anmeldung braucht eine sichere Verbindung (https), zum Beispiel über einen vorgeschalteten Proxy — außer der Server wurde ausdrücklich für
-            unsichere Verbindungen freigegeben. Diese Seite weiß nicht sicher, ob das hier zutrifft.
-          </p>
+          {serverDoesTLS(data.tls) ? (
+            <p className="ok-box" role="status">
+              Die Einrichtung ist gespeichert. Der Server ist gleich unter <strong>{loginURL(data).replace("/#/anmelden", "")}</strong> erreichbar.
+            </p>
+          ) : (
+            <p className="ok-box" role="status">
+              Der Server läuft. {data.publicBaseURL ? <>Erreichbar unter <strong>{target}</strong>.</> : <>Erreichbar über diese Adresse.</>}
+            </p>
+          )}
+          {serverDoesTLS(data.tls) ? (
+            <p className="hint">
+              Der Server spricht jetzt <strong>https</strong>
+              {data.tls === "self" && <> mit einer eigenen Zertifizierungsstelle. Der Browser warnt einmal; den Fingerabdruck zum Vergleich nennt das Server-Protokoll</>}
+              {data.tls === "acme" && <>. Das Zertifikat wird beim ersten Aufruf der Domain beantragt; das kann einige Sekunden dauern</>}. Die
+              Anmeldung geht über die https-Adresse.
+            </p>
+          ) : (
+            <p className="hint">
+              Die Anmeldung braucht eine sichere Verbindung (https), zum Beispiel über einen vorgeschalteten Proxy — außer der Server wurde ausdrücklich für
+              unsichere Verbindungen freigegeben. Diese Seite weiß nicht sicher, ob das hier zutrifft.
+            </p>
+          )}
           <div className="row end">
-            <a className="btn primary" href="/#/anmelden">
+            <a className="btn primary" href={loginURL(data)}>
               Zur Anmeldung
             </a>
           </div>
