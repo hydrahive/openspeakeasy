@@ -47,14 +47,74 @@ type Config struct {
 	// Speicherkontingent für Anhänge je Konto (Prüfbericht M2).
 	AttachQuotaMB   int // Tageskontingent je Konto in MiB
 	AttachMinFreeMB int // Mindest-Freispeicher im Datenverzeichnis in MiB; Uploads darunter: 507
+
+	// Einrichtungsassistent (ADR-Entwurf, Scheibe 1: nur Server). Setup erzwingt den Einrichtungsmodus
+	// unabhängig davon, ob sonst alle Pflichtwerte da wären (zum Beispiel für eine erneute Einrichtung).
+	// SetupListen ist die Adresse, auf der der Einrichtungsmodus NUR lauscht (Loopback-Pflicht wird von
+	// cmd/speakeasyd geprüft, nicht hier: config kennt noch keine Netzwerkadressen-Semantik dieser Art).
+	// TLS wird hier nur gespeichert (Scheibe 3 nutzt sie); Scheibe 1 wertet sie nicht aus.
+	Setup       bool
+	SetupListen string
+	TLS         string // off|proxy|self|acme
 }
 
 // ConfigFileEnv nennt die Umgebungsvariable, die auf eine optionale Konfigurationsdatei zeigt.
 const ConfigFileEnv = "SPEAKEASY_CONFIG_FILE"
 
+// DefaultConfigFileSearch ist die Suchreihenfolge, wenn SPEAKEASY_CONFIG_FILE nicht gesetzt ist: Die
+// erste vorhandene Datei wird gelesen. Als Variable (nicht Konstante), damit Tests sie überschreiben
+// können, ohne echte Dateien unter /etc anzulegen.
+var DefaultConfigFileSearch = []string{"/etc/speakeasy/speakeasy.env", "./speakeasy.env"}
+
+// findConfigFile liefert den Pfad der zu verwendenden Konfigurationsdatei: SPEAKEASY_CONFIG_FILE, falls
+// gesetzt (auch wenn die Datei nicht existiert — das meldet Load als Fehler), sonst die erste
+// vorhandene Datei aus DefaultConfigFileSearch. found ist false, wenn keine Datei zum Lesen bestimmt ist.
+func findConfigFile(getenv func(string) string) (path string, found bool) {
+	if p := getenv(ConfigFileEnv); p != "" {
+		return p, true
+	}
+	for _, p := range DefaultConfigFileSearch {
+		if _, err := os.Stat(p); err == nil {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// SetupNeeded sagt, ob speakeasyd ohne weitere Prüfung in den Einrichtungsmodus starten soll: wahr,
+// wenn SPEAKEASY_SETUP=1 (oder true/yes) gesetzt ist, ODER wenn ein Pflichtwert fehlt UND keine
+// Konfigurationsdatei gefunden wurde (dann lohnt der genaue Fehlertext aus Load nicht: Es fehlt
+// offensichtlich die gesamte Einrichtung, nicht nur ein einzelner Wert).
+func SetupNeeded(environ []string) bool {
+	envMap := map[string]string{}
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			envMap[k] = v
+		}
+	}
+	getenv := func(k string) string { return envMap[k] }
+	switch strings.ToLower(getenv("SPEAKEASY_SETUP")) {
+	case "1", "true", "yes":
+		return true
+	}
+	if _, found := findConfigFile(getenv); found {
+		return false
+	}
+	// Keine Konfigurationsdatei: Fehlt mindestens ein Pflichtwert in der Umgebung allein, ist Load()
+	// zum Scheitern verurteilt — das ist der Fall, in dem der Einrichtungsmodus greifen soll.
+	for _, f := range Fields {
+		if f.Required && envMap[f.Env] == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Load liest zuerst die optionale Konfigurationsdatei (Zeilen `SCHLÜSSEL=Wert`), dann die
 // Umgebungsvariablen. Umgebungsvariablen haben Vorrang. environ hat das Format von os.Environ()
 // ("NAME=Wert") und ist für Tests austauschbar. Unbekannte SPEAKEASY_*-Namen (Tippfehler) werden gemeldet.
+// Ist SPEAKEASY_CONFIG_FILE nicht gesetzt, wird DefaultConfigFileSearch durchsucht (erste vorhandene
+// Datei zählt); fehlt auch dort jede Datei, liest Load nur aus der Umgebung (wie bisher).
 func Load(environ []string) (*Config, error) {
 	envMap := map[string]string{}
 	for _, kv := range environ {
@@ -64,7 +124,7 @@ func Load(environ []string) (*Config, error) {
 	}
 	getenv := func(k string) string { return envMap[k] }
 	values := map[string]string{}
-	if path := getenv(ConfigFileEnv); path != "" {
+	if path, found := findConfigFile(getenv); found {
 		fileVals, err := readEnvFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("Konfigurationsdatei %s: %w", path, err)
@@ -223,6 +283,23 @@ func Load(environ []string) (*Config, error) {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 0, war %q", f.Env, v))
 			}
 			c.AttachMinFreeMB = n
+		case "SPEAKEASY_SETUP":
+			switch strings.ToLower(v) {
+			case "true", "1", "yes":
+				c.Setup = true
+			case "false", "0", "no", "":
+			default:
+				problems = append(problems, fmt.Sprintf("%s: erwartet true oder false, war %q", f.Env, v))
+			}
+		case "SPEAKEASY_SETUP_LISTEN":
+			c.SetupListen = v
+		case "SPEAKEASY_TLS":
+			switch v {
+			case "off", "proxy", "self", "acme":
+				c.TLS = v
+			default:
+				problems = append(problems, fmt.Sprintf("%s: erwartet off, proxy, self oder acme, war %q", f.Env, v))
+			}
 		}
 	}
 	// Leer ist erlaubt: Dann richtet speakeasyd eine eigene PostgreSQL-Instanz ein (ADR 0011, Scheibe 1).
@@ -325,6 +402,9 @@ func (c *Config) Redacted() map[string]string {
 		"rate_uploads":       fmt.Sprintf("%g/s Puffer %d", c.RateUploadsPerSec, c.RateUploadsBurst),
 		"attach_quota_mb":    strconv.Itoa(c.AttachQuotaMB),
 		"attach_min_free_mb": strconv.Itoa(c.AttachMinFreeMB),
+		"setup":              strconv.FormatBool(c.Setup),
+		"setup_listen":       c.SetupListen,
+		"tls":                c.TLS,
 	}
 }
 

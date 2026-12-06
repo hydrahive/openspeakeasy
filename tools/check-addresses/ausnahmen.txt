@@ -39,3 +39,9 @@ tools/check-addresses/scan_test.go | * | Gegenproben (Test T16) brauchen absicht
 go.mod | * | Modulpfade der Abhängigkeiten (github.com/…, golang.org/x/…), keine Betreiberadressen
 go.sum | * | Modulpfade und Prüfsummen der Abhängigkeiten
 clients/web/package-lock.json | * | Paketquellen und Prüfsummen der npm-Abhängigkeiten, von npm erzeugt
+
+# SPEAKEASY_SETUP_LISTEN: Loopback ist hier keine Betreiberadresse, sondern eine Sicherheitsgrenze (der
+# Einrichtungsmodus darf nur auf der eigenen Maschine lauschen, cmd/speakeasyd prüft das zur Laufzeit).
+# Standardwert und Beispiel müssen deshalb bewusst Loopback zeigen.
+internal/config/register.go | 127.0.0.1 | Standard/Beispiel von SPEAKEASY_SETUP_LISTEN: Sicherheitsgrenze (nur Loopback), keine Betreiberadresse
+deploy/.env.example | 127.0.0.1 | Erzeugt aus internal/config/register.go (SPEAKEASY_SETUP_LISTEN), dieselbe Begründung

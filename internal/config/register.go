@@ -252,4 +252,40 @@ var Fields = []Field{
 			"kommen oder andere Daten des Servers (Datenbank, Protokolle) Platz brauchen.",
 		Since: "M1",
 	},
+	{
+		Env:     "SPEAKEASY_SETUP",
+		Default: "false",
+		Example: "false",
+		Summary: "Erzwingt den Einrichtungsmodus, auch wenn sonst alle Pflichtwerte gesetzt wären.",
+		Details: "Ohne diese Einstellung startet `speakeasyd` normalerweise genau dann im Einrichtungsmodus, wenn ein " +
+			"Pflichtwert fehlt und keine Konfigurationsdatei gefunden wurde (weder `SPEAKEASY_CONFIG_FILE` noch " +
+			"`/etc/speakeasy/speakeasy.env` noch `./speakeasy.env`) — der übliche Fall bei einer frischen Installation. " +
+			"`true` zwingt den Einrichtungsmodus unabhängig davon, zum Beispiel um die Einrichtung erneut zu durchlaufen. " +
+			"Im Einrichtungsmodus lauscht der Server NUR auf `SPEAKEASY_SETUP_LISTEN` (Loopback-Pflicht) und liefert " +
+			"ausschließlich die Einrichtungsschnittstelle und den Web-Client aus, keine der sonstigen Routen.",
+		Since: "ADR 0011, Scheibe 2",
+	},
+	{
+		Env:     "SPEAKEASY_SETUP_LISTEN",
+		Default: "127.0.0.1:8080",
+		Example: "127.0.0.1:8080",
+		Summary: "Adresse, auf der der Einrichtungsmodus lauscht (muss Loopback sein).",
+		Details: "Eine nicht-loopback Adresse lässt `speakeasyd` mit einem Fehler abbrechen (Exit-Code 2): Der " +
+			"Einrichtungsassistent legt den ersten Besitzer mit Klartext-Passwort an und ist nur für den Zugriff " +
+			"über eine SSH-Tunnel-Weiterleitung (`ssh -L 8080:127.0.0.1:8080 benutzer@server`) oder direkt auf dem " +
+			"Server-Rechner gedacht, nie für das offene Netz.",
+		Since: "ADR 0011, Scheibe 2",
+	},
+	{
+		Env:     "SPEAKEASY_TLS",
+		Default: "off",
+		Example: "off",
+		Summary: "Wie der Server zu `https` kommt: `off`, `proxy`, `self` oder `acme` (nur gespeichert, Auswertung folgt).",
+		Details: "Wird vom Einrichtungsassistenten gesetzt und in die Konfigurationsdatei geschrieben, aber von " +
+			"dieser Scheibe noch nicht ausgewertet (kommt mit dem TLS-Teil des Einrichtungsassistenten). `off`: kein " +
+			"TLS durch speakeasyd selbst (Normalfall hinter einem Reverse-Proxy wie Caddy, der eigenes TLS mitbringt). " +
+			"`proxy`: wie `off`, nur als bewusste Angabe des Betreibers. `self`: selbstsigniertes Zertifikat. " +
+			"`acme`: automatisches Zertifikat von einer ACME-Stelle (z. B. Let's Encrypt).",
+		Since: "ADR 0011, Scheibe 2",
+	},
 }

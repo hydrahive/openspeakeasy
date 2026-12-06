@@ -39,6 +39,9 @@ Konfiguration prüfen, ohne zu starten: `speakeasyd -check-config`.
 | [`SPEAKEASY_RATE_UPLOADS_BURST`](#speakeasy_rate_uploads_burst) | nein | `10` | M1 |
 | [`SPEAKEASY_ATTACH_QUOTA_MB`](#speakeasy_attach_quota_mb) | nein | `500` | M1 |
 | [`SPEAKEASY_ATTACH_MIN_FREE_MB`](#speakeasy_attach_min_free_mb) | nein | `1024` | M1 |
+| [`SPEAKEASY_SETUP`](#speakeasy_setup) | nein | `false` | ADR 0011, Scheibe 2 |
+| [`SPEAKEASY_SETUP_LISTEN`](#speakeasy_setup_listen) | nein | `127.0.0.1:8080` | ADR 0011, Scheibe 2 |
+| [`SPEAKEASY_TLS`](#speakeasy_tls) | nein | `off` | ADR 0011, Scheibe 2 |
 
 ## speakeasy_server_name
 
@@ -260,3 +263,33 @@ Vor jedem Upload prüft der Server den freien Speicher im Anhangs-Verzeichnis (`
 - Standard: `1024`
 - Beispiel: `SPEAKEASY_ATTACH_MIN_FREE_MB=1024`
 - Eingeführt in: M1
+
+## speakeasy_setup
+
+**`SPEAKEASY_SETUP`** – Erzwingt den Einrichtungsmodus, auch wenn sonst alle Pflichtwerte gesetzt wären.
+
+Ohne diese Einstellung startet `speakeasyd` normalerweise genau dann im Einrichtungsmodus, wenn ein Pflichtwert fehlt und keine Konfigurationsdatei gefunden wurde (weder `SPEAKEASY_CONFIG_FILE` noch `/etc/speakeasy/speakeasy.env` noch `./speakeasy.env`) — der übliche Fall bei einer frischen Installation. `true` zwingt den Einrichtungsmodus unabhängig davon, zum Beispiel um die Einrichtung erneut zu durchlaufen. Im Einrichtungsmodus lauscht der Server NUR auf `SPEAKEASY_SETUP_LISTEN` (Loopback-Pflicht) und liefert ausschließlich die Einrichtungsschnittstelle und den Web-Client aus, keine der sonstigen Routen.
+
+- Standard: `false`
+- Beispiel: `SPEAKEASY_SETUP=false`
+- Eingeführt in: ADR 0011, Scheibe 2
+
+## speakeasy_setup_listen
+
+**`SPEAKEASY_SETUP_LISTEN`** – Adresse, auf der der Einrichtungsmodus lauscht (muss Loopback sein).
+
+Eine nicht-loopback Adresse lässt `speakeasyd` mit einem Fehler abbrechen (Exit-Code 2): Der Einrichtungsassistent legt den ersten Besitzer mit Klartext-Passwort an und ist nur für den Zugriff über eine SSH-Tunnel-Weiterleitung (`ssh -L 8080:127.0.0.1:8080 benutzer@server`) oder direkt auf dem Server-Rechner gedacht, nie für das offene Netz.
+
+- Standard: `127.0.0.1:8080`
+- Beispiel: `SPEAKEASY_SETUP_LISTEN=127.0.0.1:8080`
+- Eingeführt in: ADR 0011, Scheibe 2
+
+## speakeasy_tls
+
+**`SPEAKEASY_TLS`** – Wie der Server zu `https` kommt: `off`, `proxy`, `self` oder `acme` (nur gespeichert, Auswertung folgt).
+
+Wird vom Einrichtungsassistenten gesetzt und in die Konfigurationsdatei geschrieben, aber von dieser Scheibe noch nicht ausgewertet (kommt mit dem TLS-Teil des Einrichtungsassistenten). `off`: kein TLS durch speakeasyd selbst (Normalfall hinter einem Reverse-Proxy wie Caddy, der eigenes TLS mitbringt). `proxy`: wie `off`, nur als bewusste Angabe des Betreibers. `self`: selbstsigniertes Zertifikat. `acme`: automatisches Zertifikat von einer ACME-Stelle (z. B. Let's Encrypt).
+
+- Standard: `off`
+- Beispiel: `SPEAKEASY_TLS=off`
+- Eingeführt in: ADR 0011, Scheibe 2

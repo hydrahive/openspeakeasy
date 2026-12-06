@@ -199,3 +199,141 @@ func TestTrustedProxies(t *testing.T) {
 		}
 	}
 }
+
+// withSearch tauscht DefaultConfigFileSearch für die Dauer von f aus und stellt danach den
+// ursprünglichen Wert wieder her (Tests dürfen nicht wirklich unter /etc schreiben).
+func withSearch(t *testing.T, paths []string, f func()) {
+	t.Helper()
+	old := DefaultConfigFileSearch
+	DefaultConfigFileSearch = paths
+	defer func() { DefaultConfigFileSearch = old }()
+	f()
+}
+
+// Die Suchreihenfolge greift nur, wenn SPEAKEASY_CONFIG_FILE NICHT gesetzt ist; die erste
+// vorhandene Datei aus der Liste zählt.
+func TestConfigFileSearchOrder(t *testing.T) {
+	dir := t.TempDir()
+	erste := filepath.Join(dir, "erste.env")
+	zweite := filepath.Join(dir, "zweite.env")
+	fehlend := filepath.Join(dir, "fehlt.env")
+	body := func(name string) string {
+		return "SPEAKEASY_SERVER_NAME=" + name + ".example.org\nSPEAKEASY_PUBLIC_BASE_URL=https://" + name + ".example.org\nSPEAKEASY_DATA_DIR=/tmp/x\nSPEAKEASY_DATABASE_URL=postgres://u:p@db.example.org/x\n"
+	}
+	if err := os.WriteFile(zweite, []byte(body("zweite")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Nur die zweite existiert: Sie wird trotz Position 2 gelesen.
+	withSearch(t, []string{fehlend, zweite}, func() {
+		c, err := Load(nil)
+		if err != nil || c.ServerName != "zweite.example.org" {
+			t.Fatalf("Suchreihenfolge (nur zweite existiert): %v %+v", err, c)
+		}
+	})
+	// Beide existieren: Die erste in der Liste gewinnt.
+	if err := os.WriteFile(erste, []byte(body("erste")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withSearch(t, []string{erste, zweite}, func() {
+		c, err := Load(nil)
+		if err != nil || c.ServerName != "erste.example.org" {
+			t.Fatalf("Suchreihenfolge (beide existieren): %v %+v", err, c)
+		}
+	})
+	// SPEAKEASY_CONFIG_FILE hat Vorrang vor der Suchreihenfolge, auch wenn die eingetragene Datei fehlt
+	// (dann meldet Load einen Fehler über die fehlende Datei, statt stillschweigend die Suche zu nutzen).
+	withSearch(t, []string{erste, zweite}, func() {
+		if _, err := Load(env(map[string]string{ConfigFileEnv: fehlend})); err == nil {
+			t.Fatal("SPEAKEASY_CONFIG_FILE mit fehlender Datei muss melden, nicht auf die Suche zurückfallen")
+		}
+	})
+	// Keine der Dateien existiert: Load liest nur aus der Umgebung (unverändertes Verhalten).
+	withSearch(t, []string{fehlend}, func() {
+		c, err := Load(env(valid()))
+		if err != nil || c.ServerName != "chat.example.org" {
+			t.Fatalf("ohne vorhandene Datei muss die Umgebung gelten: %v %+v", err, c)
+		}
+	})
+}
+
+func TestSetupNeeded(t *testing.T) {
+	dir := t.TempDir()
+	vorhanden := filepath.Join(dir, "vorhanden.env")
+	if err := os.WriteFile(vorhanden, []byte("SPEAKEASY_SERVER_NAME=x.example.org\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fehlend := filepath.Join(dir, "fehlt.env")
+
+	// Vollständige Umgebung, keine Konfigurationsdatei gefunden: kein Einrichtungsmodus.
+	withSearch(t, []string{fehlend}, func() {
+		if SetupNeeded(env(valid())) {
+			t.Error("vollständige Konfiguration darf keinen Einrichtungsmodus auslösen")
+		}
+	})
+	// Ein Pflichtwert fehlt, keine Konfigurationsdatei gefunden: Einrichtungsmodus.
+	withSearch(t, []string{fehlend}, func() {
+		m := valid()
+		delete(m, "SPEAKEASY_SERVER_NAME")
+		if !SetupNeeded(env(m)) {
+			t.Error("fehlender Pflichtwert ohne Konfigurationsdatei muss den Einrichtungsmodus auslösen")
+		}
+	})
+	// Ein Pflichtwert fehlt, aber eine Konfigurationsdatei WURDE gefunden: kein Einrichtungsmodus (ob sie
+	// den fehlenden Wert tatsächlich liefert, prüft dann Load — SetupNeeded fragt nur, ob überhaupt eine
+	// Datei da ist, auf die man setzen kann).
+	withSearch(t, []string{vorhanden}, func() {
+		m := valid()
+		delete(m, "SPEAKEASY_SERVER_NAME")
+		if SetupNeeded(env(m)) {
+			t.Error("eine gefundene Konfigurationsdatei darf den Einrichtungsmodus nicht auslösen")
+		}
+	})
+	// SPEAKEASY_SETUP=1 erzwingt den Modus, auch bei vollständiger Konfiguration.
+	withSearch(t, []string{fehlend}, func() {
+		m := valid()
+		m["SPEAKEASY_SETUP"] = "1"
+		if !SetupNeeded(env(m)) {
+			t.Error("SPEAKEASY_SETUP=1 muss den Einrichtungsmodus erzwingen")
+		}
+		m["SPEAKEASY_SETUP"] = "true"
+		if !SetupNeeded(env(m)) {
+			t.Error("SPEAKEASY_SETUP=true muss den Einrichtungsmodus erzwingen")
+		}
+		m["SPEAKEASY_SETUP"] = "false"
+		if SetupNeeded(env(m)) {
+			t.Error("SPEAKEASY_SETUP=false darf den Einrichtungsmodus nicht erzwingen")
+		}
+	})
+}
+
+// Die neuen Felder (Setup, SetupListen, TLS) werden geladen und haben die dokumentierten Standardwerte.
+func TestSetupFieldsLoadedWithDefaults(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Setup {
+		t.Error("Setup muss ohne Einstellung false sein")
+	}
+	if c.SetupListen != "127.0.0.1:8080" {
+		t.Errorf("SetupListen Standard: %q", c.SetupListen)
+	}
+	if c.TLS != "off" {
+		t.Errorf("TLS Standard: %q", c.TLS)
+	}
+	m := valid()
+	m["SPEAKEASY_SETUP"] = "true"
+	m["SPEAKEASY_SETUP_LISTEN"] = "127.0.0.1:9999"
+	m["SPEAKEASY_TLS"] = "self"
+	c, err = Load(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Setup || c.SetupListen != "127.0.0.1:9999" || c.TLS != "self" {
+		t.Errorf("gesetzte Werte nicht übernommen: %+v", c)
+	}
+	m["SPEAKEASY_TLS"] = "unbekannt"
+	if _, err := Load(env(m)); err == nil {
+		t.Error("unbekannter TLS-Wert muss abgelehnt werden")
+	}
+}
