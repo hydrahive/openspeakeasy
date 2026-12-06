@@ -50,6 +50,7 @@ var (
 	ErrUsernameTaken      = errors.New("Benutzername ist schon vergeben")
 	ErrNotFound           = errors.New("nicht gefunden")
 	ErrDisabled           = errors.New("Konto ist deaktiviert")
+	ErrLastOwner          = errors.New("der letzte aktive Besitzer kann nicht gesperrt werden")
 )
 
 // ErrThrottled meldet eine Sperre und wie lange sie noch dauert.
@@ -654,4 +655,90 @@ func (s *Service) ResetPassword(ctx context.Context, username string) (string, e
 		return "", err
 	}
 	return pw, tx.Commit(ctx)
+}
+
+// Unlock hebt die Anmeldesperre eines Kontos auf: Es löscht die vorgemerkten Fehlversuche (kind
+// 'login') für diesen Benutzernamen, wie es ResetPassword bereits nebenbei tut. Das Passwort bleibt
+// unverändert, bestehende Sitzungen bleiben bestehen. Gibt zurück, wie viele Einträge entfernt wurden.
+func (s *Service) Unlock(ctx context.Context, username string) (int64, error) {
+	username = NormalizeUsername(username)
+	var exists bool
+	if err := s.db.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users WHERE username = $1)", username).Scan(&exists); err != nil {
+		return 0, err
+	}
+	if !exists {
+		return 0, ErrNotFound
+	}
+	tag, err := s.db.Pool.Exec(ctx, "DELETE FROM login_failures WHERE kind = 'login' AND username = $1", username)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Disable sperrt ein Konto (disabled_at = now()) und widerruft alle seine Sitzungen sofort; Authenticate
+// prüft disabled_at zusätzlich ohnehin bei jeder Anfrage, Login liefert danach ErrDisabled. Der letzte
+// aktive Besitzer kann nicht gesperrt werden, sonst gäbe es keinen Besitzer mehr, der Konten verwalten kann.
+func (s *Service) Disable(ctx context.Context, username string) error {
+	username = NormalizeUsername(username)
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var id int64
+	var role string
+	if err := tx.QueryRow(ctx, "SELECT id, role FROM users WHERE username = $1 FOR UPDATE", username).Scan(&id, &role); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if role == RoleOwner {
+		// Alle aktiven Besitzer-Zeilen sperren, nicht nur die eigene: Sperren sich zwei Besitzer gleichzeitig
+		// gegenseitig, sähe sonst jeder den anderen noch als aktiv, und am Ende wären beide gesperrt.
+		rows, err := tx.Query(ctx, "SELECT id FROM users WHERE role = 'owner' AND disabled_at IS NULL ORDER BY id FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		otherOwners := 0
+		for rows.Next() {
+			var oid int64
+			if err := rows.Scan(&oid); err != nil {
+				rows.Close()
+				return err
+			}
+			if oid != id {
+				otherOwners++
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if otherOwners == 0 {
+			return ErrLastOwner
+		}
+	}
+	if _, err := tx.Exec(ctx, "UPDATE users SET disabled_at = now() WHERE id = $1", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// Enable hebt eine Sperre wieder auf (disabled_at = NULL). Sitzungen, die vor der Sperre schon beendet
+// waren, bleiben beendet; der Benutzer meldet sich mit seinem bisherigen Passwort neu an.
+func (s *Service) Enable(ctx context.Context, username string) error {
+	username = NormalizeUsername(username)
+	tag, err := s.db.Pool.Exec(ctx, "UPDATE users SET disabled_at = NULL WHERE username = $1", username)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

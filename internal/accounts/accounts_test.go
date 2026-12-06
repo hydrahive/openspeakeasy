@@ -492,3 +492,218 @@ func TestChangePasswordCountsWrongAttempts(t *testing.T) {
 		t.Fatalf("nach Ablauf: %v", err)
 	}
 }
+
+// Admin-Befehl „unlock“: Fehlversuche löschen, Passwort und Sitzungen bleiben unverändert.
+func TestUnlockRemovesLoginFailuresKeepsPasswordAndSessions(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	u, sess, err := reg(s, invite(t, s, 1, time.Hour), "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := "198.51.100.5"
+	for i := 0; i < ThrottleMax; i++ {
+		if _, _, err := s.Login(ctx, "anna", "falsch-falsch-falsch", "d", "u", ip); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("Versuch %d: %v", i, err)
+		}
+	}
+	var th ErrThrottled
+	if _, _, err := s.Login(ctx, "anna", pw, "d", "u", ip); !errors.As(err, &th) {
+		t.Fatalf("Sperre erwartet: %v", err)
+	}
+	n, err := s.Unlock(ctx, "ANNA") // Groß-/Kleinschreibung und Leerraum spielen keine Rolle (NormalizeUsername)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != ThrottleMax {
+		t.Fatalf("entfernte Fehlversuche: %d, erwartet %d", n, ThrottleMax)
+	}
+	// Das Passwort ist unverändert: Login mit dem alten Passwort klappt wieder.
+	if _, _, err := s.Login(ctx, "anna", pw, "d", "u", ip); err != nil {
+		t.Fatalf("Login nach unlock muss mit altem Passwort klappen: %v", err)
+	}
+	// Die Sitzung von der Registrierung ist weiterhin gültig (unlock meldet keine Geräte ab).
+	if _, se, err := s.Authenticate(ctx, sess); err != nil || se.UserID != u.ID {
+		t.Fatalf("Sitzung muss nach unlock bestehen bleiben: %v", err)
+	}
+	// Unbekannter Benutzer: klarer Fehler statt stillem Nichtstun.
+	if _, err := s.Unlock(ctx, "gibtsnicht"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unlock unbekannter Benutzer: %v", err)
+	}
+	// Ohne Fehlversuche: 0, kein Fehler.
+	if n2, err := s.Unlock(ctx, "anna"); err != nil || n2 != 0 {
+		t.Fatalf("unlock ohne Fehlversuche: %d %v", n2, err)
+	}
+}
+
+// Admin-Befehl „disable“/„enable“: Konto sperren widerruft sofort alle Sitzungen, Login liefert ErrDisabled;
+// enable hebt die Sperre wieder auf.
+func TestDisableRevokesSessionsEnableReverses(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	// Ein zweiter Besitzer, damit "anna" (erster Besitzer) gesperrt werden darf.
+	_, _, err := reg(s, invite(t, s, 1, time.Hour), "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE users SET role = 'owner' WHERE username = 'anna'"); err != nil {
+		t.Fatal(err)
+	}
+	u2, _, err := reg(s, invite(t, s, 1, time.Hour), "berta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE users SET role = 'owner' WHERE id = $1", u2.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, sess, err := s.Login(ctx, "anna", pw, "Gerät 1", "ua", "198.51.100.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Disable(ctx, "ANNA"); err != nil {
+		t.Fatal(err)
+	}
+	// Die Sitzung ist in der Datenbank wirklich widerrufen (nicht nur durch die disabled_at-Prüfung in
+	// Authenticate verdeckt): zwei unabhängige Absicherungen, wie im Auftrag verlangt.
+	var revoked bool
+	if err := s.db.Pool.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM sessions WHERE token_hash = $1", HashToken(sess)).Scan(&revoked); err != nil {
+		t.Fatal(err)
+	}
+	if !revoked {
+		t.Fatal("disable muss die Sitzung in der Datenbank widerrufen (revoked_at)")
+	}
+	// Sofort wirksam: die bestehende Sitzung ist beendet.
+	if _, _, err := s.Authenticate(ctx, sess); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Sitzung muss nach disable sofort ungültig sein: %v", err)
+	}
+	// Login liefert ErrDisabled statt eines normalen Fehlschlags.
+	if _, _, err := s.Login(ctx, "anna", pw, "d", "u", "198.51.100.9"); !errors.Is(err, ErrDisabled) {
+		t.Fatalf("Login eines gesperrten Kontos: %v", err)
+	}
+	// enable hebt die Sperre wieder auf.
+	if err := s.Enable(ctx, "anna"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Login(ctx, "anna", pw, "d", "u", "198.51.100.9"); err != nil {
+		t.Fatalf("Login nach enable muss wieder klappen: %v", err)
+	}
+	// Unbekannter Benutzer: klarer Fehler.
+	if err := s.Disable(ctx, "gibtsnicht"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("disable unbekannter Benutzer: %v", err)
+	}
+	if err := s.Enable(ctx, "gibtsnicht"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("enable unbekannter Benutzer: %v", err)
+	}
+}
+
+// Der letzte aktive Besitzer darf nicht gesperrt werden, sonst gäbe es keinen Besitzer mehr.
+func TestDisableRefusesLastActiveOwner(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	// "anna" ist der erste Besitzer (erste Einladung mit role owner).
+	_, tok, err := s.CreateInvite(ctx, nil, RoleOwner, 1, time.Hour, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = reg(s, tok, "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Disable(ctx, "anna"); !errors.Is(err, ErrLastOwner) {
+		t.Fatalf("letzter Besitzer darf nicht gesperrt werden: %v", err)
+	}
+	// Ein zweites Mitglied (kein Besitzer) ändert daran nichts.
+	_, _, err = reg(s, invite(t, s, 1, time.Hour), "berta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Disable(ctx, "anna"); !errors.Is(err, ErrLastOwner) {
+		t.Fatalf("ein Mitglied macht anna nicht entbehrlich: %v", err)
+	}
+	// Ein zweiter Besitzer erlaubt es, den ersten zu sperren.
+	u3, _, err := reg(s, invite(t, s, 1, time.Hour), "carla")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE users SET role = 'owner' WHERE id = $1", u3.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Disable(ctx, "anna"); err != nil {
+		t.Fatalf("mit einem zweiten Besitzer muss das Sperren klappen: %v", err)
+	}
+	// Jetzt ist carla die letzte aktive Besitzerin: sie darf nicht gesperrt werden.
+	if err := s.Disable(ctx, "carla"); !errors.Is(err, ErrLastOwner) {
+		t.Fatalf("carla ist jetzt die letzte aktive Besitzerin: %v", err)
+	}
+}
+
+// Admin-Befehle „invites“/„revoke-invite“ auf Accounts-Ebene (ListInvites, RevokeInvite): Die
+// Befehls-Ebene (cmd/shipitd) ist hier dünn, die eigentliche Logik steht schon in accounts.go und
+// hat eigene Tests (TestInviteRules); dieser Test sichert, dass revoke-invite auf eine schon
+// zurückgezogene oder unbekannte Einladung den erwarteten Fehler liefert.
+func TestRevokeInviteUnknownOrAlreadyRevoked(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	inv, _, err := s.CreateInvite(ctx, nil, RoleMember, 1, time.Hour, "Test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListInvites(ctx)
+	if err != nil || len(list) != 1 || list[0].ID != inv.ID || list[0].Status() != "offen" {
+		t.Fatalf("ListInvites vor dem Zurückziehen: %v %+v", err, list)
+	}
+	if err := s.RevokeInvite(ctx, inv.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err = s.ListInvites(ctx)
+	if err != nil || len(list) != 1 || list[0].Status() != "zurückgezogen" {
+		t.Fatalf("ListInvites nach dem Zurückziehen: %v %+v", err, list)
+	}
+	// Ein zweites Mal zurückziehen: klarer Fehler statt stillem Erfolg.
+	if err := s.RevokeInvite(ctx, inv.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("erneutes Zurückziehen: %v", err)
+	}
+	// Unbekannte ID.
+	if err := s.RevokeInvite(ctx, 9999999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unbekannte ID: %v", err)
+	}
+}
+
+// Sperren sich zwei Besitzer gleichzeitig gegenseitig, bleibt mindestens einer aktiv (Sperre über alle
+// Besitzer-Zeilen in Disable).
+func TestDisableTwoOwnersConcurrentlyKeepsOne(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	_, tok, err := s.CreateInvite(ctx, nil, RoleOwner, 1, time.Hour, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reg(s, tok, "anna"); err != nil {
+		t.Fatal(err)
+	}
+	u2, _, err := reg(s, invite(t, s, 1, time.Hour), "berta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Pool.Exec(ctx, "UPDATE users SET role = 'owner' WHERE id = $1", u2.ID); err != nil {
+		t.Fatal(err)
+	}
+	for runde := 0; runde < 30; runde++ {
+		if _, err := s.db.Pool.Exec(ctx, "UPDATE users SET disabled_at = NULL WHERE username IN ('anna','berta')"); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for _, u := range []string{"anna", "berta"} {
+			wg.Add(1)
+			go func(u string) { defer wg.Done(); _ = s.Disable(ctx, u) }(u)
+		}
+		wg.Wait()
+		var aktiv int
+		if err := s.db.Pool.QueryRow(ctx, "SELECT count(*) FROM users WHERE role = 'owner' AND disabled_at IS NULL").Scan(&aktiv); err != nil {
+			t.Fatal(err)
+		}
+		if aktiv < 1 {
+			t.Fatalf("Runde %d: kein aktiver Besitzer mehr", runde)
+		}
+	}
+}

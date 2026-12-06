@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,16 @@ const usageCommands = `Befehle (benötigen dieselbe Konfiguration wie der Server
         Die erste Einladung (-role owner) legt den ersten Besitzer an.
   shipitd reset-password BENUTZERNAME
         Setzt ein neues Zufallspasswort und meldet alle Geräte ab.
+  shipitd unlock BENUTZERNAME
+        Hebt die Anmeldesperre auf (Fehlversuche löschen). Passwort und Sitzungen bleiben unverändert.
+  shipitd disable BENUTZERNAME
+        Sperrt ein Konto und beendet alle seine Sitzungen. Der letzte aktive Besitzer kann nicht gesperrt werden.
+  shipitd enable BENUTZERNAME
+        Hebt die Sperre eines Kontos wieder auf.
+  shipitd invites
+        Listet alle Einladungen (ID, Rolle, Nutzung, Gültigkeit, Status, Notiz).
+  shipitd revoke-invite ID
+        Zieht eine Einladung zurück (bereits angelegte Konten bleiben bestehen).
 `
 
 func runCommand(ctx context.Context, args []string, cfg *config.Config, acc *accounts.Service) int {
@@ -65,6 +76,94 @@ func runCommand(ctx context.Context, args []string, cfg *config.Config, acc *acc
 		}
 		fmt.Println("Neues Passwort (wird nur jetzt angezeigt; alle Geräte sind abgemeldet):")
 		fmt.Println(pw)
+		return 0
+	case "unlock":
+		if len(args) != 2 {
+			fmt.Fprint(os.Stderr, "Aufruf: shipitd unlock BENUTZERNAME\n")
+			return 2
+		}
+		n, err := acc.Unlock(ctx, args[1])
+		if errors.Is(err, accounts.ErrNotFound) {
+			fmt.Fprintf(os.Stderr, "Benutzer %q gibt es nicht.\n", strings.ToLower(args[1]))
+			return 1
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Fehler:", err)
+			return 1
+		}
+		fmt.Printf("Anmeldesperre für %q aufgehoben (%d Fehlversuch(e) entfernt).\n", strings.ToLower(args[1]), n)
+		return 0
+	case "disable":
+		if len(args) != 2 {
+			fmt.Fprint(os.Stderr, "Aufruf: shipitd disable BENUTZERNAME\n")
+			return 2
+		}
+		err := acc.Disable(ctx, args[1])
+		switch {
+		case errors.Is(err, accounts.ErrNotFound):
+			fmt.Fprintf(os.Stderr, "Benutzer %q gibt es nicht.\n", strings.ToLower(args[1]))
+			return 1
+		case errors.Is(err, accounts.ErrLastOwner):
+			fmt.Fprintln(os.Stderr, "Dieses Konto ist der letzte aktive Besitzer und kann nicht gesperrt werden: Es müsste zuerst einen weiteren Besitzer geben.")
+			return 1
+		case err != nil:
+			fmt.Fprintln(os.Stderr, "Fehler:", err)
+			return 1
+		}
+		fmt.Printf("Konto %q gesperrt. Alle seine Sitzungen sind beendet.\n", strings.ToLower(args[1]))
+		return 0
+	case "enable":
+		if len(args) != 2 {
+			fmt.Fprint(os.Stderr, "Aufruf: shipitd enable BENUTZERNAME\n")
+			return 2
+		}
+		err := acc.Enable(ctx, args[1])
+		if errors.Is(err, accounts.ErrNotFound) {
+			fmt.Fprintf(os.Stderr, "Benutzer %q gibt es nicht.\n", strings.ToLower(args[1]))
+			return 1
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Fehler:", err)
+			return 1
+		}
+		fmt.Printf("Konto %q ist wieder entsperrt.\n", strings.ToLower(args[1]))
+		return 0
+	case "invites":
+		list, err := acc.ListInvites(ctx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Fehler:", err)
+			return 1
+		}
+		if len(list) == 0 {
+			fmt.Println("Keine Einladungen vorhanden.")
+			return 0
+		}
+		fmt.Printf("%-6s %-8s %-10s %-19s %-13s %s\n", "ID", "Rolle", "Nutzung", "Gültig bis", "Status", "Notiz")
+		for _, inv := range list {
+			fmt.Printf("%-6d %-8s %-10s %-19s %-13s %s\n",
+				inv.ID, inv.Role, strconv.Itoa(inv.Uses)+"/"+strconv.Itoa(inv.MaxUses),
+				inv.ExpiresAt.Local().Format("02.01.2006 15:04"), inv.Status(), inv.Note)
+		}
+		return 0
+	case "revoke-invite":
+		if len(args) != 2 {
+			fmt.Fprint(os.Stderr, "Aufruf: shipitd revoke-invite ID\n")
+			return 2
+		}
+		id, perr := strconv.ParseInt(args[1], 10, 64)
+		if perr != nil {
+			fmt.Fprintf(os.Stderr, "%q ist keine gültige Einladungs-ID.\n", args[1])
+			return 2
+		}
+		if err := acc.RevokeInvite(ctx, id); err != nil {
+			if errors.Is(err, accounts.ErrNotFound) {
+				fmt.Fprintf(os.Stderr, "Einladung %d gibt es nicht oder ist schon zurückgezogen.\n", id)
+				return 1
+			}
+			fmt.Fprintln(os.Stderr, "Fehler:", err)
+			return 1
+		}
+		fmt.Printf("Einladung %d zurückgezogen.\n", id)
 		return 0
 	}
 	fmt.Fprintf(os.Stderr, "Unbekannter Befehl %q.\n\n%s", args[0], usageCommands)

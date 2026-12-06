@@ -18,6 +18,11 @@ shipitd -version   Version ausgeben
 shipitd -check-config   Konfiguration prüfen, ohne zu starten und ohne etwas zu speichern
 shipitd invite [-uses N] [-days N] [-role member|owner] [-note TEXT]   Einladung erstellen
 shipitd reset-password BENUTZERNAME   Passwort eines Kontos neu setzen
+shipitd unlock BENUTZERNAME       Anmeldesperre aufheben (Fehlversuche löschen)
+shipitd disable BENUTZERNAME      Konto sperren, alle seine Sitzungen beenden
+shipitd enable BENUTZERNAME       Sperre eines Kontos wieder aufheben
+shipitd invites                   Einladungen auflisten
+shipitd revoke-invite ID          Einladung zurückziehen
 ```
 
 Alle Einstellungen kommen aus Umgebungsvariablen oder einer Konfigurationsdatei ([Konfigurationsreferenz](konfigurationsreferenz.md)). Der Server kennt keine eingebauten Adressen.
@@ -45,7 +50,7 @@ Pflichtwert SHIPIT_DATA_DIR fehlt (kein Standardwert; siehe Konfigurationsrefere
 
 ## Konten und Einladungen verwalten
 
-Die Befehle `invite` und `reset-password` brauchen **dieselbe Konfiguration wie der Server** (Umgebungsvariablen oder `.env`), vor allem `SHIPIT_DATABASE_URL`. Sie laufen auf dem Server-Rechner und können neben dem laufenden Server benutzt werden.
+Die Befehle `invite`, `reset-password`, `unlock`, `disable`, `enable`, `invites` und `revoke-invite` brauchen **dieselbe Konfiguration wie der Server** (Umgebungsvariablen oder `.env`), vor allem `SHIPIT_DATABASE_URL`. Sie laufen auf dem Server-Rechner und können neben dem laufenden Server benutzt werden.
 
 ### Den ersten Besitzer anlegen
 
@@ -80,6 +85,55 @@ Neues Passwort (wird nur jetzt angezeigt; alle Geräte sind abgemeldet):
 ```
 
 Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. Gib das Passwort sicher an die Person weiter; sie sollte es sofort im Web-Client unter **Passwort** ändern. Bei einem unbekannten Namen meldet der Befehl `Benutzer "…" gibt es nicht.` (Exit-Code `1`); ohne Namen gibt er den Aufruf aus (Exit-Code `2`).
+
+### Anmeldesperre aufheben
+
+```text
+$ shipitd unlock anna
+Anmeldesperre für "anna" aufgehoben (7 Fehlversuch(e) entfernt).
+```
+
+`unlock` löscht die vorgemerkten Fehlversuche (Tabelle `login_failures`, `kind = 'login'`) für diesen Benutzernamen — denselben Schritt, den `reset-password` nebenbei mitmacht. **Das Passwort bleibt unverändert, bestehende Sitzungen bleiben bestehen:** Anders als `reset-password` meldet `unlock` niemanden ab. Nützlich, wenn sich jemand vertippt hat und zu lange warten müsste, ohne dass ein neues Passwort nötig wäre. Bei einem unbekannten Namen: `Benutzer "…" gibt es nicht.` (Exit-Code `1`).
+
+### Konto sperren und entsperren
+
+```text
+$ shipitd disable boris
+Konto "boris" gesperrt. Alle seine Sitzungen sind beendet.
+
+$ shipitd enable boris
+Konto "boris" ist wieder entsperrt.
+```
+
+`disable` setzt `disabled_at` auf die aktuelle Zeit und beendet in derselben Transaktion **alle** Sitzungen dieses Kontos (sofort wirksam: eine offene Verbindung des Web-Clients wird spätestens bei der nächsten Sitzungsprüfung getrennt, siehe unten). Danach liefert `/api/v1/login` `403 account_disabled`; `/api/v1/me` liefert `401`. Das Passwort bleibt unverändert — ein entsperrtes Konto meldet sich mit dem alten Passwort wieder an. `enable` hebt die Sperre auf (`disabled_at = NULL`); vor der Sperre schon beendete Sitzungen bleiben beendet, das Konto meldet sich neu an.
+
+**Offene WebSocket-Verbindung eines gesperrten Kontos:** Die Sitzungsprüfung bei Weckrufen (Prüfbericht W1, `wsSessionCheckEvery`, höchstens einmal je Sekunde) fragt dieselbe `Authenticate`-Abfrage ab, die auch `disabled_at IS NULL` verlangt. Ein gesperrtes Konto wird deshalb genauso behandelt wie ein abgemeldetes: Spätestens beim nächsten Ereignis in einem abonnierten Raum (oder beim Takt, standardmäßig alle 7 Sekunden) schließt der Server die Verbindung. Geprüft mit einer Abwandlung von `TestWSLoggedOutSessionGetsNoMoreEventsOnWake` (`disabled_at = now()` statt Abmelden): Kein Ereignis kam nach der Sperre noch an, die Verbindung wurde geschlossen.
+
+**Der letzte aktive Besitzer kann nicht gesperrt werden:**
+
+```text
+$ shipitd disable anna
+Dieses Konto ist der letzte aktive Besitzer und kann nicht gesperrt werden: Es müsste zuerst einen weiteren Besitzer geben.
+```
+
+Ohne diese Prüfung gäbe es nach dem Sperren keinen Besitzer mehr, der Konten oder Einladungen verwalten könnte. Lege zuerst einen zweiten Besitzer an (Einladung mit `-role owner`, oder die Rolle eines bestehenden Mitglieds ändern), dann lässt sich der erste sperren. Bei einem unbekannten Namen: `Benutzer "…" gibt es nicht.` (Exit-Code `1`).
+
+**Sperren statt eines SQL-Befehls:** Frühere Betreiber mussten ein Konto von Hand mit `UPDATE users SET disabled_at = now()` sperren (direkt in der Datenbank, am laufenden Server vorbei). `disable` ersetzt das: Es widerruft zusätzlich die Sitzungen (das tat der SQL-Befehl allein nicht) und schützt vor dem letzten Besitzer. Ein SQL-Zugriff auf die Datenbank ist für das Sperren eines Kontos nicht mehr nötig.
+
+### Einladungen verwalten
+
+```text
+$ shipitd invites
+ID     Rolle    Nutzung    Gültig bis          Status        Notiz
+3      member   1/5        20.12.2026 10:00    offen         für Team B
+2      owner    1/1        19.12.2026 09:00    verbraucht    erster Besitzer
+1      member   0/1        05.12.2026 08:00    abgelaufen
+
+$ shipitd revoke-invite 3
+Einladung 3 zurückgezogen.
+```
+
+`invites` listet alle Einladungen (neueste zuerst, höchstens 200), `revoke-invite ID` zieht eine davon zurück; bereits angelegte Konten bleiben davon unberührt. Beide nutzen dieselbe Logik wie die Verwaltung **Einladungen** im Web-Client (nur Besitzer sehen sie dort). Bei einer unbekannten oder schon zurückgezogenen ID: `Einladung … gibt es nicht oder ist schon zurückgezogen.` (Exit-Code `1`).
 
 ### Wie Konten geschützt sind
 
@@ -246,6 +300,8 @@ Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht,
 | Nutzer meldet „zu viele Fehlversuche“ | Sperre nach 10 Fehlversuchen in 10 Minuten | Warten (die Meldung nennt die Minuten). Hinter einem Proxy ohne `SHIPIT_TRUSTED_PROXY_HEADER` teilen sich **alle** Nutzer eine Adresse und sperren sich gegenseitig |
 | Einladungslink verloren | Der Link wird nur einmal angezeigt | Neue Einladung erstellen |
 | Besitzer ausgesperrt | Passwort vergessen | `shipitd reset-password NAME` |
+| Nutzer meldet, sich nicht anmelden zu können, obwohl das Passwort stimmt und 10 Minuten vergangen sind | Anmeldesperre (10 Fehlversuche in 10 Minuten je Name) hängt noch | `shipitd unlock NAME` |
+| Konto soll kein Zugriff mehr haben (z. B. Mitarbeiter ausgeschieden) | — | `shipitd disable NAME`; Rückgängig mit `shipitd enable NAME` |
 | Browser meldet bei der Echtzeit-Verbindung 403 | `Origin` passt nicht zur Adresse des Servers (bei gesetztem `SHIPIT_PUBLIC_BASE_URL` diese; sonst Schema und Host der Anfrage): falsche Adresse, Proxy verändert `Host` oder `Origin`, http statt https | Adresse und Proxy prüfen; ohne feste Adresse muss der Proxy `Host` unverändert weiterreichen |
 | Anmeldung scheitert mit `insecure_transport` (400) | Der Server ist ohne feste Adresse über `http` aufgerufen worden | Über `https` aufrufen; hinter einem Proxy `SHIPIT_TRUSTED_PROXY_HEADER` setzen, damit `X-Forwarded-Proto` gilt |
 | Anmeldung scheitert mit `bad_host` (400) | Die Host-Zeile der Anfrage ist keine gültige Adresse | Den Proxy prüfen, der den Host verändert |
