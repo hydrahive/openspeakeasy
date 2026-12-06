@@ -57,6 +57,12 @@ type Config struct {
 	SetupListen string
 	TLS         string // off|proxy|self|acme
 	HTTPListen  string // SPEAKEASY_HTTP_LISTEN: leer = aus; nur mit TLS self/acme wirksam (ADR 0011, Scheibe 3 Teil A)
+
+	// ACME (ADR 0011, Scheibe 3, Teil B; nur wirksam mit TLS=acme). ACMEDirectory ist standardmäßig
+	// leer: Dann gilt die Voreinstellung von autocert (keine Adresse einer Ausgabestelle im eigenen
+	// Code, Adressregel); gesetzt wird sie nur für eine eigene Test-Stelle oder in Tests.
+	ACMEDirectory string
+	ACMEEmail     string
 }
 
 // ConfigFileEnv nennt die Umgebungsvariable, die auf eine optionale Konfigurationsdatei zeigt.
@@ -338,6 +344,10 @@ func Load(environ []string) (*Config, error) {
 			}
 		case "SPEAKEASY_HTTP_LISTEN":
 			c.HTTPListen = v
+		case "SPEAKEASY_ACME_DIRECTORY":
+			c.ACMEDirectory = v
+		case "SPEAKEASY_ACME_EMAIL":
+			c.ACMEEmail = v
 		}
 	}
 	// Leer ist erlaubt: Dann richtet speakeasyd eine eigene PostgreSQL-Instanz ein (ADR 0011, Scheibe 1).
@@ -349,17 +359,34 @@ func Load(environ []string) (*Config, error) {
 	if err := servername.Validate(c.ServerName); err != nil {
 		problems = append(problems, fmt.Sprintf("SPEAKEASY_SERVER_NAME %q: %v", c.ServerName, err))
 	}
-	// SPEAKEASY_TLS=acme ist noch nicht gebaut (ADR 0011, Scheibe 3, Teil B folgt als eigener Auftrag):
-	// klar abbrechen statt unbemerkt auf unverschlüsseltem http weiterzulaufen (Vorgabe 5).
-	if c.TLS == "acme" {
-		problems = append(problems, "SPEAKEASY_TLS=acme: noch nicht gebaut (ADR 0011, Scheibe 3, Teil B). Verwende vorerst "+
-			"SPEAKEASY_TLS=self (eigene lokale Stelle) oder SPEAKEASY_TLS=proxy mit einem Reverse-Proxy, der ACME selbst übernimmt.")
-	}
 	if c.PublicBaseURL != "" {
 		if u, err := NormalizeBaseURL(c.PublicBaseURL, c.AllowInsecureHTTP); err != nil {
 			problems = append(problems, fmt.Sprintf("SPEAKEASY_PUBLIC_BASE_URL %q: %v", c.PublicBaseURL, err))
 		} else {
 			c.PublicBaseURL = u
+		}
+	}
+	// SPEAKEASY_TLS=acme (ADR 0011, Scheibe 3, Teil B) braucht eine feste, öffentlich erreichbare
+	// Adresse: Ohne sie wüsste autocert nicht, für welchen Host es ein Zertifikat beantragen soll
+	// (HostWhitelist), und eine ACME-Stelle kann ohnehin nur einen Hostnamen prüfen, keine IP und
+	// keine Loopback-Adresse (dafür gibt es SPEAKEASY_TLS=self). Diese Prüfung läuft erst NACH der
+	// Normalisierung oben, damit sie den geprüften, auf Schema+Host gekürzten Wert sieht.
+	if c.TLS == "acme" {
+		if c.PublicBaseURL == "" {
+			problems = append(problems, "SPEAKEASY_TLS=acme verlangt eine gesetzte SPEAKEASY_PUBLIC_BASE_URL (https://<dein-servername>): "+
+				"autocert muss wissen, für welchen Host es ein öffentliches Zertifikat beantragen soll.")
+		} else if u, err := url.Parse(c.PublicBaseURL); err != nil {
+			problems = append(problems, fmt.Sprintf("SPEAKEASY_TLS=acme: SPEAKEASY_PUBLIC_BASE_URL %q ungültig: %v", c.PublicBaseURL, err))
+		} else if u.Scheme != "https" {
+			problems = append(problems, "SPEAKEASY_TLS=acme verlangt SPEAKEASY_PUBLIC_BASE_URL mit https:// (eine öffentliche ACME-Stelle stellt kein Zertifikat für http:// aus).")
+		} else {
+			host := u.Hostname()
+			switch {
+			case net.ParseIP(host) != nil:
+				problems = append(problems, fmt.Sprintf("SPEAKEASY_TLS=acme: SPEAKEASY_PUBLIC_BASE_URL %q ist eine IP-Adresse, keine Domain. Eine öffentliche ACME-Stelle stellt nur für einen Hostnamen aus; für eine IP-Adresse oder das Heimnetz SPEAKEASY_TLS=self verwenden.", c.PublicBaseURL))
+			case host == "localhost":
+				problems = append(problems, fmt.Sprintf("SPEAKEASY_TLS=acme: SPEAKEASY_PUBLIC_BASE_URL %q ist eine lokale Adresse, keine öffentliche Domain.", c.PublicBaseURL))
+			}
 		}
 	}
 	switch c.LogLevel {

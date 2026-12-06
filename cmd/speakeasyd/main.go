@@ -173,9 +173,10 @@ func run() int {
 	mediaDep := &mediaAdapter{srv: msrv, secret: msecret}
 	log.Info("Medienserver bereit", "port", msrv.Port())
 
-	// TLS (ADR 0011, Scheibe 3, Teil A): off/proxy liefern nil (unverändertes Verhalten, http.Server ohne
-	// eigenes TLS); self liefert eine *tls.Config mit der eigenen lokalen Stelle. acme bricht schon in
-	// config.Load ab (Exit-Code 2), buildTLSConfig ist hier nur ein zusätzlicher Schutz.
+	// TLS (ADR 0011, Scheibe 3): off/proxy liefern nil (unverändertes Verhalten, http.Server ohne
+	// eigenes TLS); self liefert eine *tls.Config mit der eigenen lokalen Stelle (Teil A); acme liefert
+	// eine *tls.Config mit einem autocert.Manager für ein öffentliches Zertifikat (Teil B). Ungültige
+	// Kombinationen (z. B. acme ohne öffentliche Domain) bricht schon config.Load ab (Exit-Code 2).
 	tset, err := buildTLSConfig(cfg)
 	if err != nil {
 		log.Error("TLS", "fehler", err)
@@ -202,7 +203,7 @@ func run() int {
 	// gäbe es kein https, auf das umgeleitet werden könnte).
 	var redirectErrc <-chan error
 	if cfg.HTTPListen != "" && tset.config != nil {
-		redirectErrc = runHTTPRedirect(ctx, log, cfg.HTTPListen, listenPortOf(cfg.Listen))
+		redirectErrc = runHTTPRedirect(ctx, log, cfg.HTTPListen, listenPortOf(cfg.Listen), tset.acmeManager)
 	}
 
 	serveErrc := make(chan error, 1)

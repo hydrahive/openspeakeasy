@@ -125,8 +125,33 @@ keine Anmeldung über den `http`-Weiterleiter. **Nicht geprüft:** ein echter Br
 aus ADR 0011 mit einem kleinen Testserver), der Import von `ca.crt` in Browser und Betriebssysteme, systemd mit
 `CAP_NET_BIND_SERVICE`.
 
-`SPEAKEASY_TLS=acme` (öffentliches Zertifikat für eine eigene Domain) ist **noch nicht gebaut**. Der Start bricht damit
-ab. Bis dahin: Reverse-Proxy mit eigenem Zertifikat (siehe oben) und `SPEAKEASY_TLS=proxy`.
+## HTTPS mit eigener Domain (`SPEAKEASY_TLS=acme`)
+
+Mit `SPEAKEASY_TLS=acme` holt sich der Server selbst ein öffentliches Zertifikat (ACME-Protokoll, wie es zum Beispiel
+Let's Encrypt anbietet) und erneuert es automatisch. Kein Caddy nötig, keine Browserwarnung.
+
+- **Voraussetzungen:** `SPEAKEASY_PUBLIC_BASE_URL=https://<deine-domain>` (ein Hostname, keine IP). Der DNS-Eintrag
+  der Domain zeigt auf den Server. Sonst bricht der Start mit einer klaren Meldung ab (Code 2).
+- **Erreichbarkeit für die Prüfung durch die Ausgabestelle**, eines von beiden:
+  - `SPEAKEASY_LISTEN` ist von außen auf Port 443 erreichbar (Prüfung TLS-ALPN-01), oder
+  - zusätzlich `SPEAKEASY_HTTP_LISTEN` auf Port 80 (Prüfung HTTP-01). Dort beantwortet der Server die Prüfanfragen
+    selbst und leitet alles andere mit `308` auf `https` um.
+- **Ports unter 1024** braucht der unprivilegierte Dienst `AmbientCapabilities=CAP_NET_BIND_SERVICE` (auskommentiert
+  in der systemd-Vorlage).
+- **Speicherort:** Konto und Zertifikate liegen in `<SPEAKEASY_DATA_DIR>/tls/acme/` (Ordner `0700`) und gehören in die
+  Sicherung. Ohne diesen Ordner beantragt der Server nach jedem Neustart neu, und Ausgabestellen begrenzen die Zahl der
+  Ausstellungen.
+- **Nur für die eigene Domain:** Anfragen mit einem anderen Namen bekommen kein Zertifikat und lösen keine Anfrage bei
+  der Ausgabestelle aus.
+- Optional: `SPEAKEASY_ACME_EMAIL` (Kontakt für die Ausgabestelle), `SPEAKEASY_ACME_DIRECTORY` (andere Ausgabestelle,
+  etwa eine Testumgebung; leer lassen im Normalbetrieb).
+- Scheitert eine Ausstellung, steht das im Protokoll (`ACME-Zertifikat nicht erhalten`). Der Server läuft weiter, nur
+  die Verbindung scheitert.
+
+Geprüft (Go-Tests): Prüfung der Konfiguration (ohne Adresse, mit `http://`, mit IP, mit `localhost`), Zertifikat nur für
+die eigene Domain (eine fremde löst keinen Kontakt zur Stelle aus), Speicherort und Rechte, abweichende Ausgabestelle,
+Prüfanfragen auf dem `http`-Port gehen an die ACME-Logik, alles andere bekommt `308`. **Nicht geprüft:** eine echte
+Ausstellung. Dafür braucht es eine öffentlich erreichbare Domain; das kann erst auf dem VPS geschehen.
 
 ## Was noch fehlt
 

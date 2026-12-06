@@ -289,9 +289,15 @@ var Fields = []Field{
 			"Zertifizierungsstelle an (`<SPEAKEASY_DATA_DIR>/tls/ca.crt` und `ca.key`) und stellt sich damit Zertifikate " +
 			"für den aufgerufenen Namen oder die IP aus; `SPEAKEASY_LISTEN` spricht dann `https`. Gedacht fürs Heimnetz " +
 			"ohne Domain. Der Browser kennt die Stelle nicht: Warnung einmal bestätigen oder `ca.crt` importieren " +
-			"(Fingerabdruck im Startprotokoll). `acme`: öffentliches Zertifikat für eine eigene Domain, **noch nicht " +
-			"gebaut**; bis dahin bricht der Start mit `acme` ab (Exit-Code 2).",
-		Since: "ADR 0011, Scheibe 2 (`self`: Scheibe 3 Teil A)",
+			"(Fingerabdruck im Startprotokoll). `acme`: öffentliches Zertifikat für eine eigene Domain über das " +
+			"ACME-Protokoll; verlangt eine gesetzte `SPEAKEASY_PUBLIC_BASE_URL` " +
+			"mit `https://` und einem echten Hostnamen (keine IP-Adresse, kein `localhost`). Zertifikate liegen in " +
+			"`<SPEAKEASY_DATA_DIR>/tls/acme/` (Rechte `0700`, von `autocert.DirCache` selbst angelegt) und werden " +
+			"automatisch erneuert. Ausstellung läuft über TLS-ALPN-01 (Port aus `SPEAKEASY_LISTEN` muss von außen auf " +
+			"443 erreichbar sein) oder, zusätzlich zu `SPEAKEASY_HTTP_LISTEN` gesetzt, über HTTP-01 (Port 80 muss " +
+			"erreichbar sein). `SPEAKEASY_ACME_EMAIL` und `SPEAKEASY_ACME_DIRECTORY` sind optionale Zusatzeinstellungen " +
+			"dafür (siehe dort).",
+		Since: "ADR 0011, Scheibe 2 (`self`: Scheibe 3 Teil A; `acme`: Scheibe 3 Teil B)",
 	},
 	{
 		Env:     "SPEAKEASY_HTTP_LISTEN",
@@ -299,14 +305,41 @@ var Fields = []Field{
 		Example: ":80",
 		Summary: "Zusätzliche Adresse für eine reine `http`-Weiterleitung auf `https` (optional, nur mit aktivem TLS).",
 		Details: "Leer (Standard): aus, kein zweiter Listener. Gesetzt und `SPEAKEASY_TLS` ungleich `off`/`proxy`: Ein " +
-			"kleiner zusätzlicher Server lauscht auf dieser Adresse und beantwortet JEDE Anfrage mit `308 Permanent " +
-			"Redirect` auf dieselbe Adresse unter `https` (Host aus der Anfrage, Port aus `SPEAKEASY_LISTEN`, wenn " +
-			"dieser nicht `443` ist); `/healthz` antwortet dort direkt, ohne Weiterleitung, damit eine Überwachung " +
-			"ohne TLS-Vertrauen prüfen kann, ob der Prozess läuft. Gedacht für Port 80, damit Besucher, die `http://` " +
-			"eintippen, nicht auf eine Fehlerseite laufen. Mit `SPEAKEASY_TLS=off` oder `proxy` wird diese Einstellung " +
-			"ignoriert (kein `https`, auf das umgeleitet werden könnte) - setze sie dann im Reverse-Proxy. Denselben " +
-			"Listener wird Teil B dieser Scheibe für die ACME-HTTP-01-Challenge mitnutzen.",
-		Since: "ADR 0011, Scheibe 3, Teil A",
+			"kleiner zusätzlicher Server lauscht auf dieser Adresse. Mit `SPEAKEASY_TLS=self` beantwortet er JEDE " +
+			"Anfrage mit `308 Permanent Redirect` auf dieselbe Adresse unter `https` (Host aus der Anfrage, Port aus " +
+			"`SPEAKEASY_LISTEN`, wenn dieser nicht `443` ist). Mit `SPEAKEASY_TLS=acme` übernimmt stattdessen " +
+			"`autocert` diesen Listener: Anfragen unter `/.well-known/acme-challenge/` beantwortet es selbst (für die " +
+			"HTTP-01-Challenge), jede andere Anfrage leitet es ebenso mit `308` auf `https` weiter. In beiden Fällen " +
+			"antwortet `/healthz` dort direkt, ohne Weiterleitung, damit eine Überwachung ohne TLS-Vertrauen prüfen " +
+			"kann, ob der Prozess läuft. Gedacht für Port 80, damit Besucher, die `http://` eintippen, nicht auf eine " +
+			"Fehlerseite laufen, und (mit `acme`) damit die ACME-Stelle den Server über HTTP-01 erreichen kann. Mit " +
+			"`SPEAKEASY_TLS=off` oder `proxy` wird diese Einstellung ignoriert (kein `https`, auf das umgeleitet " +
+			"werden könnte) - setze sie dann im Reverse-Proxy. **Ohne `SPEAKEASY_HTTP_LISTEN` mit `SPEAKEASY_TLS=acme`** " +
+			"funktioniert nur TLS-ALPN-01: Dann muss `SPEAKEASY_LISTEN` selbst von außen auf Port 443 erreichbar sein.",
+		Since: "ADR 0011, Scheibe 3, Teil A (`acme`-Challenge: Teil B)",
+	},
+	{
+		Env:     "SPEAKEASY_ACME_DIRECTORY",
+		Default: "",
+		Example: "<adresse-deiner-acme-test-stelle>",
+		Summary: "Adresse der ACME-Stelle für `SPEAKEASY_TLS=acme` (optional; leer = Voreinstellung von `autocert`).",
+		Details: "**Leer lassen im Normalbetrieb:** `autocert` verwendet dann seine eingebaute Voreinstellung (eine " +
+			"öffentliche ACME-Stelle). Diese Einstellung ist für eine abweichende, selbst betriebene oder zum Testen " +
+			"gedachte ACME-Stelle gedacht (zum Beispiel eine Testumgebung, die keine echten Zertifikate ausstellt). " +
+			"Nur wirksam mit `SPEAKEASY_TLS=acme`.",
+		Since: "ADR 0011, Scheibe 3, Teil B",
+	},
+	{
+		Env:     "SPEAKEASY_ACME_EMAIL",
+		Default: "",
+		Example: "<deine-kontakt-adresse>",
+		Summary: "Kontakt-E-Mail-Adresse für die ACME-Stelle (optional, nur mit `SPEAKEASY_TLS=acme`).",
+		Details: "Manche ACME-Stellen benachrichtigen über diese Adresse, wenn mit einem ausgestellten Zertifikat " +
+			"etwas nicht stimmt (zum Beispiel ein bald bevorstehender Ablauf, der nicht automatisch verlängert werden " +
+			"konnte). Wird nur beim ERSTEN Registrieren des Kontos bei der Stelle verwendet; ist das Konto schon " +
+			"registriert, hat eine spätere Änderung hier keine Wirkung mehr. Optional: ohne sie funktioniert ACME " +
+			"genauso.",
+		Since: "ADR 0011, Scheibe 3, Teil B",
 	},
 }
 

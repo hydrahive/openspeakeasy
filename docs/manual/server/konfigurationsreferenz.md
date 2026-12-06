@@ -41,8 +41,10 @@ Konfiguration prüfen, ohne zu starten: `speakeasyd -check-config`.
 | [`SPEAKEASY_ATTACH_MIN_FREE_MB`](#speakeasy_attach_min_free_mb) | nein | `1024` | M1 |
 | [`SPEAKEASY_SETUP`](#speakeasy_setup) | nein | `false` | ADR 0011, Scheibe 2 |
 | [`SPEAKEASY_SETUP_LISTEN`](#speakeasy_setup_listen) | nein | `127.0.0.1:8080` | ADR 0011, Scheibe 2 |
-| [`SPEAKEASY_TLS`](#speakeasy_tls) | nein | `off` | ADR 0011, Scheibe 2 (`self`: Scheibe 3 Teil A) |
-| [`SPEAKEASY_HTTP_LISTEN`](#speakeasy_http_listen) | nein | – | ADR 0011, Scheibe 3, Teil A |
+| [`SPEAKEASY_TLS`](#speakeasy_tls) | nein | `off` | ADR 0011, Scheibe 2 (`self`: Scheibe 3 Teil A; `acme`: Scheibe 3 Teil B) |
+| [`SPEAKEASY_HTTP_LISTEN`](#speakeasy_http_listen) | nein | – | ADR 0011, Scheibe 3, Teil A (`acme`-Challenge: Teil B) |
+| [`SPEAKEASY_ACME_DIRECTORY`](#speakeasy_acme_directory) | nein | – | ADR 0011, Scheibe 3, Teil B |
+| [`SPEAKEASY_ACME_EMAIL`](#speakeasy_acme_email) | nein | – | ADR 0011, Scheibe 3, Teil B |
 
 ## speakeasy_server_name
 
@@ -289,18 +291,38 @@ Eine nicht-loopback Adresse lässt `speakeasyd` mit einem Fehler abbrechen (Exit
 
 **`SPEAKEASY_TLS`** – Wie der Server zu `https` kommt: `off`, `proxy`, `self` oder `acme`.
 
-`off`: kein TLS im Server, `SPEAKEASY_LISTEN` spricht `http` (Normalfall hinter einem Reverse-Proxy). `proxy`: wirkt wie `off`, als bewusste Angabe. `self`: Der Server legt beim ersten Start eine eigene Zertifizierungsstelle an (`<SPEAKEASY_DATA_DIR>/tls/ca.crt` und `ca.key`) und stellt sich damit Zertifikate für den aufgerufenen Namen oder die IP aus; `SPEAKEASY_LISTEN` spricht dann `https`. Gedacht fürs Heimnetz ohne Domain. Der Browser kennt die Stelle nicht: Warnung einmal bestätigen oder `ca.crt` importieren (Fingerabdruck im Startprotokoll). `acme`: öffentliches Zertifikat für eine eigene Domain, **noch nicht gebaut**; bis dahin bricht der Start mit `acme` ab (Exit-Code 2).
+`off`: kein TLS im Server, `SPEAKEASY_LISTEN` spricht `http` (Normalfall hinter einem Reverse-Proxy). `proxy`: wirkt wie `off`, als bewusste Angabe. `self`: Der Server legt beim ersten Start eine eigene Zertifizierungsstelle an (`<SPEAKEASY_DATA_DIR>/tls/ca.crt` und `ca.key`) und stellt sich damit Zertifikate für den aufgerufenen Namen oder die IP aus; `SPEAKEASY_LISTEN` spricht dann `https`. Gedacht fürs Heimnetz ohne Domain. Der Browser kennt die Stelle nicht: Warnung einmal bestätigen oder `ca.crt` importieren (Fingerabdruck im Startprotokoll). `acme`: öffentliches Zertifikat für eine eigene Domain über das ACME-Protokoll; verlangt eine gesetzte `SPEAKEASY_PUBLIC_BASE_URL` mit `https://` und einem echten Hostnamen (keine IP-Adresse, kein `localhost`). Zertifikate liegen in `<SPEAKEASY_DATA_DIR>/tls/acme/` (Rechte `0700`, von `autocert.DirCache` selbst angelegt) und werden automatisch erneuert. Ausstellung läuft über TLS-ALPN-01 (Port aus `SPEAKEASY_LISTEN` muss von außen auf 443 erreichbar sein) oder, zusätzlich zu `SPEAKEASY_HTTP_LISTEN` gesetzt, über HTTP-01 (Port 80 muss erreichbar sein). `SPEAKEASY_ACME_EMAIL` und `SPEAKEASY_ACME_DIRECTORY` sind optionale Zusatzeinstellungen dafür (siehe dort).
 
 - Standard: `off`
 - Beispiel: `SPEAKEASY_TLS=off`
-- Eingeführt in: ADR 0011, Scheibe 2 (`self`: Scheibe 3 Teil A)
+- Eingeführt in: ADR 0011, Scheibe 2 (`self`: Scheibe 3 Teil A; `acme`: Scheibe 3 Teil B)
 
 ## speakeasy_http_listen
 
 **`SPEAKEASY_HTTP_LISTEN`** – Zusätzliche Adresse für eine reine `http`-Weiterleitung auf `https` (optional, nur mit aktivem TLS).
 
-Leer (Standard): aus, kein zweiter Listener. Gesetzt und `SPEAKEASY_TLS` ungleich `off`/`proxy`: Ein kleiner zusätzlicher Server lauscht auf dieser Adresse und beantwortet JEDE Anfrage mit `308 Permanent Redirect` auf dieselbe Adresse unter `https` (Host aus der Anfrage, Port aus `SPEAKEASY_LISTEN`, wenn dieser nicht `443` ist); `/healthz` antwortet dort direkt, ohne Weiterleitung, damit eine Überwachung ohne TLS-Vertrauen prüfen kann, ob der Prozess läuft. Gedacht für Port 80, damit Besucher, die `http://` eintippen, nicht auf eine Fehlerseite laufen. Mit `SPEAKEASY_TLS=off` oder `proxy` wird diese Einstellung ignoriert (kein `https`, auf das umgeleitet werden könnte) - setze sie dann im Reverse-Proxy. Denselben Listener wird Teil B dieser Scheibe für die ACME-HTTP-01-Challenge mitnutzen.
+Leer (Standard): aus, kein zweiter Listener. Gesetzt und `SPEAKEASY_TLS` ungleich `off`/`proxy`: Ein kleiner zusätzlicher Server lauscht auf dieser Adresse. Mit `SPEAKEASY_TLS=self` beantwortet er JEDE Anfrage mit `308 Permanent Redirect` auf dieselbe Adresse unter `https` (Host aus der Anfrage, Port aus `SPEAKEASY_LISTEN`, wenn dieser nicht `443` ist). Mit `SPEAKEASY_TLS=acme` übernimmt stattdessen `autocert` diesen Listener: Anfragen unter `/.well-known/acme-challenge/` beantwortet es selbst (für die HTTP-01-Challenge), jede andere Anfrage leitet es ebenso mit `308` auf `https` weiter. In beiden Fällen antwortet `/healthz` dort direkt, ohne Weiterleitung, damit eine Überwachung ohne TLS-Vertrauen prüfen kann, ob der Prozess läuft. Gedacht für Port 80, damit Besucher, die `http://` eintippen, nicht auf eine Fehlerseite laufen, und (mit `acme`) damit die ACME-Stelle den Server über HTTP-01 erreichen kann. Mit `SPEAKEASY_TLS=off` oder `proxy` wird diese Einstellung ignoriert (kein `https`, auf das umgeleitet werden könnte) - setze sie dann im Reverse-Proxy. **Ohne `SPEAKEASY_HTTP_LISTEN` mit `SPEAKEASY_TLS=acme`** funktioniert nur TLS-ALPN-01: Dann muss `SPEAKEASY_LISTEN` selbst von außen auf Port 443 erreichbar sein.
 
 - Standard: ``
 - Beispiel: `SPEAKEASY_HTTP_LISTEN=:80`
-- Eingeführt in: ADR 0011, Scheibe 3, Teil A
+- Eingeführt in: ADR 0011, Scheibe 3, Teil A (`acme`-Challenge: Teil B)
+
+## speakeasy_acme_directory
+
+**`SPEAKEASY_ACME_DIRECTORY`** – Adresse der ACME-Stelle für `SPEAKEASY_TLS=acme` (optional; leer = Voreinstellung von `autocert`).
+
+**Leer lassen im Normalbetrieb:** `autocert` verwendet dann seine eingebaute Voreinstellung (eine öffentliche ACME-Stelle). Diese Einstellung ist für eine abweichende, selbst betriebene oder zum Testen gedachte ACME-Stelle gedacht (zum Beispiel eine Testumgebung, die keine echten Zertifikate ausstellt). Nur wirksam mit `SPEAKEASY_TLS=acme`.
+
+- Standard: ``
+- Beispiel: `SPEAKEASY_ACME_DIRECTORY=<adresse-deiner-acme-test-stelle>`
+- Eingeführt in: ADR 0011, Scheibe 3, Teil B
+
+## speakeasy_acme_email
+
+**`SPEAKEASY_ACME_EMAIL`** – Kontakt-E-Mail-Adresse für die ACME-Stelle (optional, nur mit `SPEAKEASY_TLS=acme`).
+
+Manche ACME-Stellen benachrichtigen über diese Adresse, wenn mit einem ausgestellten Zertifikat etwas nicht stimmt (zum Beispiel ein bald bevorstehender Ablauf, der nicht automatisch verlängert werden konnte). Wird nur beim ERSTEN Registrieren des Kontos bei der Stelle verwendet; ist das Konto schon registriert, hat eine spätere Änderung hier keine Wirkung mehr. Optional: ohne sie funktioniert ACME genauso.
+
+- Standard: ``
+- Beispiel: `SPEAKEASY_ACME_EMAIL=<deine-kontakt-adresse>`
+- Eingeführt in: ADR 0011, Scheibe 3, Teil B

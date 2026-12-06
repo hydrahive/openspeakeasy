@@ -14,7 +14,7 @@ Der Server nutzt die Go-Standardbibliothek (Lizenz: BSD-3-Klausel, Go-Projekt) u
 | `github.com/jackc/pgpassfile` | v1.0.0 | Teil von pgx (Passwortdatei lesen) | MIT |
 | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | Teil von pgx (Dienstdatei lesen) | MIT |
 | `github.com/jackc/puddle/v2` | v2.2.3 | Teil von pgx (Ressourcenpool) | MIT |
-| `golang.org/x/crypto` | v0.60.0 | Argon2id für Passwort-Hashes; Kryptografie für Pion | BSD-3-Klausel |
+| `golang.org/x/crypto` | v0.60.0 | Argon2id für Passwort-Hashes; Kryptografie für Pion; ACME-Zertifikate (`acme/autocert`) | BSD-3-Klausel |
 | `golang.org/x/sync` | v0.25.0 | Teil von pgx | BSD-3-Klausel |
 | `golang.org/x/sys` | v0.50.0 | Teil von x/crypto | BSD-3-Klausel |
 | `golang.org/x/text` | v0.44.0 | Teil von pgx | BSD-3-Klausel |

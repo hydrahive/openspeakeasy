@@ -351,14 +351,91 @@ func TestSetupFieldsLoadedWithDefaults(t *testing.T) {
 	}
 }
 
-// SPEAKEASY_TLS=acme ist noch nicht gebaut (Teil B folgt): Load muss klar abbrechen, nicht leise
-// übernehmen (Vorgabe 5, ADR 0011 Scheibe 3 Teil A).
-func TestTLSAcmeNichtGebaut(t *testing.T) {
+// SPEAKEASY_TLS=acme (ADR 0011, Scheibe 3, Teil B): braucht eine feste, öffentliche https-Adresse mit
+// einem Hostnamen (keine IP, kein Loopback). valid() setzt schon https://chat.example.org: das muss reichen.
+func TestTLSAcmeBrauchtOeffentlicheHTTPSAdresse(t *testing.T) {
+	// Ohne SPEAKEASY_PUBLIC_BASE_URL: Fehler.
 	m := valid()
 	m["SPEAKEASY_TLS"] = "acme"
-	_, err := Load(env(m))
-	if err == nil || !strings.Contains(err.Error(), "SPEAKEASY_TLS=acme") || !strings.Contains(err.Error(), "noch nicht gebaut") {
-		t.Fatalf("SPEAKEASY_TLS=acme muss mit klarer Meldung abbrechen, war: %v", err)
+	delete(m, "SPEAKEASY_PUBLIC_BASE_URL")
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "SPEAKEASY_TLS=acme") {
+		t.Fatalf("acme ohne SPEAKEASY_PUBLIC_BASE_URL muss abbrechen, war: %v", err)
+	}
+
+	// Mit http:// statt https://: Fehler (auch mit SPEAKEASY_ALLOW_INSECURE_HTTP, das ändert an der
+	// ACME-Prüfung nichts: Eine öffentliche Stelle stellt für http:// kein Zertifikat aus).
+	m = valid()
+	m["SPEAKEASY_TLS"] = "acme"
+	m["SPEAKEASY_PUBLIC_BASE_URL"] = "http://chat.example.org"
+	m["SPEAKEASY_ALLOW_INSECURE_HTTP"] = "true"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "SPEAKEASY_TLS=acme") || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("acme mit http:// muss abbrechen, war: %v", err)
+	}
+
+	// Mit einer IP-Adresse: Fehler.
+	m = valid()
+	m["SPEAKEASY_TLS"] = "acme"
+	m["SPEAKEASY_PUBLIC_BASE_URL"] = "https://203.0.113.5"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "SPEAKEASY_TLS=acme") || !strings.Contains(err.Error(), "IP-Adresse") {
+		t.Fatalf("acme mit IP-Adresse muss abbrechen, war: %v", err)
+	}
+
+	// Mit localhost (Loopback-Name): Fehler.
+	m = valid()
+	m["SPEAKEASY_TLS"] = "acme"
+	m["SPEAKEASY_PUBLIC_BASE_URL"] = "https://localhost"
+	m["SPEAKEASY_ALLOW_INSECURE_HTTP"] = "false"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "SPEAKEASY_TLS=acme") || !strings.Contains(err.Error(), "lokale Adresse") {
+		t.Fatalf("acme mit localhost muss abbrechen, war: %v", err)
+	}
+
+	// Mit https://chat.example.org (echter Hostname): in Ordnung.
+	m = valid()
+	m["SPEAKEASY_TLS"] = "acme"
+	m["SPEAKEASY_PUBLIC_BASE_URL"] = "https://chat.example.org"
+	c, err := Load(env(m))
+	if err != nil {
+		t.Fatalf("acme mit gültiger https-Domain sollte gehen: %v", err)
+	}
+	if c.TLS != "acme" {
+		t.Errorf("TLS nicht übernommen: %+v", c)
+	}
+}
+
+// GEGENPROBE zu TestTLSAcmeBrauchtOeffentlicheHTTPSAdresse: self und off/proxy haben KEINE
+// zusätzliche Anforderung an SPEAKEASY_PUBLIC_BASE_URL (bleibt optional).
+func TestGegenprobeTLSSelfBrauchtKeinePublicBaseURL(t *testing.T) {
+	for _, v := range []string{"self", "off", "proxy"} {
+		m := valid()
+		m["SPEAKEASY_TLS"] = v
+		delete(m, "SPEAKEASY_PUBLIC_BASE_URL")
+		if _, err := Load(env(m)); err != nil {
+			t.Errorf("SPEAKEASY_TLS=%s ohne SPEAKEASY_PUBLIC_BASE_URL sollte weiterhin gehen: %v", v, err)
+		}
+	}
+}
+
+// SPEAKEASY_ACME_DIRECTORY und SPEAKEASY_ACME_EMAIL: leer per Standard, übernommen wenn gesetzt.
+// Beide sind nur mit SPEAKEASY_TLS=acme wirksam, aber config.Load prüft das nicht gesondert (das
+// Feld bleibt mit jedem TLS-Modus gesetzt verfügbar, so wie SPEAKEASY_HTTP_LISTEN auch).
+func TestACMEDirectoryAndEmail(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ACMEDirectory != "" || c.ACMEEmail != "" {
+		t.Errorf("Standard sollte leer sein: %+v", c)
+	}
+	m := valid()
+	m["SPEAKEASY_TLS"] = "acme"
+	m["SPEAKEASY_ACME_DIRECTORY"] = "https://acme-test.example.invalid/directory"
+	m["SPEAKEASY_ACME_EMAIL"] = "admin@example.org"
+	c, err = Load(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ACMEDirectory != "https://acme-test.example.invalid/directory" || c.ACMEEmail != "admin@example.org" {
+		t.Errorf("Werte nicht übernommen: %+v", c)
 	}
 }
 

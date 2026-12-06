@@ -333,6 +333,7 @@ Der Server enthält einen **eigenen Medienserver** für private Sprachgespräche
 | `<SPEAKEASY_DATA_DIR>/identity.json` | festgeschriebener Servername und Zeitpunkt | `0600` |
 | `<SPEAKEASY_DATA_DIR>/anhaenge/` | hochgeladene Dateien, je Datei eine zufällige Kennung, in Unterordnern nach den ersten zwei Zeichen | `0700` |
 | `<SPEAKEASY_DATA_DIR>/tls/` | nur mit `SPEAKEASY_TLS=self`: eigene Zertifizierungsstelle (`ca.crt`, `ca.key`) | Ordner `0700`, Dateien `0600` |
+| `<SPEAKEASY_DATA_DIR>/tls/acme/` | nur mit `SPEAKEASY_TLS=acme`: Konto bei der Ausgabestelle und Zertifikate | Ordner `0700` |
 
 Der Server läuft **nicht als root**. Lege einen eigenen Benutzer an und gib ihm nur das Datenverzeichnis.
 
