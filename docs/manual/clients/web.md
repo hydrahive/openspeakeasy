@@ -52,8 +52,8 @@ Es gibt **keine Kopfleiste und keine Fußzeile** mehr. Geräte, Passwort, Abmeld
 
 Angemeldet zeigt der Client vier Bereiche nebeneinander (an Discord und TeamSpeak angelehnt, Entwurf abgenommen):
 
-- **Server-Leiste** (ganz links, schmal): zeigt den Namen deines Servers als Kürzel. Es gibt heute nur den eigenen Server; mehrere Serverkonten in einem Client sind geplant (M7).
-- **Kanalliste** (links daneben): deine **Räume** und **Direktnachrichten** in zwei Kategorien, mit Zähler-Abzeichen für Ungelesenes und Erwähnungen, dem gerade offenen Raum hervorgehoben. Ein **„+“ neben der Kategorie** öffnet einen Dialog: bei „Räume“ zum Anlegen eines Raums (nur Besitzer), bei „Direktnachrichten“ zur Suche nach einer Person. Unten steht die **Nutzerleiste** mit deinem Namen, deiner Anwesenheit und dem Zahnrad-Menü.
+- **Server-Leiste** (ganz links, schmal): zeigt den Namen deines Servers als Kürzel. Es gibt heute nur den eigenen Server; mehrere Serverkonten in einem Client sind geplant (M7) und erscheinen hier gedämpft als Vorschau, siehe [Vorschau geplanter Funktionen](#vorschau-geplanter-funktionen).
+- **Kanalliste** (links daneben): deine **Räume** und **Direktnachrichten** in zwei Kategorien, mit Zähler-Abzeichen für Ungelesenes und Erwähnungen, dem gerade offenen Raum hervorgehoben. Ein **„+“ neben der Kategorie** öffnet einen Dialog: bei „Räume“ zum Anlegen eines Raums (nur Besitzer), bei „Direktnachrichten“ zur Suche nach einer Person. Darunter stehen, falls eingeschaltet, die gedämpften Einträge der [Vorschau geplanter Funktionen](#vorschau-geplanter-funktionen). Unten steht die **Nutzerleiste** mit deinem Namen, deiner Anwesenheit und dem Zahnrad-Menü.
 - **Hauptbereich** (Mitte): Verlauf und Eingabefeld des gerade offenen Raums. Ohne offenen Raum zeigt er eine schlichte Begrüßung im selben Rahmen; das Anlegen eines Raums oder einer Direktnachricht läuft über die „+“-Knöpfe der Kanalliste. Der Hinweis „Nicht Ende-zu-Ende verschlüsselt“ steht hier (und während eines Gesprächs in der Anrufleiste), nicht mehr in einer app-weiten Fußzeile.
 - **Mitgliederliste** (rechts, nur bei Räumen, nicht bei Direktnachrichten): wer den Raum lesen darf, getrennt nach **Online** und **Offline**, mit Avatar (Initialen auf farbigem Grund) und Anwesenheitspunkt.
 
@@ -124,6 +124,15 @@ Im Menü der Nutzerleiste unter **Einladungen** legst du fest, **wie oft** die E
 ### Noch nicht gebaut (geplant)
 
 Töne und Systembenachrichtigungen für Neues (auch kein Klingelton beim Anruf); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
+
+### Vorschau geplanter Funktionen
+
+Seit dieser Version zeigt der Client einen Teil der oben genannten, noch nicht gebauten Funktionen zusätzlich **direkt in der Kanal- und Server-Leiste**, damit du dir vorstellen kannst, wohin sich die Bedienung entwickelt — genau wie in der vom Auftraggeber abgenommenen Vorschau (Discord/TeamSpeak-Stil). Das ist **keine Attrappe**: Es gibt keine Live-Daten, keine erfundenen Teilnehmer und keinen Weg, in die Funktion hineinzuklicken.
+
+- **Was erscheint:** In der Kanalliste zusätzlich zu deinen echten Räumen und Direktnachrichten die Einträge „hilfe (Forum)“ (M4), die Kategorie **Sprache** mit „Hilfe“ und „Lounge“ (M3), die Kategorie **Zusammenarbeit** mit „Bildschirm teilen“ (M4), „Gemeinsamer Editor“ (M5) und „Fernhilfe“ (M6), sowie die Kategorie **Verwaltung** mit „Moderation & Bots“ (M4). In der Server-Leiste zusätzlich eine zweite, gedämpfte Server-Kachel und eine Kachel zum Anschließen eines weiteren Servers (beide M7, mehrere Serverkonten in einem Client). Föderation („gemeinsame Räume über Servergrenzen“, früher M8) ist **gestrichen** und erscheint nicht.
+- **Darstellung:** Alle geplanten Einträge sind **gedämpft** (blasser, entsättigt) und tragen ein **Meilenstein-Schild** (z. B. „M3“). Ein Klick öffnet nichts und führt nirgendwohin; er zeigt nur einen kurzen Hinweis wie „Kommt mit Meilenstein M3 (Sprachkanäle, Push-to-Talk, Konferenz). Noch nicht gebaut.“
+- **Ausschalten:** Im Menü der Nutzerleiste (Zahnrad) schaltet **Geplante Funktionen anzeigen** die Vorschau für dich ein oder aus. Voreinstellung ist **an**; deine Wahl merkt sich dieser Browser (lokal, nicht auf dem Server).
+- **Woher die Liste kommt:** Es ist eine feste Liste im Client (Kategorie, Name, Symbol, Meilenstein, Kurztext), keine Abfrage beim Server und keine Verbindung zu echten Daten.
 
 ## Einstellungen
 

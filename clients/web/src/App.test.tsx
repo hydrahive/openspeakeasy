@@ -14,6 +14,7 @@ function stub(h: Handler) {
 }
 beforeEach(() => {
   window.location.hash = "";
+  window.localStorage.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -114,5 +115,60 @@ describe("App", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Server nicht erreichbar" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeTruthy();
+  });
+
+  // Punkt 9 (Entscheidung des Auftraggebers, siehe _work/ui-umbau2/ergaenzung-geplante-funktionen.md):
+  // Geplante Einträge sind sichtbar (Voreinstellung an), aber nicht navigierbar, und der Schalter im
+  // Zahnrad-Menü blendet sie aus.
+  describe("Vorschau geplanter Funktionen", () => {
+    function stubSignedIn() {
+      return stub((url) => {
+        if (url === "/config") return json(200, cfg);
+        if (url === "/api/v1/rooms") return json(200, { rooms: [] });
+        return json(200, { user: { id: "@anna:chat.example.org", username: "anna", display_name: "Anna", role: "member" } });
+      });
+    }
+
+    it("zeigt geplante Einträge gedämpft mit Meilenstein-Schild, aber ohne Link", async () => {
+      stubSignedIn();
+      render(<App />);
+      const row = (await screen.findByText("Hilfe")).closest("li");
+      expect(row).toBeTruthy();
+      // Kein <a>, also kein navigierbarer Link innerhalb des Eintrags.
+      expect(row!.querySelector("a")).toBeNull();
+      expect(within(row as HTMLElement).getByText("M3")).toBeTruthy();
+    });
+
+    it("ein Klick auf einen geplanten Eintrag zeigt nur einen Hinweis, keine Navigation", async () => {
+      stubSignedIn();
+      render(<App />);
+      const user = userEvent.setup();
+      const btn = await screen.findByRole("button", { name: "Hilfe" });
+      await user.click(btn);
+      expect(await screen.findByText(/Kommt mit Meilenstein M3.*Noch nicht gebaut\./)).toBeTruthy();
+      expect(window.location.hash).toBe(""); // keine Navigation ausgelöst
+    });
+
+    it("der Schalter „Geplante Funktionen anzeigen“ blendet sie aus, Voreinstellung ist an", async () => {
+      stubSignedIn();
+      render(<App />);
+      expect(await screen.findByText("Hilfe")).toBeTruthy();
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Konto-Menü" }));
+      const toggle = screen.getByRole("button", { name: /Geplante Funktionen anzeigen/ });
+      expect(toggle.getAttribute("aria-pressed")).toBe("true");
+      await user.click(toggle);
+      expect(screen.queryByText("Hilfe")).toBeNull();
+      expect(screen.queryByText("Moderation & Bots")).toBeNull();
+      expect(window.localStorage.getItem("shipit.showPlanned")).toBe("0");
+    });
+
+    it("zeigt auch die geplante zweite Server-Kachel und die Kachel „+“ (M7)", async () => {
+      stubSignedIn();
+      render(<App />);
+      await screen.findByText("Hilfe");
+      expect(screen.getByRole("button", { name: /Zweiter Server/ })).toBeTruthy();
+      expect(screen.getByRole("button", { name: /Weiteren Server anschließen/ })).toBeTruthy();
+    });
   });
 });

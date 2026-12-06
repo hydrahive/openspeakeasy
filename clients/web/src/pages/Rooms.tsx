@@ -11,6 +11,7 @@ import { derive, type Message } from "../timeline";
 import { activeToken, applyPick, resolveMentions, type Token } from "../mentions";
 import { countFor, formatCount, nextMark, type UnreadApi } from "../unread";
 import { isOnline, presenceLabel, type Online } from "../presence";
+import { plannedHint, PLANNED_CHANNELS, type PlannedChannel } from "../planned";
 
 /** Zustand der Raumliste (Scheibe 1): lädt einmal und holt sich neu, wenn ein neuer Raum über die
  * Zähler sichtbar wird (z. B. eine Direktnachricht, die jemand mit dir beginnt). Von der Kanalliste
@@ -92,6 +93,29 @@ function Counts({ unread, mentions }: { unread: number; mentions: number }) {
         </span>
       )}
     </>
+  );
+}
+
+/** Ein geplanter, noch nicht gebauter Kanal (siehe src/planned.ts): gedämpfte Schrift, Meilenstein-Schild,
+ * kein Link. Ein Klick zeigt nur einen kurzen Hinweis direkt darunter, ohne Navigation und ohne jede
+ * Attrappe der eigentlichen Funktion. Kein `<a href>`, damit nichts davon versehentlich für navigierbar
+ * gehalten oder von Tests als Link gefunden wird. */
+function PlannedRow({ c }: { c: PlannedChannel }) {
+  const [showHint, setShowHint] = useState(false);
+  const hint = plannedHint(c.milestone, c.hint);
+  return (
+    <li className="ch-item ch-item-plan">
+      <button type="button" className="ch plan" aria-pressed={showHint} title={hint} onClick={() => setShowHint((v) => !v)}>
+        <span className="ic" aria-hidden="true">
+          {c.icon}
+        </span>
+        <span className="label">{c.name}</span>
+      </button>
+      <span className="badge plan" aria-label={`Geplant, Meilenstein M${c.milestone}`}>
+        M{c.milestone}
+      </span>
+      {showHint && <p className="hint plan-hint">{hint}</p>}
+    </li>
   );
 }
 
@@ -204,6 +228,8 @@ export function Sidebar({
   onSignOut,
   onCall,
   callBusy,
+  showPlanned,
+  onTogglePlanned,
 }: {
   user: User;
   unread: UnreadApi;
@@ -214,12 +240,17 @@ export function Sidebar({
   onSignOut: () => void;
   onCall?: StartCall;
   callBusy: boolean;
+  /** Schalter „Geplante Funktionen anzeigen“ (Punkt 9): Zustand kommt von App, damit Server-Leiste und
+   * Seitenleiste übereinstimmen. */
+  showPlanned: boolean;
+  onTogglePlanned: () => void;
 }) {
   const { rooms } = useRoomsState(unread);
   const roomsOnly = (rooms ?? []).filter((r) => r.kind !== "dm");
   const dms = (rooms ?? []).filter((r) => r.kind === "dm");
   const [dialog, setDialog] = useState<"room" | "dm" | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const plannedByCat = (cat: PlannedChannel["cat"]) => PLANNED_CHANNELS.filter((p) => p.cat === cat);
   return (
     <nav className="side" aria-label="Kanäle">
       <h2>{serverName || "Server"}</h2>
@@ -252,6 +283,7 @@ export function Sidebar({
               </li>
             );
           })}
+          {showPlanned && plannedByCat("Räume").map((p) => <PlannedRow key={p.id} c={p} />)}
         </ul>
         <div className="cat">
           <span>Direktnachrichten</span>
@@ -279,6 +311,26 @@ export function Sidebar({
             );
           })}
         </ul>
+        {showPlanned && (
+          <>
+            {(["Sprache", "Zusammenarbeit", "Verwaltung"] as const).map((cat) => {
+              const items = plannedByCat(cat);
+              if (items.length === 0) return null;
+              return (
+                <div key={cat}>
+                  <div className="cat">
+                    <span>{cat}</span>
+                  </div>
+                  <ul className="ch-list" aria-label={cat}>
+                    {items.map((p) => (
+                      <PlannedRow key={p.id} c={p} />
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </>
+        )}
       </div>
       <div className="me">
         <Avatar name={user.display_name} size={32} />
@@ -303,6 +355,9 @@ export function Sidebar({
             <a href="#/passwort" onClick={() => setMenuOpen(false)}>
               Passwort
             </a>
+            <button type="button" className="linklike" aria-pressed={showPlanned} onClick={onTogglePlanned}>
+              Geplante Funktionen anzeigen {showPlanned ? "(ein)" : "(aus)"}
+            </button>
             <button type="button" className="linklike" onClick={onSignOut}>
               Abmelden
             </button>
