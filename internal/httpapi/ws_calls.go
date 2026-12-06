@@ -23,7 +23,9 @@ func (w *wsConn) callErr(id string, err error) {
 	case errors.Is(err, calls.ErrNotCallee):
 		w.fail(id, "call_not_callee", "Nur der Angerufene darf das.")
 	case errors.Is(err, calls.ErrNotParticipant):
-		w.fail(id, "call_not_participant", "Du bist an diesem Anruf nicht beteiligt.")
+		// Ein Fremder bekommt dieselbe Antwort wie bei einer Kennung, die es nicht gibt: Er soll nicht erfahren, ob
+		// eine fremde Anruf-Kennung existiert (Handbuch „Protokoll“, Prüfbericht).
+		w.fail(id, "call_not_found", "Diesen Anruf gibt es nicht (mehr).")
 	case errors.Is(err, calls.ErrWrongState):
 		w.fail(id, "call_wrong_state", "Der Anruf ist nicht im passenden Zustand dafür.")
 	default:

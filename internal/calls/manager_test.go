@@ -624,3 +624,63 @@ func lastEvent(t *testing.T, env *fakeEnv, user string) Event {
 	}
 	return evs[len(evs)-1]
 }
+
+// Prüfbericht Befund 4: Verschwindet der Anrufer, während es klingelt (letzter Tab zu), und nimmt der Angerufene danach
+// an, muss das Ende trotzdem nach der Frist kommen. Früher wirkte ConnectionLost nur im aktiven Anruf: Der Anruf blieb
+// ewig „aktiv“, und beide Konten galten bis zum Neustart als besetzt.
+func TestCallerGoneWhileRingingEndsAfterAnswerAndGraceTimeout(t *testing.T) {
+	m, env := newMgr()
+	c, err := m.Start("anna", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Anna schließt ihren letzten Tab, während es klingelt: im Klingeln selbst gilt das noch nicht als weg.
+	env.SetOnline("anna", false)
+	m.ConnectionLost("anna")
+	if cur, ok := m.Current("anna"); !ok || cur.State != StateRinging {
+		t.Fatalf("beim Klingeln darf das Schließen noch nichts beenden: %+v %v", cur, ok)
+	}
+	// Bob nimmt an: Jetzt ist Anna weg und die Frist beginnt.
+	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	env.Advance(9 * time.Second)
+	if cur, ok := m.Current("bob"); !ok || cur.State != StateActive {
+		t.Fatalf("vor Ablauf der Frist bleibt der Anruf aktiv: %+v %v", cur, ok)
+	}
+	env.Advance(2 * time.Second)
+	if _, ok := m.Current("bob"); ok {
+		t.Fatal("nach der Frist muss der Anruf beendet sein")
+	}
+	if _, ok := m.Current("anna"); ok {
+		t.Fatal("auch Anna darf nicht mehr als besetzt gelten")
+	}
+	last := lastEvent(t, env, "bob")
+	if last.Call.State != StateEnded || last.Reason != ReasonGone {
+		t.Fatalf("bob sollte ended/gone bekommen: %+v", last)
+	}
+	if closed := env.Closed(); len(closed) != 1 || closed[0] != c.SessionID {
+		t.Fatalf("die Medien-Sitzung muss geschlossen werden: %v", closed)
+	}
+	// Beide können wieder anrufen.
+	if _, err := m.Start("carl", "bob"); err != nil {
+		t.Fatalf("bob gilt noch als besetzt: %v", err)
+	}
+}
+
+// Kommt der Anrufer zurück, bevor der Angerufene annimmt, startet keine Frist.
+func TestCallerBackBeforeAnswerStartsNoGraceTimeout(t *testing.T) {
+	m, env := newMgr()
+	c, _ := m.Start("anna", "bob")
+	env.SetOnline("anna", false)
+	m.ConnectionLost("anna")
+	env.SetOnline("anna", true)
+	m.ConnectionBack("anna")
+	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	env.Advance(time.Minute)
+	if cur, ok := m.Current("bob"); !ok || cur.State != StateActive {
+		t.Fatalf("der Anruf darf nicht enden, Anna ist online: %+v %v", cur, ok)
+	}
+}

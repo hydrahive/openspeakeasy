@@ -94,7 +94,8 @@ func TestLateJoinerGetsExistingTracks(t *testing.T) {
 func TestLeaveRemovesParticipantFromSession(t *testing.T) {
 	e := newTestEngine(t)
 	sfu := newMediaHub(e, nil)
-	if _, err := sfu.Join("leave-sess", "u1", capRights{Send: true, Recv: true}); err != nil {
+	u1, err := sfu.Join("leave-sess", "u1", capRights{Send: true, Recv: true})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sfu.Join("leave-sess", "u2", capRights{Send: true, Recv: true}); err != nil {
@@ -104,7 +105,7 @@ func TestLeaveRemovesParticipantFromSession(t *testing.T) {
 		t.Fatalf("vor dem Verlassen: %d Teilnehmer, erwartet 2", got)
 	}
 	sess := sfu.session("leave-sess")
-	sess.leave("u1")
+	sess.leave(u1)
 	if got := sfu.ParticipantCount(); got != 1 {
 		t.Fatalf("nach dem Verlassen von Konto 1: %d Teilnehmer, erwartet 1 (Konto 2 bleibt)", got)
 	}
@@ -121,14 +122,15 @@ func TestLeaveRemovesParticipantFromSession(t *testing.T) {
 func TestSessionClosedWhenLastParticipantLeaves(t *testing.T) {
 	e := newTestEngine(t)
 	sfu := newMediaHub(e, nil)
-	if _, err := sfu.Join("empty-sess", "u1", capRights{Send: true, Recv: true}); err != nil {
+	only, err := sfu.Join("empty-sess", "u1", capRights{Send: true, Recv: true})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if got := sfu.SessionCount(); got != 1 {
 		t.Fatalf("nach Beitritt: %d Sitzungen, erwartet 1", got)
 	}
 	sess := sfu.session("empty-sess")
-	sess.leave("u1")
+	sess.leave(only)
 	if got := sfu.SessionCount(); got != 0 {
 		t.Fatalf("nach Verlassen des letzten Teilnehmers: %d Sitzungen, erwartet 0 (Sitzung muss aufräumen)", got)
 	}

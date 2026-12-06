@@ -268,8 +268,8 @@ func TestCallAcceptByStrangerOrCaller(t *testing.T) {
 
 	c.send(map[string]any{"type": "call_accept", "id": "x1", "call_id": callID})
 	strangerErr := c.next(2 * time.Second)
-	if strangerErr["type"] != "error" || strangerErr["code"] != "call_not_participant" {
-		t.Fatalf("Fremder sollte call_not_participant bekommen: %v", strangerErr)
+	if strangerErr["type"] != "error" || strangerErr["code"] != "call_not_found" {
+		t.Fatalf("Fremder muss dieselbe Antwort wie bei unbekannter Kennung bekommen (call_not_found): %v", strangerErr)
 	}
 
 	a.send(map[string]any{"type": "call_accept", "id": "x2", "call_id": callID})

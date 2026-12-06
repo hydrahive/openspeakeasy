@@ -185,13 +185,13 @@ Ein privates Gespräch zwischen zwei Konten ([ADR 0010](../../adr/0010-medienser
 - **Klingeln auf allen Verbindungen:** Alle offenen Verbindungen des Angerufenen bekommen `call_ring`; ein neu geöffneter Tab bekommt einen laufenden oder klingelnden Anruf sofort.
 - **Annehmen auf einer Verbindung beendet das Klingeln auf den anderen:** Im Browser gemessen **0,02 s** (Grenze im Plan: 1 s, Test T11).
 - **Ein Anruf je Konto.** Gründe für eine Abweisung: `call_busy`, `call_offline`, `call_self`, `forbidden`. Ruft B den A an, während A bei B anklingelt, gilt das als Annehmen.
-- **Fristen:** Klingeln 30 Sekunden (`timeout`); im aktiven Anruf 10 Sekunden ohne Verbindung einer Seite (`gone`).
+- **Fristen:** Klingeln 30 Sekunden (`timeout`); im aktiven Anruf 10 Sekunden ohne Verbindung einer Seite (`gone`). Schließt der Anrufer beim Klingeln seinen letzten Tab, endet das Klingeln deswegen nicht; nimmt der Angerufene danach an, beginnen die 10 Sekunden mit dem Annehmen (im Test belegt).
 - **Fremde erfahren nichts:** Wer nicht an einem Anruf beteiligt ist, bekommt `call_not_found`, auch für fremde Kennungen, die es gibt.
 - **Rechte:** Die Aktionen `call.start`, `call.answer` und `voice.connect` laufen über `rights.Can` und werden beim Annehmen und beim Medienbeitritt geprüft. Ein gesperrtes Konto wird sofort abgewiesen.
 
 **Das Fähigkeits-Token (N5)** für `media_join` enthält Sitzung, Benutzername, Recht zum Senden und zum Empfangen und den Ablauf. Es ist mit HMAC-SHA256 signiert und gilt **5 Minuten**. Der Medienserver prüft nur das Token und kennt keine Konten.
 
-**Medien (N6):** Eine Sitzung gehört zu einem Anruf und hat Teilnehmer. Jeder Audio-Track (nur Opus) geht an alle **anderen** Teilnehmer, die Nutzlast unverändert. Der Server schickt ein eigenes Angebot, wenn sich Tracks ändern; bei einer Kollision gewinnt der Server, der Client nimmt sein Angebot zurück. Ein ICE-Neustart durch den Client wird wie jedes Angebot beantwortet. Die Fehlercodes des Medienteils sind `media_unavailable`, `media_join_failed`, `media_not_joined` und `media_signal_failed`.
+**Medien (N6):** Eine Sitzung gehört zu einem Anruf und hat Teilnehmer. Jeder Audio-Track (nur Opus) geht an alle **anderen** Teilnehmer, die Nutzlast unverändert. Der Server schickt ein eigenes Angebot, wenn sich Tracks ändern; bei einer Kollision gewinnt der Server, der Client nimmt sein Angebot zurück. Beantwortet der Client ein Angebot mit einer unbrauchbaren Antwort, beendet der Server diesen Teilnehmer und meldet es dem Anruf-Verwalter wie einen Medienverlust; der Client kann mit `media_join` neu beitreten (Pion kann aus diesem Zustand nicht zurückrollen, gemessen). Ein ICE-Neustart durch den Client wird wie jedes Angebot beantwortet. Die Fehlercodes des Medienteils sind `media_unavailable`, `media_join_failed`, `media_not_joined` und `media_signal_failed`.
 
 **Noch nicht vorhanden:** Video, Gruppen, Bildschirmfreigabe, ein Relay für Netze, die nur Port 443 erlauben, und Ende-zu-Ende-Verschlüsselung der Medien.
 

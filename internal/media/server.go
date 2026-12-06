@@ -140,19 +140,35 @@ func (s *Server) Join(token string, send func(Signal), onClosed func()) (*Partic
 	if err != nil {
 		return nil, err
 	}
+	p := &Participant{srv: s, username: c.Username, session: c.SessionID, send: send, onClosed: onClosed}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return nil, errors.New("Medienserver ist beendet")
 	}
-	old := s.live[c.SessionID][c.Username]
 	s.mu.Unlock()
-	if old != nil {
-		old.Close() // gibt auch den Platz in der Sitzung frei
+	// Tritt ein Konto erneut bei (zweiter Tab, Neuladen), ersetzt der neue Teilnehmer den alten; die Sitzung erledigt das
+	// unteilbar (JoinReplacing). Der Server schließt den Vorgänger nicht selbst: Solange dessen Beitritt noch läuft,
+	// steht er noch nicht in s.live (Prüfbericht Befund 1).
+	in, err := s.hub.JoinReplacing(c.SessionID, c.Username, capRights{Send: c.Publish, Recv: c.Subscribe}, p.wireSignals(s))
+	if err != nil {
+		return nil, err
 	}
+	p.p = in
 
-	p := &Participant{srv: s, username: c.Username, session: c.SessionID, send: send, onClosed: onClosed}
-	in, err := s.hub.Join(c.SessionID, c.Username, capRights{Send: c.Publish, Recv: c.Subscribe}, func(in *participant) {
+	s.mu.Lock()
+	if s.live[c.SessionID] == nil {
+		s.live[c.SessionID] = map[string]*Participant{}
+	}
+	s.live[c.SessionID][c.Username] = p
+	s.mu.Unlock()
+	return p, nil
+}
+
+// wireSignals verdrahtet die Rückrufe des Medienteilnehmers mit dem Teilnehmer des Servers. Sie müssen stehen, bevor die
+// Tracks der anderen weitergereicht werden (siehe mediaSession.join).
+func (p *Participant) wireSignals(s *Server) func(*participant) {
+	return func(in *participant) {
 		in.OnOffer(func(o webrtc.SessionDescription) { p.emit(Signal{Kind: "offer", SDP: o.SDP}) })
 		in.OnICECandidate(func(ci *webrtc.ICECandidateInit) {
 			b, err := json.Marshal(ci)
@@ -168,19 +184,7 @@ func (s *Server) Join(token string, send func(Signal), onClosed func()) (*Partic
 			s.log.Info("Medienroute", "sitzung", p.session, "konto", p.username, "lokal", local, "gegenstelle", remote)
 		})
 		in.OnClosed(func() { p.finish() }) // Abbruch durch Verbindungsfehler
-	})
-	if err != nil {
-		return nil, err
 	}
-	p.p = in
-
-	s.mu.Lock()
-	if s.live[c.SessionID] == nil {
-		s.live[c.SessionID] = map[string]*Participant{}
-	}
-	s.live[c.SessionID][c.Username] = p
-	s.mu.Unlock()
-	return p, nil
 }
 
 func (p *Participant) emit(sig Signal) {

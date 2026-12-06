@@ -143,6 +143,16 @@ func (m *Manager) acceptLocked(cs *callState, withExcept bool, exceptConn uint64
 		cs.ringStop()
 		cs.ringStop = nil
 	}
+	// Ist eine Seite beim Annehmen schon ohne Verbindung (der Anrufer hat während des Klingelns den letzten Tab
+	// geschlossen), gilt die Frist ab jetzt (Prüfbericht Befund 4). ConnectionLost allein reichte nicht: Es wirkt nur im
+	// aktiven Anruf, und der Anruf war beim Verschwinden noch am Klingeln. Ohne diese Zeilen bliebe der Anruf ewig
+	// „aktiv“, und beide Konten galten bis zum Neustart als besetzt.
+	for _, u := range []string{cs.caller, cs.callee} {
+		if _, pending := cs.connGoneStop[u]; !pending && !m.env.Online(u) {
+			id, user := cs.id, u
+			cs.connGoneStop[u] = m.env.AfterFunc(m.cfg.GoneTimeout, func() { m.onGoneTimeout(id, user, false) })
+		}
+	}
 	snap := cs.snapshot()
 	events := []Event{
 		{To: cs.caller, Kind: KindState, Call: snap, Except: 0},

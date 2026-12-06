@@ -20,6 +20,8 @@ var (
 	ErrSessionNotFound     = errors.New("diese Medien-Sitzung gibt es nicht")
 	ErrParticipantNotFound = errors.New("diesen Teilnehmer gibt es in der Sitzung nicht")
 	ErrAlreadyJoined       = errors.New("dieses Konto ist der Sitzung schon beigetreten")
+	ErrSessionEnded        = errors.New("diese Medien-Sitzung ist beendet")
+	ErrReplaced            = errors.New("ein neuerer Beitritt desselben Kontos hat diesen ersetzt")
 )
 
 // mediaHub verwaltet alle laufenden Medien-Sitzungen dieses Servers.
@@ -29,14 +31,23 @@ type mediaHub struct {
 
 	mu       sync.Mutex
 	sessions map[string]*mediaSession
+	// ended merkt die Kennungen beendeter Sitzungen (Auflegen), damit ein Beitritt mit einem noch gültigen Token nicht
+	// stillschweigend eine NEUE Sitzung unter der alten Kennung anlegt (Prüfbericht Befund 5). Anrufkennungen sind
+	// 128 Bit Zufall und werden nie wiederverwendet; der Merker wächst um eine Zeichenkette je Anruf und wird nach
+	// endedKeep Einträgen von vorn abgebaut.
+	ended     map[string]struct{}
+	endedList []string
 }
+
+// endedKeep ist die Zahl beendeter Sitzungskennungen, die der Hub vergisst-nicht (Token leben nur Minuten).
+const endedKeep = 4096
 
 // newMediaHub erzeugt eine leere mediaHub auf Basis der gegebenen engine.
 func newMediaHub(e *engine, log *slog.Logger) *mediaHub {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &mediaHub{engine: e, log: log, sessions: map[string]*mediaSession{}}
+	return &mediaHub{engine: e, log: log, sessions: map[string]*mediaSession{}, ended: map[string]struct{}{}}
 }
 
 // SessionCount und ParticipantCount sind für Tests und das Betriebsprotokoll gedacht (Plan E2 Schritt 6:
@@ -64,6 +75,9 @@ func (s *mediaHub) session(id string) *mediaSession {
 	if sess, ok := s.sessions[id]; ok {
 		return sess
 	}
+	if _, gone := s.ended[id]; gone {
+		return nil // beendet: keine neue Sitzung unter der alten Kennung
+	}
 	sess := &mediaSession{id: id, sfu: s, log: s.log.With("sitzung", id), participants: map[string]*participant{}}
 	s.sessions[id] = sess
 	return sess
@@ -86,6 +100,14 @@ func (s *mediaHub) EndSession(id string) {
 	if ok {
 		delete(s.sessions, id)
 	}
+	if _, seen := s.ended[id]; !seen {
+		s.ended[id] = struct{}{}
+		s.endedList = append(s.endedList, id)
+		if len(s.endedList) > endedKeep {
+			delete(s.ended, s.endedList[0])
+			s.endedList = s.endedList[1:]
+		}
+	}
 	s.mu.Unlock()
 	if ok {
 		sess.closeAll()
@@ -97,7 +119,19 @@ func (s *mediaHub) EndSession(id string) {
 // Konten, nur die Kennung aus dem Token (Plan 4.6).
 func (s *mediaHub) Join(sessionID string, username string, rights capRights, setup ...func(*participant)) (*participant, error) {
 	sess := s.session(sessionID)
+	if sess == nil {
+		return nil, ErrSessionEnded
+	}
 	return sess.join(username, rights, setup...)
+}
+
+// JoinReplacing wie Join, aber ein vorhandener Teilnehmer desselben Kontos wird verdrängt statt abgewiesen.
+func (s *mediaHub) JoinReplacing(sessionID string, username string, rights capRights, setup ...func(*participant)) (*participant, error) {
+	sess := s.session(sessionID)
+	if sess == nil {
+		return nil, ErrSessionEnded
+	}
+	return sess.joinReplacing(username, rights, setup...)
 }
 
 // mediaSession ist eine Medien-Sitzung (N6): Teilnehmer und ihre PeerConnections.
@@ -108,6 +142,7 @@ type mediaSession struct {
 
 	mu           sync.Mutex
 	participants map[string]*participant
+	ended        bool // die Sitzung wurde beendet (EndSession); Beitritte werden abgelehnt
 }
 
 func (sess *mediaSession) participantCount() int {
@@ -122,7 +157,7 @@ func (sess *mediaSession) forEachOther(except string, f func(*participant)) {
 	sess.mu.Lock()
 	others := make([]*participant, 0, len(sess.participants))
 	for id, p := range sess.participants {
-		if id != except {
+		if id != except && p.pc != nil {
 			others = append(others, p)
 		}
 	}
@@ -133,28 +168,55 @@ func (sess *mediaSession) forEachOther(except string, f func(*participant)) {
 }
 
 func (sess *mediaSession) join(username string, rights capRights, setup ...func(*participant)) (*participant, error) {
-	sess.mu.Lock()
-	if _, exists := sess.participants[username]; exists {
-		sess.mu.Unlock()
-		return nil, ErrAlreadyJoined
-	}
-	sess.mu.Unlock()
+	return sess.joinMode(username, rights, false, setup...)
+}
 
-	pc, err := sess.sfu.engine.newPeerConnection()
-	if err != nil {
-		return nil, fmt.Errorf("PeerConnection: %w", err)
-	}
+// joinReplacing wie join, aber ein schon vorhandener Teilnehmer desselben Kontos wird verdrängt (zweiter Tab,
+// Neuladen). Der Inhaber wird unter derselben Sperre erkannt und ausgetragen, unter der der neue den Platz bekommt:
+// So gibt es bei gleichzeitigen Beitritten immer genau einen Gewinner, und jeder Verdrängte wird geschlossen und
+// gemeldet (Prüfbericht Befund 1 und 2).
+func (sess *mediaSession) joinReplacing(username string, rights capRights, setup ...func(*participant)) (*participant, error) {
+	return sess.joinMode(username, rights, true, setup...)
+}
+
+func (sess *mediaSession) joinMode(username string, rights capRights, replace bool, setup ...func(*participant)) (*participant, error) {
 	p := &participant{
 		username: username,
 		rights:   rights,
 		session:  sess,
-		pc:       pc,
 		log:      sess.log.With("konto", username),
 	}
-	if rights.Recv {
-		// Platz für eingehende Tracks aller anderen Teilnehmer schon jetzt schaffen (recvonly), damit das
-		// erste Angebot sie schon enthält und der Client nicht auf eine zweite Runde warten muss.
+	// Den Platz VOR dem Bau der PeerConnection belegen, unter derselben Sperre wie die Prüfung „schon beigetreten“
+	// (Prüfbericht Befund 1): Prüfen und Eintragen als zwei getrennte Schritte ließen gleichzeitige Beitritte desselben
+	// Kontos (zwei Tabs, Doppelklick, Wiederverbindung) alle durch; nur einer wurde eingetragen, die anderen blieben
+	// als PeerConnections mit ihren Goroutinen liegen. Der Platzhalter hat noch keine PeerConnection; wer ihn sieht,
+	// bekommt ErrAlreadyJoined (ohne replace), und forEachOther überspringt ihn (pc == nil).
+	sess.mu.Lock()
+	if sess.ended {
+		sess.mu.Unlock()
+		return nil, ErrSessionEnded
 	}
+	var verdraengt *participant
+	if old, exists := sess.participants[username]; exists {
+		if !replace {
+			sess.mu.Unlock()
+			return nil, ErrAlreadyJoined
+		}
+		verdraengt = old
+	}
+	sess.participants[username] = p
+	sess.mu.Unlock()
+	if verdraengt != nil {
+		// Außerhalb der Sperre schließen; leave(verdraengt) fasst den Eintrag des Neuen nicht an (Zeigervergleich).
+		sess.closeParticipant(verdraengt)
+	}
+
+	pc, err := sess.sfu.engine.newPeerConnection()
+	if err != nil {
+		sess.release(p)
+		return nil, fmt.Errorf("PeerConnection: %w", err)
+	}
+	p.pc = pc
 	p.wire()
 	// Die Rückrufe (Angebot, Kandidaten, Ende) müssen stehen, BEVOR die schon laufenden Tracks der anderen
 	// weitergereicht werden: Das löst sofort eine Neuaushandlung aus. Ein Angebot ohne Empfänger ginge verloren,
@@ -162,10 +224,17 @@ func (sess *mediaSession) join(username string, rights capRights, setup ...func(
 	for _, f := range setup {
 		f(p)
 	}
-
-	sess.mu.Lock()
-	sess.participants[username] = p
-	sess.mu.Unlock()
+	// Wurde die Sitzung oder dieser Platz inzwischen geschlossen (Auflegen, Ersetzen), ist der Beitritt hinfällig.
+	if p.closed.Load() {
+		_ = pc.Close()
+		sess.mu.Lock()
+		beendet := sess.ended
+		sess.mu.Unlock()
+		if beendet {
+			return nil, ErrSessionEnded
+		}
+		return nil, ErrReplaced
+	}
 
 	// Bereits laufende Tracks der anderen Teilnehmer an den neuen Teilnehmer weiterreichen.
 	sess.forEachOther(username, func(other *participant) {
@@ -175,25 +244,54 @@ func (sess *mediaSession) join(username string, rights capRights, setup ...func(
 	return p, nil
 }
 
-// leave entfernt einen Teilnehmer aus der Sitzung und schließt seine PeerConnection. Verbleiben keine
-// Teilnehmer, wird die Sitzung selbst entfernt (Plan E2 Schritt 6).
-func (sess *mediaSession) leave(username string) {
-	sess.mu.Lock()
-	p, ok := sess.participants[username]
-	if ok {
-		delete(sess.participants, username)
-	}
-	sess.mu.Unlock()
-	if !ok {
+// closeParticipant schließt einen Teilnehmer, der schon aus der Sitzung ausgetragen wurde (oder gleich wird), und meldet
+// sein Ende genau einmal.
+func (sess *mediaSession) closeParticipant(p *participant) {
+	if p.closed.Swap(true) {
 		return
 	}
-	p.closed.Store(true)
-	_ = p.pc.Close()
+	if p.pc != nil {
+		_ = p.pc.Close()
+	}
+	if f, _ := p.onClosed.Load().(func()); f != nil {
+		f()
+	}
+}
+
+// release gibt einen reservierten Platz frei, falls er noch derselbe Teilnehmer ist (nie den eines Nachfolgers).
+func (sess *mediaSession) release(p *participant) {
+	sess.mu.Lock()
+	if sess.participants[p.username] == p {
+		delete(sess.participants, p.username)
+	}
+	sess.mu.Unlock()
 	sess.sfu.closeSessionIfEmpty(sess)
+}
+
+// leave entfernt einen Teilnehmer aus der Sitzung und schließt seine PeerConnection. Verbleiben keine
+// Teilnehmer, wird die Sitzung selbst entfernt (Plan E2 Schritt 6).
+func (sess *mediaSession) leave(p *participant) {
+	sess.mu.Lock()
+	// Nur den EIGENEN Eintrag entfernen (Prüfbericht Befund 2): Löschte leave nach Benutzername, nähme ein spät
+	// schließender alter Teilnehmer den frisch beigetretenen neuen mit aus der Sitzung, ohne dass dessen Ende gemeldet
+	// würde, und der Anruf bliebe stumm.
+	owned := sess.participants[p.username] == p
+	if owned {
+		delete(sess.participants, p.username)
+	}
+	sess.mu.Unlock()
+	p.closed.Store(true)
+	if p.pc != nil {
+		_ = p.pc.Close()
+	}
+	if owned {
+		sess.sfu.closeSessionIfEmpty(sess)
+	}
 }
 
 func (sess *mediaSession) closeAll() {
 	sess.mu.Lock()
+	sess.ended = true // spätere Beitritte (Token noch gültig, Anruf schon beendet) werden abgelehnt (Befund 5)
 	all := make([]*participant, 0, len(sess.participants))
 	for _, p := range sess.participants {
 		all = append(all, p)
@@ -202,7 +300,9 @@ func (sess *mediaSession) closeAll() {
 	sess.mu.Unlock()
 	for _, p := range all {
 		p.closed.Store(true)
-		_ = p.pc.Close()
+		if p.pc != nil {
+			_ = p.pc.Close()
+		}
 	}
 }
 
@@ -265,7 +365,7 @@ func (p *participant) wire() {
 		p.log.Info("Verbindungszustand", "zustand", cs.String(), "ice", p.pc.ICEConnectionState().String(), "signaling", p.pc.SignalingState().String())
 		if cs == webrtc.PeerConnectionStateFailed || cs == webrtc.PeerConnectionStateClosed {
 			if !p.closed.Swap(true) {
-				p.session.leave(p.username)
+				p.session.leave(p)
 				if f, _ := p.onClosed.Load().(func()); f != nil {
 					f()
 				}
@@ -483,6 +583,18 @@ var ErrGlareServerWins = errors.New("Angebot-Kollision: der Server verhandelt be
 // HandleAnswer verarbeitet die Antwort des Clients auf ein vom Server geschicktes Angebot.
 func (p *participant) HandleAnswer(answer webrtc.SessionDescription) error {
 	if err := p.pc.SetRemoteDescription(answer); err != nil {
+		// Eine kaputte Antwort lässt die Verbindung im Zustand „have-local-offer“ stehen (Prüfbericht Befund 3). Pion
+		// kennt aus diesem Zustand kein lokales Zurückrollen (gemessen: InvalidModificationError), ein neues Angebot
+		// ist also nicht möglich, und die Aushandlung bliebe für immer als „läuft“ markiert: Alle Angebote des Clients
+		// würden als Kollision verworfen, der Server böte nie wieder an. Weiterlaufen mit halbem Zustand wäre
+		// schlimmer als ein sauberer Abbruch. Darum wird der Teilnehmer geschlossen und als beendet gemeldet; der
+		// Anruf-Verwalter behandelt das wie jeden Medienverlust (Frist, danach Ende), und der Client kann mit
+		// media_join neu beitreten.
+		p.log.Warn("kaputte Antwort des Clients: Verbindung wird beendet", "fehler", err)
+		p.session.leave(p)
+		if f, _ := p.onClosed.Load().(func()); f != nil {
+			f()
+		}
 		return err
 	}
 	p.finishNegotiation()
@@ -537,7 +649,7 @@ func (p *participant) Close() {
 	if p.closed.Swap(true) {
 		return
 	}
-	p.session.leave(p.username)
+	p.session.leave(p)
 }
 
 // writeRTCP ist für spätere Erweiterungen reserviert (z. B. PLI bei Video); in M1 ungenutzt, aber als

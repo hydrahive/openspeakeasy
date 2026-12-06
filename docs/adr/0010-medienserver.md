@@ -35,7 +35,7 @@ Anrufe liegen **nur im Arbeitsspeicher** (wie die Anwesenheit). Der Anruf-Verwal
 - Ein Anruf je Konto gleichzeitig. „Besetzt“, wenn das Ziel schon in einem Anruf ist. Anruf an sich selbst und an ein Konto ohne offene Verbindung scheitern.
 - **Klingeln auf allen offenen Verbindungen** des Angerufenen. Nimmt eine an, hören die anderen mit dem Grund `answered_elsewhere` auf (T11: gemessen 0,02 s im Browser, Grenze 1 s).
 - **Gegenanruf:** Ruft B den A an, während A gerade B anklingelt, gilt das als Annehmen. Begründung: In dieser Lage rufen sich zwei Menschen fast immer gleichzeitig an. Ein zweiter Anruf wäre nur verwirrend.
-- Klingeln endet nach **30 s** („nicht angenommen“). Ist im aktiven Anruf eine Seite weder per WebSocket noch per Medienverbindung erreichbar, endet er nach **10 s** („Verbindung verloren“).
+- Klingeln endet nach **30 s** („nicht angenommen“). Ist im aktiven Anruf eine Seite weder per WebSocket noch per Medienverbindung erreichbar, endet er nach **10 s** („Verbindung verloren“). Fehlte eine Seite schon beim Annehmen (der Anrufer schloss beim Klingeln den letzten Tab), beginnt die Frist mit dem Annehmen.
 - Wer nicht Teil eines Anrufs ist, bekommt `call_not_found`, nicht `call_not_participant`: Ein Fremder soll nicht erfahren, ob eine fremde Anruf-Kennung existiert.
 
 ### 5. Signalisierung über den vorhandenen WebSocket
@@ -44,7 +44,7 @@ Neue Nachrichten (`call_*`, `media_join`, `media_signal`) laufen über denselben
 
 ### 6. Angebotskollision: der Server gewinnt
 
-Schickt der Server ein Angebot (weil ein Track hinzukommt), während der Client gerade ein eigenes schickt, ignoriert der Server das Angebot des Clients. Der Client (die „höfliche“ Seite im Sinn der Perfect Negotiation) rollt sein Angebot zurück und beantwortet das des Servers. Der Server serialisiert die Aushandlung je Teilnehmer. Ein Teilnehmer, der einer laufenden Sitzung beitritt, bekommt seine Rückrufe **vor** der Weiterleitung der schon laufenden Tracks gesetzt, sonst ginge das erste Angebot ins Leere und die Aushandlung bliebe hängen.
+Schickt der Server ein Angebot (weil ein Track hinzukommt), während der Client gerade ein eigenes schickt, ignoriert der Server das Angebot des Clients. Der Client (die „höfliche“ Seite im Sinn der Perfect Negotiation) rollt sein Angebot zurück und beantwortet das des Servers. Der Server serialisiert die Aushandlung je Teilnehmer. Eine unbrauchbare Antwort des Clients beendet den Teilnehmer: Pion lässt aus dem Zustand „have-local-offer“ kein lokales Zurückrollen zu (gemessen), ein halber Zustand würde alle weiteren Angebote still blockieren. Ein Teilnehmer, der einer laufenden Sitzung beitritt, bekommt seine Rückrufe **vor** der Weiterleitung der schon laufenden Tracks gesetzt, sonst ginge das erste Angebot ins Leere und die Aushandlung bliebe hängen.
 
 ### 7. Ein Port für UDP und TCP
 
