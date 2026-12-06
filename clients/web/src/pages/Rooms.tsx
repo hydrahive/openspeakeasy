@@ -633,27 +633,30 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   const canSend = room.capabilities["room.send"] && !ended;
   const threadRoot = openThread ? (view.byId.get(openThread) ?? null) : null;
 
+  const icon = room.kind === "dm" ? "@" : room.visibility === "private" ? "🔒" : "#";
+  const title = room.kind === "dm" ? (room.peer?.display_name ?? room.name) : room.name;
   return (
-    <section className="card room">
-      <header className="room-head">
-        <h1>{room.kind === "dm" ? (room.peer?.display_name ?? room.name) : room.name}</h1>
+    <section className="room">
+      <div className="head">
+        <h1>
+          {icon} {title}
+        </h1>
         {room.kind === "dm" ? (
-          <>
-            <span className="badge">
-              {room.peer && <Dot online={isOnline(online, room.peer.username)} />} Direktnachricht{room.peer ? " · " + room.peer.id : ""}
-            </span>
-            {room.peer && <CallButton username={room.peer.username} displayName={room.peer.display_name || room.peer.username} me={user.username} onCall={onCall} busy={callBusy} />}
-          </>
+          <span className="hint">
+            Direktnachricht{room.peer ? " · " + room.peer.id : ""} · {room.peer && <Dot online={isOnline(online, room.peer.username)} />}
+            {room.peer && isOnline(online, room.peer.username) ? "online" : "offline"}
+          </span>
         ) : (
-          <span className="badge">{room.visibility === "private" ? "privat" : "offen"}</span>
+          <span className="hint">{room.visibility === "private" ? "privat" : "offen"}</span>
         )}
+        <span className="sp" />
+        {room.kind === "dm" && room.peer && <CallButton username={room.peer.username} displayName={room.peer.display_name || room.peer.username} me={user.username} onCall={onCall} busy={callBusy} />}
         {conn !== "online" && (
           <span className="badge warn" role="status">
             {conn === "connecting" ? "Verbinde …" : "Keine Verbindung, wird erneut versucht"}
           </span>
         )}
-      </header>
-      <p className="hint e2e-note">Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen.</p>
+      </div>
       <ErrorBox error={error} />
       {ended && (
         <p className="error-box" role="alert">
@@ -684,6 +687,9 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
                 <OutgoingView key={o.txn} o={o} retry={retry} />
               ))}
             <div ref={bottom} />
+            {/* Wie in der Vorschau: der E2E-Hinweis steht als letztes Element im scrollenden Nachrichtenbereich,
+                direkt über der Eingabe (nicht in einer Fußzeile). */}
+            <p className="hint">Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen.</p>
           </div>
           {canSend ? (
             <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} files={files} onFiles={addFiles} onDropFile={dropFile} />
@@ -717,7 +723,6 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
             )}
           </aside>
         )}
-        {room.kind !== "dm" && <MemberPanel roomId={roomId} online={online} />}
       </div>
     </section>
   );
@@ -1136,6 +1141,16 @@ export function MemberPanel({ roomId, online }: { roomId: string; online: Online
       ))}
     </aside>
   );
+}
+
+/** Eigene Grid-Spalte ganz rechts (wie `aside.members` der Vorschau, volle Höhe), nicht Teil des
+ * Flex-Inhalts von `main.room-main`. Zeigt nur bei Räumen (nicht bei Direktnachrichten) etwas. */
+export function MembersColumn({ roomId, unread, online }: { roomId: string | null; unread: UnreadApi; online: Online }) {
+  const { rooms } = useRoomsState(unread);
+  if (!roomId) return null;
+  const room = (rooms ?? []).find((r) => r.room_id === roomId);
+  if (!room || room.kind === "dm") return null;
+  return <MemberPanel roomId={roomId} online={online} />;
 }
 
 function MemberRow({ m, online }: { m: Member; online: boolean }) {

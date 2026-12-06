@@ -6,7 +6,7 @@ import { Invites } from "./pages/Invites";
 import { Login } from "./pages/Login";
 import { PasswordPage } from "./pages/Password";
 import { Register } from "./pages/Register";
-import { RoomList, RoomView, Sidebar } from "./pages/Rooms";
+import { MembersColumn, RoomList, RoomView, Sidebar } from "./pages/Rooms";
 import { Realtime, type ConnState } from "./realtime";
 import { titleFor, totals, useUnread } from "./unread";
 import { useOnline } from "./presence";
@@ -176,6 +176,7 @@ export function App() {
               />
             )}
           </main>
+          <MembersColumn roomId={route.name === "room" ? route.id : null} unread={unread} online={online} />
         </div>
       )}
     </>

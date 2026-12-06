@@ -119,13 +119,10 @@ main.standalone .card { width: 100%; }
 .dot.on { background: var(--ok); }
 
 main.room-main { flex: 1; width: 100%; max-width: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: transparent; }
-.card.room { max-width: 100%; display: flex; flex-direction: column; min-height: 0; flex: 1; border: none; border-radius: 0; background: transparent; padding: 0; }
-.head { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 44px; }
+.room { max-width: 100%; display: flex; flex-direction: column; min-height: 0; flex: 1; border: none; border-radius: 0; background: transparent; padding: 0; }
+.head { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 44px; box-sizing: border-box; }
 .head h1 { font-size: 16px; margin: 0; }
 .head .sp { flex: 1; }
-.room-head { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 44px; background: transparent; }
-.room-head h1 { font-size: 16px; margin: 0; }
-.e2e-note { margin: 8px 14px 0; }
 
 .room-body { display: flex; gap: 0; align-items: stretch; flex: 1; min-height: 0; }
 .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 14px; min-height: 0; }
@@ -213,9 +210,10 @@ textarea { flex: 1; resize: vertical; }
 
 /* Startseite ohne gewählten Raum: derselbe Rahmen wie ein Raum (head/body), ohne Formulare — die liegen
    hinter den "+"-Knöpfen der Kategorien in der Seitenleiste. */
-.welcome .head { min-height: 44px; }
-.welcome .body { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .5rem; color: var(--mu); }
-.welcome .body h1 { font-size: 1.2rem; color: var(--tx); margin: 0; }
+.welcome { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.welcome .room-head { min-height: 44px; }
+.welcome .room-head h1 { font-size: 16px; }
+.welcome-content { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .5rem; color: var(--mu); }
 
 /* Dialoge (Raum anlegen, Direktnachricht beginnen) im Stil der Vorschau. */
 dialog { background: var(--bg3); color: var(--tx); border: 1px solid var(--line); border-radius: 12px; max-width: 520px; width: 90vw; padding: 18px; }
