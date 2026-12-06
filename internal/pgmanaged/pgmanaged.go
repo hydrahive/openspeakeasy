@@ -1,9 +1,9 @@
 // Package pgmanaged richtet bei Bedarf ein eigenes, vom Server betriebenes PostgreSQL ein
-// (ADR 0011, Scheibe 1). Es wird nur verwendet, wenn SHIPIT_DATABASE_URL NICHT gesetzt ist.
+// (ADR 0011, Scheibe 1). Es wird nur verwendet, wenn SPEAKEASY_DATABASE_URL NICHT gesetzt ist.
 //
 // Eigenschaften:
 //   - nur über einen Unix-Socket erreichbar (kein TCP-Port, kein Passwort),
-//   - Datenordner unter <SHIPIT_DATA_DIR>/pg/data,
+//   - Datenordner unter <SPEAKEASY_DATA_DIR>/pg/data,
 //   - Erststart per initdb, danach Start/Stopp über pg_ctl,
 //   - Versionsprüfung: PG_VERSION im Datenordner muss zur Hauptversion der gefundenen
 //     Programme passen, sonst verweigert der Server den Start (keine automatische Migration).
@@ -24,10 +24,10 @@ import (
 )
 
 // DBUser ist der feste Datenbankbenutzer der verwalteten Instanz (auch Name der Datenbank).
-const DBUser = "shipit"
+const DBUser = "speakeasy"
 
 // DBName ist der Name der angelegten Datenbank.
-const DBName = "shipit"
+const DBName = "speakeasy"
 
 // socketFileLen ist die Länge von "/.s.PGSQL.5432" (der Dateiname, den PostgreSQL im
 // Socket-Verzeichnis anlegt). PostgreSQL begrenzt den GESAMTEN Pfad (Verzeichnis + Dateiname)
@@ -40,7 +40,7 @@ const maxSocketPathLen = 107
 // Instance verwaltet eine eigene PostgreSQL-Instanz.
 type Instance struct {
 	bin     string // Ordner mit initdb, pg_ctl, postgres, psql, createdb
-	dataDir string // <SHIPIT_DATA_DIR>/pg/data
+	dataDir string // <SPEAKEASY_DATA_DIR>/pg/data
 	sockDir string // kurzer Pfad für den Unix-Socket
 	logFile string
 	pgMajor int
@@ -48,7 +48,7 @@ type Instance struct {
 	// startedHere ist wahr, wenn DIESER Open()-Aufruf den postmaster tatsächlich gestartet hat
 	// (statt eine bereits laufende Instanz vorzufinden). Admin-Befehle (invite, reset-password), die
 	// neben einem laufenden Server aufgerufen werden, dürfen eine vorgefundene, von anderswo gestartete
-	// Instanz NICHT beenden - sonst würde `shipitd invite` den Datenbankserver des laufenden shipitd
+	// Instanz NICHT beenden - sonst würde `speakeasyd invite` den Datenbankserver des laufenden speakeasyd
 	// mit abschießen. Der Server selbst (main.go) ruft Stop() dagegen immer auf, unabhängig von diesem
 	// Flag: Er ist für die gesamte Lebensdauer der eigenen PostgreSQL-Instanz verantwortlich.
 	startedHere bool
@@ -71,7 +71,7 @@ type Logger interface {
 var ErrProgramsNotFound = errors.New("PostgreSQL-Programme nicht gefunden")
 
 // FindBin sucht die PostgreSQL-Programme in dieser Reihenfolge:
-//  1. SHIPIT_PGBIN (explizite Einstellung, wenn nicht leer)
+//  1. SPEAKEASY_PGBIN (explizite Einstellung, wenn nicht leer)
 //  2. <Ordner der laufenden Programmdatei>/pgsql/bin
 //  3. /usr/lib/postgresql/<höchste Version>/bin
 //
@@ -94,12 +94,12 @@ func FindBin(pgbinSetting string) (string, error) {
 		}
 	}
 	if pgbinSetting != "" {
-		return "", fmt.Errorf("%w: SHIPIT_PGBIN=%q enthält kein ausführbares pg_ctl. Prüfe den Pfad oder lass SHIPIT_PGBIN weg, damit der Server selbst sucht", ErrProgramsNotFound, pgbinSetting)
+		return "", fmt.Errorf("%w: SPEAKEASY_PGBIN=%q enthält kein ausführbares pg_ctl. Prüfe den Pfad oder lass SPEAKEASY_PGBIN weg, damit der Server selbst sucht", ErrProgramsNotFound, pgbinSetting)
 	}
 	return "", fmt.Errorf(`%w: weder neben der Programmdatei (Ordner "pgsql/bin") noch unter /usr/lib/postgresql/*/bin.
-Entweder PostgreSQL über die Paketverwaltung installieren (z. B. "apt install postgresql") und SHIPIT_PGBIN auf den
-Ordner mit den Programmen (initdb, pg_ctl, postgres, psql, createdb) setzen, oder SHIPIT_DATABASE_URL auf eine
-selbst betriebene Datenbank setzen, dann betreibt shipitd keine eigene PostgreSQL-Instanz`, ErrProgramsNotFound)
+Entweder PostgreSQL über die Paketverwaltung installieren (z. B. "apt install postgresql") und SPEAKEASY_PGBIN auf den
+Ordner mit den Programmen (initdb, pg_ctl, postgres, psql, createdb) setzen, oder SPEAKEASY_DATABASE_URL auf eine
+selbst betriebene Datenbank setzen, dann betreibt speakeasyd keine eigene PostgreSQL-Instanz`, ErrProgramsNotFound)
 }
 
 func istAusfuehrbar(p string) bool {
@@ -164,21 +164,21 @@ func majorVersion(bin string) (int, error) {
 
 // SocketDir wählt ein möglichst kurzes Verzeichnis für den Unix-Socket:
 //
-//  1. $XDG_RUNTIME_DIR/shipit-<server-hash>/pg (kurz, flüchtig, pro Benutzer, von systemd beim
+//  1. $XDG_RUNTIME_DIR/speakeasy-<server-hash>/pg (kurz, flüchtig, pro Benutzer, von systemd beim
 //     Login/Dienststart angelegt) — bevorzugt, wenn gesetzt und kurz genug.
-//  2. sonst <SHIPIT_DATA_DIR>/pg/s.
+//  2. sonst <SPEAKEASY_DATA_DIR>/pg/s.
 //
 // In beiden Fällen wird die resultierende Länge geprüft (siehe CheckSocketDir); ist sie zu lang,
 // liefert diese Funktion KEINEN Fehler (das macht erst CheckSocketDir), sondern nur den Kandidaten.
 //
 // Begründung für die Reihenfolge: $XDG_RUNTIME_DIR (häufig /run/user/<uid>) ist auf jedem
 // systemd-System kurz und existiert schon; das Datenverzeichnis liegt dagegen oft unter einem
-// langen, vom Betreiber gewählten Pfad (z. B. /var/lib/shipit-connect oder, schlimmer, ein tief
+// langen, vom Betreiber gewählten Pfad (z. B. /var/lib/speakeasy oder, schlimmer, ein tief
 // verschachtelter Pfad). Wir bevorzugen also die kurze, garantiert vorhandene Variante und fallen
 // nur zurück, wenn sie fehlt (kein systemd, lokaler Testlauf ohne Runtime-Verzeichnis).
 func SocketDir(dataDir string) string {
 	if rt := os.Getenv("XDG_RUNTIME_DIR"); rt != "" {
-		cand := filepath.Join(rt, "shipit-pg")
+		cand := filepath.Join(rt, "speakeasy-pg")
 		if len(cand)+socketFileLen <= maxSocketPathLen {
 			return cand
 		}
@@ -195,17 +195,17 @@ func CheckSocketDir(dir string) error {
 	}
 	return fmt.Errorf(
 		"Socket-Pfad zu lang: %q wäre %d Byte lang, PostgreSQL erlaubt höchstens %d Byte für den "+
-			"Unix-Socket-Pfad (Datei %s). Abhilfe: SHIPIT_DATA_DIR an einen kürzeren Pfad verschieben, "+
+			"Unix-Socket-Pfad (Datei %s). Abhilfe: SPEAKEASY_DATA_DIR an einen kürzeren Pfad verschieben, "+
 			"oder $XDG_RUNTIME_DIR auf ein kürzeres Verzeichnis setzen (z. B. in der systemd-Einheit "+
-			"RuntimeDirectory=shipit setzen, das ergibt /run/shipit), oder eine eigene Datenbank über "+
-			"SHIPIT_DATABASE_URL betreiben",
+			"RuntimeDirectory=speakeasy setzen, das ergibt /run/speakeasy), oder eine eigene Datenbank über "+
+			"SPEAKEASY_DATABASE_URL betreiben",
 		full, len(full), maxSocketPathLen, filepath.Base(full))
 }
 
 // Config sind die Einstellungen für eine verwaltete Instanz.
 type Config struct {
-	DataDir      string // SHIPIT_DATA_DIR
-	PGBinSetting string // SHIPIT_PGBIN, kann leer sein
+	DataDir      string // SPEAKEASY_DATA_DIR
+	PGBinSetting string // SPEAKEASY_PGBIN, kann leer sein
 	Log          Logger
 }
 
@@ -285,8 +285,8 @@ func Open(ctx context.Context, cfg Config) (string, *Instance, error) {
 		return "", nil, err
 	}
 
-	// Socket-Pfad für andere Werkzeuge hinterlegen, die nicht shipitd selbst sind (vor allem
-	// deploy/backup/shipit-backup.sh): Ohne SHIPIT_DATABASE_URL muss das Sicherungsskript wissen, wo
+	// Socket-Pfad für andere Werkzeuge hinterlegen, die nicht speakeasyd selbst sind (vor allem
+	// deploy/backup/speakeasy-backup.sh): Ohne SPEAKEASY_DATABASE_URL muss das Sicherungsskript wissen, wo
 	// der aktuelle Socket liegt. $XDG_RUNTIME_DIR kann sich zwischen Starts ändern (z. B. verschiedene
 	// systemd-Sitzungen), darum steht der tatsächlich verwendete Pfad hier und nicht nur in der Doku.
 	if werr := os.WriteFile(SocketFile(cfg.DataDir), []byte(sockDir+"\n"), 0o600); werr != nil {
@@ -297,7 +297,7 @@ func Open(ctx context.Context, cfg Config) (string, *Instance, error) {
 }
 
 // SocketFile liefert den Pfad der kleinen Datei, in der Open() den zuletzt verwendeten Socket-Pfad
-// hinterlegt (für deploy/backup/shipit-backup.sh und ähnliche externe Werkzeuge).
+// hinterlegt (für deploy/backup/speakeasy-backup.sh und ähnliche externe Werkzeuge).
 func SocketFile(dataDir string) string {
 	return filepath.Join(dataDir, "pg", "socket_dir")
 }
@@ -345,23 +345,23 @@ func (i *Instance) checkVersion() error {
 	if got != i.pgMajor {
 		return fmt.Errorf(
 			"Datenordner %s wurde mit PostgreSQL %d angelegt, die gefundenen Programme sind Version %d. "+
-				"shipitd migriert PostgreSQL NICHT automatisch zwischen Hauptversionen. Weg: 1) Server mit der "+
-				"ALTEN Programmversion sichern (deploy/backup/shipit-backup.sh sichern ZIELORDNER), "+
-				"2) neue PostgreSQL-Version bereitstellen (SHIPIT_PGBIN oder Archiv), "+
+				"speakeasyd migriert PostgreSQL NICHT automatisch zwischen Hauptversionen. Weg: 1) Server mit der "+
+				"ALTEN Programmversion sichern (deploy/backup/speakeasy-backup.sh sichern ZIELORDNER), "+
+				"2) neue PostgreSQL-Version bereitstellen (SPEAKEASY_PGBIN oder Archiv), "+
 				"3) %s umbenennen oder entfernen, 4) mit der neuen Version wiederherstellen "+
-				"(shipit-backup.sh zurueck SICHERUNGSORDNER)",
+				"(speakeasy-backup.sh zurueck SICHERUNGSORDNER)",
 			i.dataDir, got, i.pgMajor, i.dataDir)
 	}
 	return nil
 }
 
 // start startet die Instanz, falls sie nicht bereits läuft (z. B. weil ein Server-Prozess sie schon
-// betreibt, oder nach einem harten Abbruch von shipitd, bei dem PostgreSQL selbst weiterlief). Läuft
+// betreibt, oder nach einem harten Abbruch von speakeasyd, bei dem PostgreSQL selbst weiterlief). Läuft
 // sie schon, setzt start i.startedHere NICHT (siehe Instance.startedHere): Ein Admin-Befehl, der neben
 // einem laufenden Server aufgerufen wird, darf die Instanz des Servers am Ende nicht mitbeenden.
 func (i *Instance) start(ctx context.Context) error {
 	if statusOut, statusErr := i.run("pg_ctl", "-D", i.dataDir, "status"); statusErr == nil && strings.Contains(string(statusOut), "server is running") {
-		i.log.Warn("PostgreSQL lief bereits (z. B. ein laufender Server, oder nach hartem Abbruch von shipitd weiterlaufend)", "ausgabe", string(statusOut))
+		i.log.Warn("PostgreSQL lief bereits (z. B. ein laufender Server, oder nach hartem Abbruch von speakeasyd weiterlaufend)", "ausgabe", string(statusOut))
 		return nil
 	}
 	opts := fmt.Sprintf("-c listen_addresses='' -c unix_socket_directories='%s'", i.sockDir)
@@ -419,11 +419,11 @@ func (i *Instance) Stop(ctx context.Context) error {
 
 // Watch beobachtet die Instanz im Hintergrund und ruft onCrash auf, wenn der postmaster-Prozess
 // verschwindet, ohne dass Stop aufgerufen wurde (Absturz). Begründung für das Verhalten bei
-// Absturz: shipitd beendet sich selbst mit Fehlercode statt selbst neu zu starten, weil
+// Absturz: speakeasyd beendet sich selbst mit Fehlercode statt selbst neu zu starten, weil
 //   - ein erneuter Start durch systemd (Restart=on-failure) die bestehende Infrastruktur nutzt
-//     (Backoff, Journal-Log, RestartSec), statt dass shipitd diese Logik duplizieren muss,
+//     (Backoff, Journal-Log, RestartSec), statt dass speakeasyd diese Logik duplizieren muss,
 //   - ein wiederholt abstürzendes PostgreSQL (z. B. Datenträger voll, Datenkorruption) sonst zu
-//     einer Neustart-Schleife INNERHALB eines einzelnen shipitd-Prozesses führen könnte, die kein
+//     einer Neustart-Schleife INNERHALB eines einzelnen speakeasyd-Prozesses führen könnte, die kein
 //     Administrator im Journal als "Dienst neu gestartet" sieht,
 //   - der HTTP-Server ohne Datenbank ohnehin nicht sinnvoll weiterlaufen kann (Login, Nachrichten,
 //     alles scheitert) - ein Teilausfall ist nicht besser als ein klarer, protokollierter Absturz.

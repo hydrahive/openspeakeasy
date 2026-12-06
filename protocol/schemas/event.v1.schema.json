@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.invalid/shipit/event.v1.schema.json",
+  "$id": "https://schemas.invalid/speakeasy/event.v1.schema.json",
   "title": "Ereignis-Hülle (N2), Version 1",
   "description": "Jedes Ereignis eines Raums. event_id ist \"$\" und der SHA-256 der kanonischen Form (siehe ADR 0004 und 0005) in Base64url ohne Füllzeichen. Die Form enthält content_hash, nicht content: Dadurch bleibt die Kette gültig, wenn ein Inhalt gelöscht wird. content_hash ist SHA-256 über content_salt, einen Zeilenumbruch und die kanonische Form von content. Ist content_salt leer, wurde der Inhalt gelöscht (geschwärzt); content ist dann {}. sig ist in M1 die Ed25519-Signatur des Servers über die event_id. content enthält nur ganze Zahlen (höchstens 2^53-1 im Betrag). thread_root und target sind Struktur, stehen in der Hülle, gehen in die event_id ein und bleiben beim Löschen.",
   "type": "object",

@@ -26,5 +26,6 @@ Jede wichtige Entscheidung bekommt eine kurze Seite mit Datum, Begründung und F
 | [0012](0012-knoten-agenten-verzeichnis.md) | Knoten, Agenten und Verzeichnis (Entwurf) | 2026-12-06 |
 | [0013](0013-keine-foederation.md) | Keine Föderation | 2026-12-06 |
 | [0014](0014-erweiterungsmodule.md) | Erweiterungsmodule (Entwurf) | 2026-12-06 |
+| [0015](0015-name-openspeakeasy.md) | Name OpenSpeakeasy | 2026-12-06 |
 
 Neue Entscheidung: Datei `NNNN-kurztitel.md` anlegen und hier eintragen.

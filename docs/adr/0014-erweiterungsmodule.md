@@ -19,12 +19,12 @@ Datum: 2026-12-06 · Status: Entwurf
 > aber ohne core änderungen auskommen. so könnten gaming communitys ihre eigenen module bauen und coder ihre
 > eigenen und diese auf ihrem server nachinstallieren.
 
-Communitys sollen eigene Erweiterungen für ihren Server bauen können, ohne den Core (`shipitd`) zu ändern. Eine
+Communitys sollen eigene Erweiterungen für ihren Server bauen können, ohne den Core (`speakeasyd`) zu ändern. Eine
 Gaming-Community baut andere Module als eine Coder-Community, jede auf ihrem eigenen Server.
 
 ## Entscheidung
 
-**Weg A zuerst:** Ein Modul ist ein eigenes Programm, das über API, Ereignisse und Webhooks mit `shipitd` spricht,
+**Weg A zuerst:** Ein Modul ist ein eigenes Programm, das über API, Ereignisse und Webhooks mit `speakeasyd` spricht,
 wie ein Agent nach [ADR 0012](0012-knoten-agenten-verzeichnis.md). Die Rechte vergibt der Betreiber über die
 Rechtefunktion `rights.Can` (N3 im Plan). Das fällt fast umsonst ab, sobald Agenten-API und Webhooks (M4) gebaut
 sind.
@@ -45,7 +45,7 @@ Zeile 65/924). Was der Web-Client für Stufe 1 und 2 anbietet, können damit all
 | Weg | Wie | Warum nicht/später |
 |---|---|---|
 | B: WASM-Sandbox | Modul als `.wasm`, der Server führt es in einer Sandbox aus. | **Später möglich**, falls Module tief in den Ablauf eingreifen sollen; braucht eine Go-Laufzeit für WASM (neue Abhängigkeit) und eine sorgfältig gebaute Schnittstelle. |
-| C: Go-Plugins im Prozess | Go-`plugin`-Paket, im selben Prozess wie `shipitd`. | **Ungeeignet**: nur Linux, exakt gleiche Go-Version wie der Server nötig, keine Abschottung, ein Absturz im Modul reißt den ganzen Server mit. |
+| C: Go-Plugins im Prozess | Go-`plugin`-Paket, im selben Prozess wie `speakeasyd`. | **Ungeeignet**: nur Linux, exakt gleiche Go-Version wie der Server nötig, keine Abschottung, ein Absturz im Modul reißt den ganzen Server mit. |
 
 ## Einordnung in die Roadmap
 

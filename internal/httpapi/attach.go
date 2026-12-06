@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"shipit-connect/internal/rooms"
+	"openspeakeasy/internal/rooms"
 )
 
 func (s *Server) routesAttachments() []Route {

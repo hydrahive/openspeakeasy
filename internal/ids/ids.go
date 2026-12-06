@@ -15,7 +15,7 @@ import (
 	"regexp"
 	"strings"
 
-	"shipit-connect/internal/servername"
+	"openspeakeasy/internal/servername"
 )
 
 var localRE = regexp.MustCompile(`^[a-z0-9._=\-]{1,64}$`)

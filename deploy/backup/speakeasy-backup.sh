@@ -1,24 +1,24 @@
 #!/bin/sh
-# Sicherung und Wiederherstellung von shipit-connect (Test T13).
+# Sicherung und Wiederherstellung von OpenSpeakeasy (Test T13).
 #
-#   shipit-backup.sh sichern  ZIELORDNER
-#   shipit-backup.sh zurueck  SICHERUNGSORDNER
+#   speakeasy-backup.sh sichern  ZIELORDNER
+#   speakeasy-backup.sh zurueck  SICHERUNGSORDNER
 #
 # Gesichert wird ALLES, was zusammengehört (Datenbank, Datenverzeichnis mit identity.json und Anhängen):
 # Eine Sicherung der Datenbank allein enthält keine Dateien, eine des Verzeichnisses allein keine Zuordnung.
 #
 # Einstellungen kommen aus der Umgebung, nicht aus dem Skript (Adressregel):
-#   SHIPIT_DATABASE_URL   Datenbank; LEER lassen, wenn shipitd eine eigene PostgreSQL-Instanz betreibt
+#   SPEAKEASY_DATABASE_URL   Datenbank; LEER lassen, wenn speakeasyd eine eigene PostgreSQL-Instanz betreibt
 #                         (ADR 0011) - das Skript verbindet sich dann selbst über den Unix-Socket
-#   SHIPIT_DATA_DIR       Datenverzeichnis (Pflicht, wie beim Server)
-#   SHIPIT_BACKUP_KEEP    wie viele Sicherungen bleiben (Standard 14, nur bei „sichern“)
-#   SHIPIT_PGBIN / PGBIN  Ordner mit initdb, pg_ctl, pg_dump, pg_restore, psql (Standard: aus dem Suchpfad)
+#   SPEAKEASY_DATA_DIR       Datenverzeichnis (Pflicht, wie beim Server)
+#   SPEAKEASY_BACKUP_KEEP    wie viele Sicherungen bleiben (Standard 14, nur bei „sichern“)
+#   SPEAKEASY_PGBIN / PGBIN  Ordner mit initdb, pg_ctl, pg_dump, pg_restore, psql (Standard: aus dem Suchpfad)
 #
-# Verwaltete Datenbank (ADR 0011, Scheibe 1): Ist SHIPIT_DATABASE_URL leer, verbindet sich das Skript über
-# den Unix-Socket, den shipitd zuletzt verwendet hat (Datei <SHIPIT_DATA_DIR>/pg/socket_dir, von shipitd
-# beim Start geschrieben). Lief shipitd noch nie, gibt es diese Datei nicht - dann zuerst den Server einmal
+# Verwaltete Datenbank (ADR 0011, Scheibe 1): Ist SPEAKEASY_DATABASE_URL leer, verbindet sich das Skript über
+# den Unix-Socket, den speakeasyd zuletzt verwendet hat (Datei <SPEAKEASY_DATA_DIR>/pg/socket_dir, von speakeasyd
+# beim Start geschrieben). Lief speakeasyd noch nie, gibt es diese Datei nicht - dann zuerst den Server einmal
 # starten (er richtet die Datenbank beim ersten Start ein) und danach sichern. Die rohen PostgreSQL-Dateien
-# (<SHIPIT_DATA_DIR>/pg/data) werden NICHT mit `tar` gesichert (das übernimmt pg_dump sauber und portabel);
+# (<SPEAKEASY_DATA_DIR>/pg/data) werden NICHT mit `tar` gesichert (das übernimmt pg_dump sauber und portabel);
 # eine Wiederherstellung baut bei einer verwalteten Datenbank eine FRISCHE eigene Instanz auf.
 #
 # Die Sicherung enthält den privaten Signaturschlüssel des Servers und alle Nachrichten im Klartext:
@@ -26,49 +26,49 @@
 set -eu
 umask 077
 
-fehler() { echo "shipit-backup: $*" >&2; exit 2; }
-[ -n "${SHIPIT_DATA_DIR:-}" ] || fehler "SHIPIT_DATA_DIR fehlt"
-PGBIN=${SHIPIT_PGBIN:-${PGBIN:-}}
+fehler() { echo "speakeasy-backup: $*" >&2; exit 2; }
+[ -n "${SPEAKEASY_DATA_DIR:-}" ] || fehler "SPEAKEASY_DATA_DIR fehlt"
+PGBIN=${SPEAKEASY_PGBIN:-${PGBIN:-}}
 pgb() { if [ -n "$PGBIN" ]; then echo "$PGBIN/$1"; else echo "$1"; fi; }
-for p in pg_dump pg_restore psql; do command -v "$(pgb $p)" >/dev/null 2>&1 || fehler "$p nicht gefunden (SHIPIT_PGBIN/PGBIN setzen)"; done
+for p in pg_dump pg_restore psql; do command -v "$(pgb $p)" >/dev/null 2>&1 || fehler "$p nicht gefunden (SPEAKEASY_PGBIN/PGBIN setzen)"; done
 
 export PGCONNECT_TIMEOUT=15
 
 modus=${1:-}
 
-# Verwaltete Datenbank: keine SHIPIT_DATABASE_URL gesetzt -> Socket-Pfad verwenden, den shipitd zuletzt
-# benutzt hat (Datei <SHIPIT_DATA_DIR>/pg/socket_dir, von shipitd beim Start geschrieben). Fester Benutzer
-# "shipit", keine Authentifizierung nötig (nur über den Socket erreichbar, siehe ADR 0011).
-#   - Beim SICHERN muss die Instanz schon existieren (shipitd lief mindestens einmal). Läuft sie gerade
+# Verwaltete Datenbank: keine SPEAKEASY_DATABASE_URL gesetzt -> Socket-Pfad verwenden, den speakeasyd zuletzt
+# benutzt hat (Datei <SPEAKEASY_DATA_DIR>/pg/socket_dir, von speakeasyd beim Start geschrieben). Fester Benutzer
+# "speakeasy", keine Authentifizierung nötig (nur über den Socket erreichbar, siehe ADR 0011).
+#   - Beim SICHERN muss die Instanz schon existieren (speakeasyd lief mindestens einmal). Läuft sie gerade
 #     nicht (Server gestoppt), startet dieses Skript sie kurz selbst und beendet sie am Ende wieder -
-#     genauso, wie `shipitd invite` es für Admin-Befehle tut.
+#     genauso, wie `speakeasyd invite` es für Admin-Befehle tut.
 #   - Beim ZURUECK gibt es noch KEINE Instanz (das Zieldatenverzeichnis muss leer sein); das Skript baut
 #     sie dort unten im entsprechenden Zweig selbst frisch auf (initdb), bevor es etwas wiederherstellt.
 verwaltet=0
 eigene_pg_gestartet=0
-pgdata="$SHIPIT_DATA_DIR/pg/data"
+pgdata="$SPEAKEASY_DATA_DIR/pg/data"
 aufraeumen_eigene_pg() {
   if [ "$eigene_pg_gestartet" = "1" ]; then
     "$(pgb pg_ctl)" -D "$pgdata" -m fast stop >/dev/null 2>&1 || true
   fi
 }
-if [ -z "${SHIPIT_DATABASE_URL:-}" ]; then
+if [ -z "${SPEAKEASY_DATABASE_URL:-}" ]; then
   verwaltet=1
   if [ "$modus" = "sichern" ]; then
-    sockdatei="$SHIPIT_DATA_DIR/pg/socket_dir"
-    [ -f "$sockdatei" ] || fehler "SHIPIT_DATABASE_URL ist leer (verwaltete Datenbank, ADR 0011), aber $sockdatei fehlt. Starte shipitd einmal (es richtet die Datenbank beim ersten Start ein), dann sichern."
+    sockdatei="$SPEAKEASY_DATA_DIR/pg/socket_dir"
+    [ -f "$sockdatei" ] || fehler "SPEAKEASY_DATABASE_URL ist leer (verwaltete Datenbank, ADR 0011), aber $sockdatei fehlt. Starte speakeasyd einmal (es richtet die Datenbank beim ersten Start ein), dann sichern."
     sockdir=$(head -n1 "$sockdatei")
     [ -n "$sockdir" ] || fehler "$sockdatei ist leer"
-    SHIPIT_DATABASE_URL="postgres://shipit@/shipit?host=$sockdir"
+    SPEAKEASY_DATABASE_URL="postgres://speakeasy@/speakeasy?host=$sockdir"
     if ! "$(pgb pg_ctl)" -D "$pgdata" status >/dev/null 2>&1; then
-      command -v "$(pgb pg_ctl)" >/dev/null 2>&1 || fehler "pg_ctl nicht gefunden (SHIPIT_PGBIN/PGBIN setzen)"
+      command -v "$(pgb pg_ctl)" >/dev/null 2>&1 || fehler "pg_ctl nicht gefunden (SPEAKEASY_PGBIN/PGBIN setzen)"
       mkdir -p "$sockdir"; chmod 700 "$sockdir"
-      "$(pgb pg_ctl)" -D "$pgdata" -l "$SHIPIT_DATA_DIR/pg/server.log" -w -o "-c listen_addresses='' -c unix_socket_directories='$sockdir'" start >/dev/null \
-        || fehler "die verwaltete PostgreSQL-Instanz ließ sich nicht kurz starten (Protokoll: $SHIPIT_DATA_DIR/pg/server.log)"
+      "$(pgb pg_ctl)" -D "$pgdata" -l "$SPEAKEASY_DATA_DIR/pg/server.log" -w -o "-c listen_addresses='' -c unix_socket_directories='$sockdir'" start >/dev/null \
+        || fehler "die verwaltete PostgreSQL-Instanz ließ sich nicht kurz starten (Protokoll: $SPEAKEASY_DATA_DIR/pg/server.log)"
       eigene_pg_gestartet=1
     fi
   fi
-  # Im Modus "zurueck" wird SHIPIT_DATABASE_URL erst im entsprechenden Zweig gesetzt, nachdem die frische
+  # Im Modus "zurueck" wird SPEAKEASY_DATABASE_URL erst im entsprechenden Zweig gesetzt, nachdem die frische
   # Instanz aufgebaut wurde; db_url (unten) wäre vorher ohnehin nur ein Platzhalter.
 fi
 
@@ -79,7 +79,7 @@ fi
 # Grenze: Nur die URL-Form wird umgeschrieben. Steht das Passwort als `password=…` im Suchteil oder in der
 # Schlüssel=Wert-Schreibweise, warnt das Skript und das Passwort bleibt sichtbar: Dann PGPASSWORD selbst setzen.
 umschreiben_db_url() {
-  db_url=$SHIPIT_DATABASE_URL
+  db_url=$SPEAKEASY_DATABASE_URL
   case "$db_url" in
   postgres://*|postgresql://*)
     pw_kodiert=$(printf '%s' "$db_url" | sed -nE 's#^postgres(ql)?://[^:/@?]*:([^@/?]*)@.*#\2#p')
@@ -97,27 +97,27 @@ umschreiben_db_url() {
     ;;
   esac
   case "$db_url" in
-  *password=*) echo "shipit-backup: Warnung: Das Passwort steht in den Argumenten der PostgreSQL-Programme und ist mit ps sichtbar. Setze PGPASSWORD und lass es in SHIPIT_DATABASE_URL weg." >&2 ;;
+  *password=*) echo "speakeasy-backup: Warnung: Das Passwort steht in den Argumenten der PostgreSQL-Programme und ist mit ps sichtbar. Setze PGPASSWORD und lass es in SPEAKEASY_DATABASE_URL weg." >&2 ;;
   esac
 }
-if [ -n "${SHIPIT_DATABASE_URL:-}" ]; then umschreiben_db_url; fi
+if [ -n "${SPEAKEASY_DATABASE_URL:-}" ]; then umschreiben_db_url; fi
 
 case "$modus" in
 sichern)
   ziel=${2:-}; [ -n "$ziel" ] || fehler "Aufruf: $0 sichern ZIELORDNER"
-  keep=${SHIPIT_BACKUP_KEEP:-14}
-  case "$keep" in ''|*[!0-9]*) fehler "SHIPIT_BACKUP_KEEP muss eine Zahl sein";; esac
-  [ "$keep" -ge 1 ] || fehler "SHIPIT_BACKUP_KEEP muss mindestens 1 sein"
-  [ -d "$SHIPIT_DATA_DIR" ] || fehler "Datenverzeichnis $SHIPIT_DATA_DIR gibt es nicht"
+  keep=${SPEAKEASY_BACKUP_KEEP:-14}
+  case "$keep" in ''|*[!0-9]*) fehler "SPEAKEASY_BACKUP_KEEP muss eine Zahl sein";; esac
+  [ "$keep" -ge 1 ] || fehler "SPEAKEASY_BACKUP_KEEP muss mindestens 1 sein"
+  [ -d "$SPEAKEASY_DATA_DIR" ] || fehler "Datenverzeichnis $SPEAKEASY_DATA_DIR gibt es nicht"
   mkdir -p "$ziel"
   # Es läuft immer nur eine Sicherung je Zielordner. Wer zweimal gleichzeitig startet (zum Beispiel löst ein
   # Zeitgeber doppelt aus), wartet, bis die erste fertig ist. Ohne diese Sperre geraten gleichzeitige Läufe an
   # denselben Namen und räumen sich gegenseitig die Arbeitsordner weg (das trat im Test auf).
   command -v flock >/dev/null 2>&1 || fehler "flock nicht gefunden (Paket util-linux)"
   exec 9>"$ziel/.sperre"
-  # Eine hängende Sicherung soll nicht alle folgenden für immer blockieren: Nach SHIPIT_BACKUP_LOCK_WAIT Sekunden
+  # Eine hängende Sicherung soll nicht alle folgenden für immer blockieren: Nach SPEAKEASY_BACKUP_LOCK_WAIT Sekunden
   # (Standard 7200) gibt die wartende auf und meldet es.
-  flock -w "${SHIPIT_BACKUP_LOCK_WAIT:-7200}" 9 || fehler "Eine andere Sicherung läuft zu lange (Sperre $ziel/.sperre nicht frei geworden)"
+  flock -w "${SPEAKEASY_BACKUP_LOCK_WAIT:-7200}" 9 || fehler "Eine andere Sicherung läuft zu lange (Sperre $ziel/.sperre nicht frei geworden)"
   # Reste einer früher abgebrochenen Sicherung (kill -9, Speichermangel, Stromausfall) wegräumen: Darin kann ein halber
   # Dump mit dem Signaturschlüssel liegen. Wir halten die Sperre, es läuft also keine andere gerade.
   for rest in "$ziel"/.neu-*; do [ -d "$rest" ] && rm -rf "$rest"; done
@@ -145,10 +145,10 @@ sichern)
   versuch=0
   while :; do
     versuch=$((versuch + 1)); rc=0
-    tar -C "$SHIPIT_DATA_DIR" $tar_ausschluss -cf "$tmp/daten.tar" . || rc=$?
+    tar -C "$SPEAKEASY_DATA_DIR" $tar_ausschluss -cf "$tmp/daten.tar" . || rc=$?
     [ "$rc" -eq 0 ] && break
-    [ "$rc" -eq 1 ] && [ "$versuch" -lt 3 ] || fehler "tar scheiterte (Code $rc) beim Sichern von $SHIPIT_DATA_DIR"
-    echo "shipit-backup: Eine Datei hat sich beim Lesen geändert, neuer Versuch ($versuch von 3)." >&2
+    [ "$rc" -eq 1 ] && [ "$versuch" -lt 3 ] || fehler "tar scheiterte (Code $rc) beim Sichern von $SPEAKEASY_DATA_DIR"
+    echo "speakeasy-backup: Eine Datei hat sich beim Lesen geändert, neuer Versuch ($versuch von 3)." >&2
   done
   # Zustand für den Vergleich nach der Wiederherstellung: je Raum Zahl, letzte Position und eine Prüfsumme über
   # alle Ereignis-Kennungen (die Kennung ist der Hash der Ereignisse, ein Unterschied fiele also auf).
@@ -175,31 +175,31 @@ zurueck)
   von=${2:-}; [ -n "$von" ] || fehler "Aufruf: $0 zurueck SICHERUNGSORDNER"
   [ -f "$von/datenbank.dump" ] && [ -f "$von/daten.tar" ] && [ -f "$von/pruefsummen.txt" ] || fehler "$von ist keine vollständige Sicherung"
   ( cd "$von" && sha256sum -c pruefsummen.txt >/dev/null ) || fehler "Prüfsummen stimmen nicht: Die Sicherung ist beschädigt"
-  if [ -d "$SHIPIT_DATA_DIR" ] && [ -n "$(ls -A "$SHIPIT_DATA_DIR" 2>/dev/null)" ]; then fehler "Das Zieldatenverzeichnis $SHIPIT_DATA_DIR ist nicht leer."; fi
+  if [ -d "$SPEAKEASY_DATA_DIR" ] && [ -n "$(ls -A "$SPEAKEASY_DATA_DIR" 2>/dev/null)" ]; then fehler "Das Zieldatenverzeichnis $SPEAKEASY_DATA_DIR ist nicht leer."; fi
 
   if [ "$verwaltet" = "1" ]; then
     # Bei der verwalteten Datenbank liegt die Instanz IM Datenverzeichnis: Es muss hier angelegt werden.
-    mkdir -p "$SHIPIT_DATA_DIR"; chmod 700 "$SHIPIT_DATA_DIR"
-    # Verwaltete Datenbank (ADR 0011): Es gibt noch keine Instanz (SHIPIT_DATA_DIR war leer, siehe oben) -
-    # das Skript baut sie selbst auf, genau wie shipitd es beim ersten eigenen Start täte (initdb, trust
+    mkdir -p "$SPEAKEASY_DATA_DIR"; chmod 700 "$SPEAKEASY_DATA_DIR"
+    # Verwaltete Datenbank (ADR 0011): Es gibt noch keine Instanz (SPEAKEASY_DATA_DIR war leer, siehe oben) -
+    # das Skript baut sie selbst auf, genau wie speakeasyd es beim ersten eigenen Start täte (initdb, trust
     # nur über Unix-Socket, keine Passwörter), restored dann hinein und beendet sie danach wieder sauber:
-    # Der nächste `shipitd`-Start findet eine fertige, zu seiner Version passende Instanz vor.
-    pgsock="$SHIPIT_DATA_DIR/pg/s"
-    for p in initdb pg_ctl createdb; do command -v "$(pgb $p)" >/dev/null 2>&1 || fehler "$p nicht gefunden (SHIPIT_PGBIN/PGBIN setzen)"; done
+    # Der nächste `speakeasyd`-Start findet eine fertige, zu seiner Version passende Instanz vor.
+    pgsock="$SPEAKEASY_DATA_DIR/pg/s"
+    for p in initdb pg_ctl createdb; do command -v "$(pgb $p)" >/dev/null 2>&1 || fehler "$p nicht gefunden (SPEAKEASY_PGBIN/PGBIN setzen)"; done
     sockpath_len=$(printf '%s' "$pgsock/.s.PGSQL.5432" | wc -c)
-    [ "$sockpath_len" -le 107 ] || fehler "Socket-Pfad $pgsock wäre zu lang ($sockpath_len Byte, PostgreSQL erlaubt 107). Ein kürzeres SHIPIT_DATA_DIR verwenden."
+    [ "$sockpath_len" -le 107 ] || fehler "Socket-Pfad $pgsock wäre zu lang ($sockpath_len Byte, PostgreSQL erlaubt 107). Ein kürzeres SPEAKEASY_DATA_DIR verwenden."
     mkdir -p "$(dirname "$pgdata")"
-    "$(pgb initdb)" -D "$pgdata" -U shipit --auth=trust -E UTF8 --locale=C.UTF-8 >/dev/null \
-      || "$(pgb initdb)" -D "$pgdata" -U shipit --auth=trust -E UTF8 --locale=C >/dev/null \
+    "$(pgb initdb)" -D "$pgdata" -U speakeasy --auth=trust -E UTF8 --locale=C.UTF-8 >/dev/null \
+      || "$(pgb initdb)" -D "$pgdata" -U speakeasy --auth=trust -E UTF8 --locale=C >/dev/null \
       || fehler "initdb fehlgeschlagen"
     mkdir -p "$pgsock"; chmod 700 "$pgsock"
-    "$(pgb pg_ctl)" -D "$pgdata" -l "$SHIPIT_DATA_DIR/pg/server.log" -w -o "-c listen_addresses='' -c unix_socket_directories='$pgsock'" start >/dev/null \
-      || fehler "PostgreSQL-Start für die Wiederherstellung fehlgeschlagen (Protokoll: $SHIPIT_DATA_DIR/pg/server.log)"
+    "$(pgb pg_ctl)" -D "$pgdata" -l "$SPEAKEASY_DATA_DIR/pg/server.log" -w -o "-c listen_addresses='' -c unix_socket_directories='$pgsock'" start >/dev/null \
+      || fehler "PostgreSQL-Start für die Wiederherstellung fehlgeschlagen (Protokoll: $SPEAKEASY_DATA_DIR/pg/server.log)"
     eigene_pg_gestartet=1
     trap 'aufraeumen_eigene_pg' EXIT
-    "$(pgb createdb)" -h "$pgsock" -U shipit shipit
-    SHIPIT_DATABASE_URL="postgres://shipit@/shipit?host=$pgsock"
-    db_url=$SHIPIT_DATABASE_URL
+    "$(pgb createdb)" -h "$pgsock" -U speakeasy speakeasy
+    SPEAKEASY_DATABASE_URL="postgres://speakeasy@/speakeasy?host=$pgsock"
+    db_url=$SPEAKEASY_DATABASE_URL
   fi
 
   # Nie über vorhandene Daten schreiben: Wiederherstellen geht nur auf eine frische, leere Instanz.
@@ -208,21 +208,21 @@ zurueck)
   [ "$n" = "0" ] || fehler "Die Zieldatenbank ist nicht leer ($n Tabellen, Sichten, Folgen oder Schemata). Nimm eine frische Datenbank."
   # Fremde Datenbank: Das Datenverzeichnis erst anlegen, nachdem die Datenbank als leer geprüft ist (T13: eine
   # abgelehnte Wiederherstellung hinterlässt nichts).
-  mkdir -p "$SHIPIT_DATA_DIR"; chmod 700 "$SHIPIT_DATA_DIR"
+  mkdir -p "$SPEAKEASY_DATA_DIR"; chmod 700 "$SPEAKEASY_DATA_DIR"
   "$(pgb pg_restore)" --no-owner --no-privileges --single-transaction --dbname="$db_url" "$von/datenbank.dump"
-  tar -C "$SHIPIT_DATA_DIR" -xf "$von/daten.tar"
+  tar -C "$SPEAKEASY_DATA_DIR" -xf "$von/daten.tar"
   # Vergleichsstand: Die Datenbank hält denselben Verlauf wie zum Zeitpunkt der Sicherung. Eine Abweichung ist eine
   # Warnung und kein Abbruch: Der Stand wird kurz NACH dem Dump erhoben, eine Nachricht dazwischen würde ihn ändern.
   jetzt=$("$(pgb psql)" "$db_url" -X -A -t -c "SELECT r.room_id, count(*), max(e.seq), md5(string_agg(e.event_id, ',' ORDER BY e.seq)) FROM events e JOIN rooms r ON r.id = e.room_pk GROUP BY r.room_id ORDER BY r.room_id")
   if [ "$jetzt" != "$(cat "$von/verlauf.txt")" ]; then
-    echo "shipit-backup: Warnung: Der Verlauf der wiederhergestellten Datenbank weicht von verlauf.txt ab (kamen während der Sicherung Nachrichten hinzu?). Prüfe die Räume." >&2
+    echo "speakeasy-backup: Warnung: Der Verlauf der wiederhergestellten Datenbank weicht von verlauf.txt ab (kamen während der Sicherung Nachrichten hinzu?). Prüfe die Räume." >&2
   fi
   if [ "$verwaltet" = "1" ]; then
     "$(pgb pg_ctl)" -D "$pgdata" -m fast -w stop >/dev/null
     eigene_pg_gestartet=0
-    echo "wiederhergestellt: eigene PostgreSQL-Instanz in $SHIPIT_DATA_DIR/pg und $SHIPIT_DATA_DIR (als nächstes shipitd normal starten)"
+    echo "wiederhergestellt: eigene PostgreSQL-Instanz in $SPEAKEASY_DATA_DIR/pg und $SPEAKEASY_DATA_DIR (als nächstes speakeasyd normal starten)"
   else
-    echo "wiederhergestellt: Datenbank und $SHIPIT_DATA_DIR"
+    echo "wiederhergestellt: Datenbank und $SPEAKEASY_DATA_DIR"
   fi
   ;;
 *)

@@ -12,9 +12,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/config"
-	"shipit-connect/internal/events"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/events"
 )
 
 // wsEnv startet den Server wirklich (echte TCP-Verbindung), weil WebSocket mehr als einen Recorder braucht.

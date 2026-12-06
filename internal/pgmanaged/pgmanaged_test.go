@@ -82,16 +82,16 @@ func TestErststartLegtAllesAn(t *testing.T) {
 	}
 }
 
-// Gegenprobe: Ohne gefundene Programme (leeres SHIPIT_PGBIN, kein Suchpfad-Treffer in diesem isolierten
+// Gegenprobe: Ohne gefundene Programme (leeres SPEAKEASY_PGBIN, kein Suchpfad-Treffer in diesem isolierten
 // Ordner) scheitert Open mit einer klaren Meldung statt stillschweigend etwas zu versuchen.
 func TestGegenprobe_ErststartOhneProgrammeScheitertKlar(t *testing.T) {
 	leer := kurzDir(t) // enthält kein pg_ctl
 	_, _, err := Open(context.Background(), Config{DataDir: kurzDir(t), PGBinSetting: leer})
 	if err == nil {
-		t.Fatal("ohne gültiges SHIPIT_PGBIN sollte Open scheitern")
+		t.Fatal("ohne gültiges SPEAKEASY_PGBIN sollte Open scheitern")
 	}
-	if !strings.Contains(err.Error(), "SHIPIT_PGBIN") {
-		t.Errorf("Fehlermeldung soll SHIPIT_PGBIN erwähnen: %v", err)
+	if !strings.Contains(err.Error(), "SPEAKEASY_PGBIN") {
+		t.Errorf("Fehlermeldung soll SPEAKEASY_PGBIN erwähnen: %v", err)
 	}
 }
 
@@ -190,8 +190,8 @@ func TestGegenprobe_OhneStopLaeuftPostgresqlWeiter(t *testing.T) {
 
 // Test: Harter Abbruch (SIGKILL auf den eigenen Testprozess simuliert durch SIGKILL des gestarteten
 // postmaster-Elternprozesses selbst ist nicht sinnvoll prüfbar aus demselben Prozess; stattdessen wird
-// der Absturz von shipitd simuliert, indem Open NICHT Stop aufruft, sondern der postmaster-Prozess
-// direkt mit SIGKILL beendet wird, so wie es bei `kill -9` auf shipitd (das PostgreSQL als Kindprozess
+// der Absturz von speakeasyd simuliert, indem Open NICHT Stop aufruft, sondern der postmaster-Prozess
+// direkt mit SIGKILL beendet wird, so wie es bei `kill -9` auf speakeasyd (das PostgreSQL als Kindprozess
 // NICHT besitzt, da pg_ctl es daemonisiert) nicht passieren würde - PostgreSQL liefe eigentlich weiter.
 // Dieser Test prüft den schlimmeren Fall: PostgreSQL selbst wird hart abgebrochen (SIGKILL auf den
 // postmaster), danach muss ein Neustart ohne Datenverlust gelingen (PostgreSQL erholt sich über WAL-Recovery).
@@ -280,7 +280,7 @@ func TestFalscheVersionBrichtAbMitMeldung(t *testing.T) {
 	if err == nil {
 		t.Fatal("falsche PG_VERSION sollte den Start verweigern")
 	}
-	for _, erwartet := range []string{"sichern", "wiederherstellen", "shipit-backup"} {
+	for _, erwartet := range []string{"sichern", "wiederherstellen", "speakeasy-backup"} {
 		if !strings.Contains(err.Error(), erwartet) {
 			t.Errorf("Fehlermeldung sollte %q erwähnen: %v", erwartet, err)
 		}
@@ -306,11 +306,11 @@ func TestGegenprobe_PassendeVersionStartetWeiter(t *testing.T) {
 	_ = inst2.Stop(context.Background())
 }
 
-// Test: fehlende Programme -> Meldung (SHIPIT_PGBIN zeigt auf leeren Ordner).
+// Test: fehlende Programme -> Meldung (SPEAKEASY_PGBIN zeigt auf leeren Ordner).
 func TestFehlendeProgrammeMeldung(t *testing.T) {
 	_, err := FindBin(kurzDir(t))
 	if err == nil {
-		t.Fatal("ein leerer SHIPIT_PGBIN-Ordner sollte scheitern")
+		t.Fatal("ein leerer SPEAKEASY_PGBIN-Ordner sollte scheitern")
 	}
 	if !strings.Contains(err.Error(), "pg_ctl") {
 		t.Errorf("Meldung sollte pg_ctl erwähnen: %v", err)
@@ -345,7 +345,7 @@ func TestGegenprobe_KurzerSocketPfadOk(t *testing.T) {
 	}
 }
 
-// Test: SocketDir wählt bei zu langem SHIPIT_DATA_DIR trotzdem einen Pfad, der CheckSocketDir
+// Test: SocketDir wählt bei zu langem SPEAKEASY_DATA_DIR trotzdem einen Pfad, der CheckSocketDir
 // akzeptieren kann, wenn XDG_RUNTIME_DIR kurz genug ist.
 func TestSocketDirBevorzugtKurzesRuntimeVerzeichnis(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")

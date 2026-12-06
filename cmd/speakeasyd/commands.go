@@ -10,26 +10,26 @@ import (
 	"strings"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/config"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/config"
 )
 
 const usageCommands = `Befehle (benötigen dieselbe Konfiguration wie der Server):
 
-  shipitd invite [-uses N] [-days N] [-role member|owner] [-note TEXT]
+  speakeasyd invite [-uses N] [-days N] [-role member|owner] [-note TEXT]
         Erstellt eine Einladung und gibt den Einladungslink einmal aus.
         Die erste Einladung (-role owner) legt den ersten Besitzer an.
-  shipitd reset-password BENUTZERNAME
+  speakeasyd reset-password BENUTZERNAME
         Setzt ein neues Zufallspasswort und meldet alle Geräte ab.
-  shipitd unlock BENUTZERNAME
+  speakeasyd unlock BENUTZERNAME
         Hebt die Anmeldesperre auf (Fehlversuche löschen). Passwort und Sitzungen bleiben unverändert.
-  shipitd disable BENUTZERNAME
+  speakeasyd disable BENUTZERNAME
         Sperrt ein Konto und beendet alle seine Sitzungen. Der letzte aktive Besitzer kann nicht gesperrt werden.
-  shipitd enable BENUTZERNAME
+  speakeasyd enable BENUTZERNAME
         Hebt die Sperre eines Kontos wieder auf.
-  shipitd invites
+  speakeasyd invites
         Listet alle Einladungen (ID, Rolle, Nutzung, Gültigkeit, Status, Notiz).
-  shipitd revoke-invite ID
+  speakeasyd revoke-invite ID
         Zieht eine Einladung zurück (bereits angelegte Konten bleiben bestehen).
 `
 
@@ -57,12 +57,12 @@ func runCommand(ctx context.Context, args []string, cfg *config.Config, acc *acc
 			// Ohne feste Adresse kennt der Server seine Adresse nur aus Anfragen. Der Teil ab „#“ genügt:
 			// Vorn steht die Adresse, unter der du den Server im Browser aufrufst.
 			fmt.Println("<Adresse des Servers>/#/einladung/" + tok)
-			fmt.Println("(SHIPIT_PUBLIC_BASE_URL ist nicht gesetzt: Ersetze <Adresse des Servers> durch die Adresse, unter der du den Server im Browser öffnest, mit https davor.)")
+			fmt.Println("(SPEAKEASY_PUBLIC_BASE_URL ist nicht gesetzt: Ersetze <Adresse des Servers> durch die Adresse, unter der du den Server im Browser öffnest, mit https davor.)")
 		}
 		return 0
 	case "reset-password":
 		if len(args) != 2 {
-			fmt.Fprint(os.Stderr, "Aufruf: shipitd reset-password BENUTZERNAME\n")
+			fmt.Fprint(os.Stderr, "Aufruf: speakeasyd reset-password BENUTZERNAME\n")
 			return 2
 		}
 		pw, err := acc.ResetPassword(ctx, args[1])
@@ -79,7 +79,7 @@ func runCommand(ctx context.Context, args []string, cfg *config.Config, acc *acc
 		return 0
 	case "unlock":
 		if len(args) != 2 {
-			fmt.Fprint(os.Stderr, "Aufruf: shipitd unlock BENUTZERNAME\n")
+			fmt.Fprint(os.Stderr, "Aufruf: speakeasyd unlock BENUTZERNAME\n")
 			return 2
 		}
 		n, err := acc.Unlock(ctx, args[1])
@@ -95,7 +95,7 @@ func runCommand(ctx context.Context, args []string, cfg *config.Config, acc *acc
 		return 0
 	case "disable":
 		if len(args) != 2 {
-			fmt.Fprint(os.Stderr, "Aufruf: shipitd disable BENUTZERNAME\n")
+			fmt.Fprint(os.Stderr, "Aufruf: speakeasyd disable BENUTZERNAME\n")
 			return 2
 		}
 		err := acc.Disable(ctx, args[1])
@@ -114,7 +114,7 @@ func runCommand(ctx context.Context, args []string, cfg *config.Config, acc *acc
 		return 0
 	case "enable":
 		if len(args) != 2 {
-			fmt.Fprint(os.Stderr, "Aufruf: shipitd enable BENUTZERNAME\n")
+			fmt.Fprint(os.Stderr, "Aufruf: speakeasyd enable BENUTZERNAME\n")
 			return 2
 		}
 		err := acc.Enable(ctx, args[1])
@@ -147,7 +147,7 @@ func runCommand(ctx context.Context, args []string, cfg *config.Config, acc *acc
 		return 0
 	case "revoke-invite":
 		if len(args) != 2 {
-			fmt.Fprint(os.Stderr, "Aufruf: shipitd revoke-invite ID\n")
+			fmt.Fprint(os.Stderr, "Aufruf: speakeasyd revoke-invite ID\n")
 			return 2
 		}
 		id, perr := strconv.ParseInt(args[1], 10, 64)

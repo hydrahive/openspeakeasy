@@ -28,7 +28,7 @@ Felder: `event_id`, `room_id`, `seq`, `sender`, `device_id`, `type`, `content`, 
 - **`sig`** ist in M1 die Ed25519-Signatur **des Servers** über die `event_id`. Die Signatur des **Absenders** (Geräteschlüssel) kommt mit M2; dann bekommt `sig` seine endgültige Bedeutung. Die Signatur des Servers beweist: dieser Server hat das Ereignis in dieser Reihenfolge angenommen. Sie schützt **nicht** davor, dass der Betreiber selbst Ereignisse erfindet.
 - **`device_id`** ist in M1 aus der Sitzung abgeleitet (`D` + 16 Hexzeichen eines Hashes). Sie verrät keine laufende Nummer.
 - **`ts`** sind Millisekunden seit 1970 nach der **Datenbankuhr**.
-- Der **Signaturschlüssel** wird beim ersten Start erzeugt und in der **Datenbank** abgelegt (Tabelle `server_keys`), nicht im Datenverzeichnis. Dadurch gehören Schlüssel und Ereigniskette immer zusammen. Folge: **Ein Datenbankabzug enthält den privaten Signaturschlüssel** und muss wie ein Geheimnis behandelt werden. Der öffentliche Schlüssel steht in `/.well-known/shipit/server`.
+- Der **Signaturschlüssel** wird beim ersten Start erzeugt und in der **Datenbank** abgelegt (Tabelle `server_keys`), nicht im Datenverzeichnis. Dadurch gehören Schlüssel und Ereigniskette immer zusammen. Folge: **Ein Datenbankabzug enthält den privaten Signaturschlüssel** und muss wie ein Geheimnis behandelt werden. Der öffentliche Schlüssel steht in `/.well-known/openspeakeasy/server`.
 
 ### 2. Rechte (N3)
 

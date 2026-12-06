@@ -82,7 +82,7 @@ test.describe.serial("Gespräch mit Ton im echten Browser", () => {
     await bar(a).getByRole("button", { name: "Auflegen" }).click();
     await expect(bar(a)).toHaveCount(0, { timeout: 5_000 });
     await expect(bar(b)).toHaveCount(0, { timeout: 5_000 });
-    await expect(a.locator("audio[data-shipit-call]")).toHaveCount(0, { timeout: 5_000 });
-    await expect(b.locator("audio[data-shipit-call]")).toHaveCount(0, { timeout: 5_000 });
+    await expect(a.locator("audio[data-speakeasy-call]")).toHaveCount(0, { timeout: 5_000 });
+    await expect(b.locator("audio[data-speakeasy-call]")).toHaveCount(0, { timeout: 5_000 });
   });
 });

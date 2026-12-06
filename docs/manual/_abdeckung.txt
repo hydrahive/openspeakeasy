@@ -8,7 +8,7 @@ internal/config/**       | docs/manual/server/konfigurationsreferenz.md
 internal/servername/**   | docs/manual/server/konfigurationsreferenz.md
 internal/httpapi/**      | docs/manual/server/schnittstellen.md
 internal/ids/**          | docs/manual/konzepte/kennungen.md
-cmd/shipitd/**           | docs/manual/server/betrieb.md
+cmd/speakeasyd/**           | docs/manual/server/betrieb.md
 deploy/**                | docs/manual/server/installation.md
 protocol/**              | docs/manual/konzepte/protokoll.md
 

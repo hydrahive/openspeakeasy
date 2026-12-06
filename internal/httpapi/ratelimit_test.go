@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/config"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/config"
 )
 
 // TestMessageRateLimitReturns429 beschränkt die Rate für Nachrichten auf 2/s mit Puffer 2: Zwei

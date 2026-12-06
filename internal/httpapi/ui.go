@@ -18,7 +18,7 @@ func (s *Server) uiHandler() http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			_, _ = w.Write([]byte("shipit-connect Server läuft. Dieses Programm wurde ohne Weboberfläche gebaut (siehe Handbuch: Server installieren).\n"))
+			_, _ = w.Write([]byte("OpenSpeakeasy Server läuft. Dieses Programm wurde ohne Weboberfläche gebaut (siehe Handbuch: Server installieren).\n"))
 		})
 	}
 	files := http.FileServerFS(s.ui)

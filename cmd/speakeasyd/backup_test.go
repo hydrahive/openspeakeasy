@@ -19,16 +19,16 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"shipit-connect/internal/db/dbtest"
+	"openspeakeasy/internal/db/dbtest"
 )
 
 // T13 (Plan 8.5): Die Wiederherstellung aus einer Sicherung auf einer frischen Instanz liefert denselben Verlauf, und
 // ein Neustart des Servers verliert nichts. Der Test benutzt die echte Programmdatei, die echte Datenbank und das
-// echte Sicherungsskript (deploy/backup/shipit-backup.sh), nichts davon ist nachgebaut.
+// echte Sicherungsskript (deploy/backup/speakeasy-backup.sh), nichts davon ist nachgebaut.
 
 func skriptPfad(t *testing.T) string {
 	t.Helper()
-	p, err := filepath.Abs("../../deploy/backup/shipit-backup.sh")
+	p, err := filepath.Abs("../../deploy/backup/speakeasy-backup.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +62,13 @@ func startServer(t *testing.T, bin, dir, dbURL, mediaPort string) *testServer {
 	t.Helper()
 	port := freierPort(t)
 	env := umgebung(
-		"SHIPIT_SERVER_NAME=sicherung.example.org",
-		"SHIPIT_DATA_DIR="+dir,
-		"SHIPIT_DATABASE_URL="+dbURL,
-		"SHIPIT_LISTEN=127.0.0.1:"+port,
-		"SHIPIT_ALLOW_INSECURE_HTTP=true",
-		"SHIPIT_PUBLIC_BASE_URL=http://127.0.0.1:"+port,
-		"SHIPIT_MEDIA_PORT="+mediaPort,
+		"SPEAKEASY_SERVER_NAME=sicherung.example.org",
+		"SPEAKEASY_DATA_DIR="+dir,
+		"SPEAKEASY_DATABASE_URL="+dbURL,
+		"SPEAKEASY_LISTEN=127.0.0.1:"+port,
+		"SPEAKEASY_ALLOW_INSECURE_HTTP=true",
+		"SPEAKEASY_PUBLIC_BASE_URL=http://127.0.0.1:"+port,
+		"SPEAKEASY_MEDIA_PORT="+mediaPort,
 	)
 	cmd, _ := starte(t, bin, env)
 	jar, _ := cookiejar.New(nil)
@@ -202,8 +202,8 @@ func TestT13_SicherungUndWiederherstellung(t *testing.T) {
 	// Einladung wie ein Betreiber, Konto, Raum, Nachrichten, Datei.
 	cmd := exec.Command(bin, "invite", "-role", "owner", "-uses", "1")
 	cmd.Env = umgebung(
-		"SHIPIT_SERVER_NAME=sicherung.example.org", "SHIPIT_DATA_DIR="+dirA, "SHIPIT_DATABASE_URL="+dbA,
-		"SHIPIT_ALLOW_INSECURE_HTTP=true", "SHIPIT_PUBLIC_BASE_URL="+a.base,
+		"SPEAKEASY_SERVER_NAME=sicherung.example.org", "SPEAKEASY_DATA_DIR="+dirA, "SPEAKEASY_DATABASE_URL="+dbA,
+		"SPEAKEASY_ALLOW_INSECURE_HTTP=true", "SPEAKEASY_PUBLIC_BASE_URL="+a.base,
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -260,7 +260,7 @@ func TestT13_SicherungUndWiederherstellung(t *testing.T) {
 
 	// ---- Sicherung ----
 	ziel := t.TempDir()
-	sich, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+dbA, "SHIPIT_DATA_DIR="+dirA)
+	sich, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+dbA, "SPEAKEASY_DATA_DIR="+dirA)
 	if err != nil {
 		t.Fatalf("sichern: %v\n%s", err, sich)
 	}
@@ -270,7 +270,7 @@ func TestT13_SicherungUndWiederherstellung(t *testing.T) {
 	// ---- Wiederherstellung auf frischer Instanz (andere Datenbank, anderes Verzeichnis) ----
 	dirB := filepath.Join(t.TempDir(), "neu")
 	dbB := neueDatenbank(t)
-	if out, err := skript(t, []string{"zurueck", sich}, "SHIPIT_DATABASE_URL="+dbB, "SHIPIT_DATA_DIR="+dirB); err != nil {
+	if out, err := skript(t, []string{"zurueck", sich}, "SPEAKEASY_DATABASE_URL="+dbB, "SPEAKEASY_DATA_DIR="+dirB); err != nil {
 		t.Fatalf("zurueck: %v\n%s", err, out)
 	}
 	b := startServer(t, bin, dirB, dbB, freierMedienPort(t))
@@ -312,18 +312,18 @@ func TestT13_WiederherstellungSchuetztVorUeberschreiben(t *testing.T) {
 	a := startServer(t, bin, dirA, dbA, freierMedienPort(t))
 	a.stop()
 	ziel := t.TempDir()
-	sich, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+dbA, "SHIPIT_DATA_DIR="+dirA)
+	sich, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+dbA, "SPEAKEASY_DATA_DIR="+dirA)
 	if err != nil {
 		t.Fatalf("sichern: %v\n%s", err, sich)
 	}
 	sich = strings.TrimSpace(strings.Split(sich, "\n")[len(strings.Split(sich, "\n"))-1])
 
 	// Zieldatenbank nicht leer: Die Quelle selbst ist nicht leer.
-	if out, err := skript(t, []string{"zurueck", sich}, "SHIPIT_DATABASE_URL="+dbA, "SHIPIT_DATA_DIR="+filepath.Join(t.TempDir(), "x")); err == nil || !strings.Contains(out, "nicht leer") {
+	if out, err := skript(t, []string{"zurueck", sich}, "SPEAKEASY_DATABASE_URL="+dbA, "SPEAKEASY_DATA_DIR="+filepath.Join(t.TempDir(), "x")); err == nil || !strings.Contains(out, "nicht leer") {
 		t.Fatalf("nicht leere Datenbank muss abgelehnt werden: err=%v out=%s", err, out)
 	}
 	// Zielverzeichnis nicht leer.
-	if out, err := skript(t, []string{"zurueck", sich}, "SHIPIT_DATABASE_URL="+neueDatenbank(t), "SHIPIT_DATA_DIR="+dirA); err == nil || !strings.Contains(out, "nicht leer") {
+	if out, err := skript(t, []string{"zurueck", sich}, "SPEAKEASY_DATABASE_URL="+neueDatenbank(t), "SPEAKEASY_DATA_DIR="+dirA); err == nil || !strings.Contains(out, "nicht leer") {
 		t.Fatalf("nicht leeres Verzeichnis muss abgelehnt werden: err=%v out=%s", err, out)
 	}
 	// Beschädigte Sicherung: ein Byte angehängt. Das Ziel muss danach unberührt sein.
@@ -339,7 +339,7 @@ func TestT13_WiederherstellungSchuetztVorUeberschreiben(t *testing.T) {
 	f.Close()
 	dbC := neueDatenbank(t)
 	dirC := filepath.Join(t.TempDir(), "c")
-	if out, err := skript(t, []string{"zurueck", kaputt}, "SHIPIT_DATABASE_URL="+dbC, "SHIPIT_DATA_DIR="+dirC); err == nil || !strings.Contains(out, "beschädigt") {
+	if out, err := skript(t, []string{"zurueck", kaputt}, "SPEAKEASY_DATABASE_URL="+dbC, "SPEAKEASY_DATA_DIR="+dirC); err == nil || !strings.Contains(out, "beschädigt") {
 		t.Fatalf("beschädigte Sicherung muss erkannt werden: err=%v out=%s", err, out)
 	}
 	if n := tabellenZahl(t, dbC); n != 0 {
@@ -356,14 +356,14 @@ func TestT13_AufbewahrungUndFehlendeEinstellung(t *testing.T) {
 	dbA := neueDatenbank(t)
 	ziel := t.TempDir()
 	// Ohne Pflichtwerte bricht das Skript klar ab.
-	if out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL=", "SHIPIT_DATA_DIR="+dirA); err == nil || !strings.Contains(out, "SHIPIT_DATABASE_URL") {
+	if out, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL=", "SPEAKEASY_DATA_DIR="+dirA); err == nil || !strings.Contains(out, "SPEAKEASY_DATABASE_URL") {
 		t.Fatalf("fehlende Datenbank muss gemeldet werden: err=%v out=%s", err, out)
 	}
-	if out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+dbA, "SHIPIT_DATA_DIR="); err == nil || !strings.Contains(out, "SHIPIT_DATA_DIR") {
+	if out, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+dbA, "SPEAKEASY_DATA_DIR="); err == nil || !strings.Contains(out, "SPEAKEASY_DATA_DIR") {
 		t.Fatalf("fehlendes Verzeichnis muss gemeldet werden: err=%v out=%s", err, out)
 	}
 	// Die Datenbank hat noch keine Tabellen (kein Server lief): Die Sicherung scheitert, und es bleibt keine halbe Sicherung liegen.
-	if _, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+dbA, "SHIPIT_DATA_DIR="+dirA); err == nil {
+	if _, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+dbA, "SPEAKEASY_DATA_DIR="+dirA); err == nil {
 		t.Fatal("ohne Tabelle events muss die Sicherung scheitern")
 	}
 	// Die leere Sperrdatei .sperre bleibt absichtlich liegen; sie ist keine Sicherung.
@@ -406,7 +406,7 @@ func TestT13_GleichzeitigeSicherungenKommenSichNichtInDieQuere(t *testing.T) {
 	fehler := make(chan string, n)
 	for i := 0; i < n; i++ {
 		go func() {
-			out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+db, "SHIPIT_DATA_DIR="+dir, "SHIPIT_BACKUP_KEEP=50")
+			out, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+db, "SPEAKEASY_DATA_DIR="+dir, "SPEAKEASY_BACKUP_KEEP=50")
 			if err != nil {
 				fehler <- fmt.Sprintf("%v: %s", err, out)
 				return
@@ -490,7 +490,7 @@ func TestT13_PasswortStehtNichtInDenArgumenten(t *testing.T) {
 	dir := t.TempDir()
 	ziel := t.TempDir()
 	cmd := exec.Command("sh", skriptPfad(t), "sichern", ziel)
-	cmd.Env = append(umgebung(), "SHIPIT_DATABASE_URL="+mitPasswort, "SHIPIT_DATA_DIR="+dir, "PGBIN="+hue)
+	cmd.Env = append(umgebung(), "SPEAKEASY_DATABASE_URL="+mitPasswort, "SPEAKEASY_DATA_DIR="+dir, "PGBIN="+hue)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("sichern: %v\n%s", err, out)
 	}
@@ -502,7 +502,7 @@ func TestT13_PasswortStehtNichtInDenArgumenten(t *testing.T) {
 	u2, _ := url.Parse(neueDatenbank(t))
 	u2.User = url.UserPassword(u2.User.Username(), geheim)
 	cmd = exec.Command("sh", skriptPfad(t), "zurueck", filepath.Join(ziel, s[0]))
-	cmd.Env = append(umgebung(), "SHIPIT_DATABASE_URL="+u2.String(), "SHIPIT_DATA_DIR="+filepath.Join(t.TempDir(), "neu"), "PGBIN="+hue)
+	cmd.Env = append(umgebung(), "SPEAKEASY_DATABASE_URL="+u2.String(), "SPEAKEASY_DATA_DIR="+filepath.Join(t.TempDir(), "neu"), "PGBIN="+hue)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("zurueck: %v\n%s", err, out)
 	}
@@ -530,7 +530,7 @@ func TestT13_WiederherstellungLehntFremdeSchemataAb(t *testing.T) {
 	quelle := einfacheDatenbank(t)
 	dir := t.TempDir()
 	ziel := t.TempDir()
-	out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+quelle, "SHIPIT_DATA_DIR="+dir)
+	out, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+quelle, "SPEAKEASY_DATA_DIR="+dir)
 	if err != nil {
 		t.Fatalf("sichern: %v\n%s", err, out)
 	}
@@ -553,7 +553,7 @@ func TestT13_WiederherstellungLehntFremdeSchemataAb(t *testing.T) {
 		pool.Close()
 		cancel()
 		neu := filepath.Join(t.TempDir(), "n")
-		o, err := skript(t, []string{"zurueck", sich}, "SHIPIT_DATABASE_URL="+db, "SHIPIT_DATA_DIR="+neu)
+		o, err := skript(t, []string{"zurueck", sich}, "SPEAKEASY_DATABASE_URL="+db, "SPEAKEASY_DATA_DIR="+neu)
 		if err == nil || !strings.Contains(o, "nicht leer") {
 			t.Errorf("%s: muss abgelehnt werden: err=%v out=%s", name, err, o)
 		}
@@ -587,7 +587,7 @@ func TestT13_AufbewahrungLoeschtNurEigeneSicherungen(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(ziel, "sicherung-20250101-000003"), 0o700) // passt im Namen, hat aber keine Prüfsummen
 	var letzte string
 	for i := 0; i < 3; i++ {
-		out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+db, "SHIPIT_DATA_DIR="+dir, "SHIPIT_BACKUP_KEEP=2")
+		out, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+db, "SPEAKEASY_DATA_DIR="+dir, "SPEAKEASY_BACKUP_KEEP=2")
 		if err != nil {
 			t.Fatalf("sichern: %v\n%s", err, out)
 		}
@@ -627,7 +627,7 @@ func TestT13_RestNachHartemAbbruchWirdBeimNaechstenLaufEntfernt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rest, "datenbank.dump"), []byte("halb"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+db, "SHIPIT_DATA_DIR="+dir); err != nil {
+	if out, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+db, "SPEAKEASY_DATA_DIR="+dir); err != nil {
 		t.Fatalf("sichern: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(rest); err == nil {
@@ -657,7 +657,7 @@ func TestT13_TermAbbruchRaeumtAufUndBeendetMitFehler(t *testing.T) {
 	}
 	ziel := t.TempDir()
 	cmd := exec.Command("sh", skriptPfad(t), "sichern", ziel)
-	cmd.Env = append(umgebung(), "SHIPIT_DATABASE_URL="+einfacheDatenbank(t), "SHIPIT_DATA_DIR="+t.TempDir(), "PGBIN="+hue)
+	cmd.Env = append(umgebung(), "SPEAKEASY_DATABASE_URL="+einfacheDatenbank(t), "SPEAKEASY_DATA_DIR="+t.TempDir(), "PGBIN="+hue)
 	// Eigene Prozessgruppe: systemd schickt das Signal an die ganze Gruppe (KillMode=control-group), nicht nur an das
 	// Skript. Ein `sh` schiebt ein Signal auf, solange sein Kindprogramm läuft; erst wenn das endet, läuft die Falle.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -699,7 +699,7 @@ func TestT13_VergleichsstandIstGeschuetzt(t *testing.T) {
 	pgProgramme(t)
 	db := einfacheDatenbank(t)
 	ziel := t.TempDir()
-	out, err := skript(t, []string{"sichern", ziel}, "SHIPIT_DATABASE_URL="+db, "SHIPIT_DATA_DIR="+t.TempDir())
+	out, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+db, "SPEAKEASY_DATA_DIR="+t.TempDir())
 	if err != nil {
 		t.Fatalf("sichern: %v\n%s", err, out)
 	}
@@ -714,7 +714,7 @@ func TestT13_VergleichsstandIstGeschuetzt(t *testing.T) {
 	}
 	_, _ = f.WriteString("gefälscht\n")
 	f.Close()
-	o, err := skript(t, []string{"zurueck", sich}, "SHIPIT_DATABASE_URL="+neueDatenbank(t), "SHIPIT_DATA_DIR="+filepath.Join(t.TempDir(), "x"))
+	o, err := skript(t, []string{"zurueck", sich}, "SPEAKEASY_DATABASE_URL="+neueDatenbank(t), "SPEAKEASY_DATA_DIR="+filepath.Join(t.TempDir(), "x"))
 	if err == nil || !strings.Contains(o, "beschädigt") {
 		t.Fatalf("veränderter Vergleichsstand muss erkannt werden: err=%v out=%s", err, o)
 	}
@@ -745,7 +745,7 @@ func TestT13_TarWiederholtBeiGeaenderterDatei(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "datei"), []byte("x"), 0o600)
 	ziel := t.TempDir()
 	cmd := exec.Command("sh", skriptPfad(t), "sichern", ziel)
-	cmd.Env = append(umgebung(), "SHIPIT_DATABASE_URL="+einfacheDatenbank(t), "SHIPIT_DATA_DIR="+dir, "PGBIN="+echt,
+	cmd.Env = append(umgebung(), "SPEAKEASY_DATABASE_URL="+einfacheDatenbank(t), "SPEAKEASY_DATA_DIR="+dir, "PGBIN="+echt,
 		"PATH="+hue+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -46,7 +46,7 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
     session.current = null;
     // Die Audioelemente des Gesprächs entfernen und freigeben: Sonst bliebe nach dem Auflegen ein Element mit
     // totem Strom im Dokument (das „emptied“-Ereignis kommt dafür nicht zuverlässig).
-    document.querySelectorAll<HTMLAudioElement>("audio[data-shipit-call]").forEach((el) => {
+    document.querySelectorAll<HTMLAudioElement>("audio[data-speakeasy-call]").forEach((el) => {
       el.srcObject = null;
       el.remove();
     });
@@ -79,7 +79,7 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
               const el = document.createElement("audio");
               el.autoplay = true;
               el.srcObject = stream;
-              el.dataset.shipitCall = call.call_id;
+              el.dataset.speakeasyCall = call.call_id;
               document.body.appendChild(el);
               el.addEventListener("emptied", () => el.remove());
             },

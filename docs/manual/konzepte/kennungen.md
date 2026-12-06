@@ -30,7 +30,7 @@ Das System ist von Anfang an für **mehrere unabhängige Server** gebaut. Wenn s
 **Name und Adresse sind getrennt:**
 
 - Der **Servername** ist die Identität. Er steht in Kennungen und ist nach dem ersten Start fest ([Server betreiben](../server/betrieb.md#der-servername-ist-fest)).
-- Die **öffentliche Adresse** ist, wo Clients den Server erreichen. Sie darf sich ändern. Wer `SHIPIT_PUBLIC_BASE_URL` nicht setzt, braucht gar keine: Es gilt die Adresse, unter der der Browser den Server aufruft ([ADR 0007](../../adr/0007-adresse-aus-der-anfrage.md)).
+- Die **öffentliche Adresse** ist, wo Clients den Server erreichen. Sie darf sich ändern. Wer `SPEAKEASY_PUBLIC_BASE_URL` nicht setzt, braucht gar keine: Es gilt die Adresse, unter der der Browser den Server aufruft ([ADR 0007](../../adr/0007-adresse-aus-der-anfrage.md)).
 
 ## Keine festen Adressen
 
@@ -42,7 +42,7 @@ Diese Wörter bedeuten im ganzen Handbuch immer dasselbe.
 
 | Begriff | Bedeutung |
 |---|---|
-| **Server** | Eine Installation von `shipitd` mit eigener Datenbank und eigenem Servernamen |
+| **Server** | Eine Installation von `speakeasyd` mit eigener Datenbank und eigenem Servernamen |
 | **Community** | Eine Gruppe von Mitgliedern auf einem Server, mit Kanälen und Rollen |
 | **Kanal** | Ein dauerhafter Text- oder Sprachraum innerhalb einer Community |
 | **Thread** | Eine Unterhaltung zu einer Nachricht, getrennt vom Hauptkanal (z. B. eine Supportfrage) |

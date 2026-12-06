@@ -13,8 +13,8 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// engineConfig steuert den Aufbau der engine (siehe internal/config: SHIPIT_MEDIA_PORT,
-// SHIPIT_MEDIA_PUBLIC_IPS, SHIPIT_MEDIA_ALLOW_LOOPBACK).
+// engineConfig steuert den Aufbau der engine (siehe internal/config: SPEAKEASY_MEDIA_PORT,
+// SPEAKEASY_MEDIA_PUBLIC_IPS, SPEAKEASY_MEDIA_ALLOW_LOOPBACK).
 type engineConfig struct {
 	// Port gilt gleichzeitig für den UDP- und den TCP-ICE-Mux (Plan 7.2 E2 Schritt 4: ein Port muss reichen,
 	// damit eine Firewall nur eine Regel braucht).
@@ -39,7 +39,7 @@ type engine struct {
 }
 
 // newEngine bindet UDP- und TCP-Socket auf demselben Port. Ein belegter Port ist ein klarer Startfehler
-// (Aufgabenstellung H): Der Aufrufer (cmd/shipitd) bricht den Start ab.
+// (Aufgabenstellung H): Der Aufrufer (cmd/speakeasyd) bricht den Start ab.
 func newEngine(cfg engineConfig) (*engine, error) {
 	// Port 0 (nur Tests) heißt: freien Port suchen, der für UDP UND TCP frei ist. Bei einem festen Port gibt
 	// es genau einen Versuch: Ein belegter Port ist dann ein Fehler.

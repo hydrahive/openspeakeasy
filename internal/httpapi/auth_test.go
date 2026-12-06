@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/blobs"
-	"shipit-connect/internal/config"
-	"shipit-connect/internal/db"
-	"shipit-connect/internal/db/dbtest"
-	"shipit-connect/internal/password"
-	"shipit-connect/internal/rooms"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/blobs"
+	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/db"
+	"openspeakeasy/internal/db/dbtest"
+	"openspeakeasy/internal/password"
+	"openspeakeasy/internal/rooms"
 )
 
 const (
@@ -79,7 +79,7 @@ func (r resp) errCode() string {
 
 func (r resp) cookie() *http.Cookie {
 	for _, c := range r.Result().Cookies() {
-		if strings.Contains(c.Name, "shipit_session") {
+		if strings.Contains(c.Name, "speakeasy_session") {
 			return c
 		}
 	}
@@ -203,7 +203,7 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"DELETE /api/v1/attachments/{id}": false,
 	}
 	oeffentlich := map[string]bool{
-		"GET /healthz": true, "GET /config": true, "GET /.well-known/shipit/server": true,
+		"GET /healthz": true, "GET /config": true, "GET /.well-known/openspeakeasy/server": true,
 		"POST /api/v1/register": true, "POST /api/v1/login": true,
 		// Ohne Sitzung, aber nicht offen: Der Zugang ist der signierte, kurzlebige Link (ADR 0009). Ohne gültigen
 		// Link liefert die Route 403; TestFilesNeedValidLink prüft das.

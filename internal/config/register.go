@@ -24,59 +24,59 @@ type Field struct {
 // danach `make docs` ausführen (aktualisiert Handbuch und .env.example).
 var Fields = []Field{
 	{
-		Env:      "SHIPIT_SERVER_NAME",
+		Env:      "SPEAKEASY_SERVER_NAME",
 		Required: true,
 		Example:  "chat.example.org",
 		Summary:  "Logische Identität dieses Servers.",
 		Details: "Steckt in jeder Kennung (`@anna:chat.example.org`). Wird beim ersten Start in `identity.json` im " +
 			"Datenverzeichnis festgeschrieben und danach nur noch verglichen: Eine spätere Änderung verhindert den Start. " +
 			"Erlaubt: kleingeschriebener Hostname mit mindestens zwei Teilen, optional mit Port. Keine IP-Adresse, kein Schema, kein Pfad. " +
-			"Der Name muss nicht mit der erreichbaren Adresse übereinstimmen (siehe `SHIPIT_PUBLIC_BASE_URL`).",
+			"Der Name muss nicht mit der erreichbaren Adresse übereinstimmen (siehe `SPEAKEASY_PUBLIC_BASE_URL`).",
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_PUBLIC_BASE_URL",
+		Env:     "SPEAKEASY_PUBLIC_BASE_URL",
 		Default: "",
 		Example: "https://chat.example.org",
 		Summary: "Feste Adresse, unter der Clients diesen Server erreichen (optional).",
 		Details: "**Leer lassen**, wenn der Server unter wechselnden Adressen erreichbar sein soll (Heimnetz, IP-Adresse, mehrere Namen): " +
 			"Dann gilt die Adresse, unter der der Browser den Server aufgerufen hat (`Host` der Anfrage), und das Schema ergibt sich aus der " +
-			"Verbindung (hinter einem Proxy aus `X-Forwarded-Proto`, wenn `SHIPIT_TRUSTED_PROXY_HEADER` gesetzt ist). Die Prüfung gegen fremde Webseiten " +
+			"Verbindung (hinter einem Proxy aus `X-Forwarded-Proto`, wenn `SPEAKEASY_TRUSTED_PROXY_HEADER` gesetzt ist). Die Prüfung gegen fremde Webseiten " +
 			"bleibt: `Origin` muss zu dieser Adresse passen. **Setzen** für einen öffentlichen Server mit fester Domain: Dann ist nur genau diese " +
-			"Adresse erlaubt, und Einladungslinks auf der Kommandozeile (`shipitd invite`) tragen sie. Nur Schema, Host und optional Port, ohne Pfad. " +
-			"Muss `https` sein, außer `SHIPIT_ALLOW_INSECURE_HTTP=true` ist gesetzt. Darf sich ändern (anders als der Servername).",
+			"Adresse erlaubt, und Einladungslinks auf der Kommandozeile (`speakeasyd invite`) tragen sie. Nur Schema, Host und optional Port, ohne Pfad. " +
+			"Muss `https` sein, außer `SPEAKEASY_ALLOW_INSECURE_HTTP=true` ist gesetzt. Darf sich ändern (anders als der Servername).",
 		Since: "M1",
 	},
 	{
-		Env:      "SHIPIT_DATA_DIR",
+		Env:      "SPEAKEASY_DATA_DIR",
 		Required: true,
-		Example:  "/var/lib/shipit-connect",
+		Example:  "/var/lib/speakeasy",
 		Summary:  "Verzeichnis für alle Daten des Servers (Identität, später Anhänge).",
 		Details: "Wird beim ersten Start angelegt (Rechte 0700). Gehört in die Datensicherung. " +
 			"Ein Pflichtwert, damit niemals unbemerkt in ein flüchtiges Verzeichnis geschrieben wird.",
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_DATABASE_URL",
+		Env:     "SPEAKEASY_DATABASE_URL",
 		Secret:  true,
 		Default: "",
-		Example: "postgres://shipit:CHANGE-ME@db.example.org/shipit",
-		Summary: "Adresse der PostgreSQL-Datenbank (enthält das Datenbankpasswort). Leer: `shipitd` betreibt eine eigene PostgreSQL-Instanz.",
+		Example: "postgres://speakeasy:CHANGE-ME@db.example.org/speakeasy",
+		Summary: "Adresse der PostgreSQL-Datenbank (enthält das Datenbankpasswort). Leer: `speakeasyd` betreibt eine eigene PostgreSQL-Instanz.",
 		Details: "Üblicher Aufbau: `postgres://<benutzer>:<passwort>@<host>/<datenbank>`. Der Server legt beim Start fehlende Tabellen an und " +
 			"führt neue Schema-Änderungen selbst aus (Migrationen). Die Adresse enthält ein Geheimnis: Sie steht nur in deiner `.env`, " +
 			"wird nie ausgegeben oder protokolliert und gehört nicht in Git. Die Datenbank gehört in die Datensicherung. " +
 			"Eine Datenbank gehört genau zu einem Servernamen: Wird sie unter einem anderen Namen betrieben, startet der Server nicht. " +
-			"**Leer lassen** (ADR 0011, Scheibe 1): Dann richtet `shipitd` eine eigene PostgreSQL-Instanz in `<SHIPIT_DATA_DIR>/pg/data` " +
+			"**Leer lassen** (ADR 0011, Scheibe 1): Dann richtet `speakeasyd` eine eigene PostgreSQL-Instanz in `<SPEAKEASY_DATA_DIR>/pg/data` " +
 			"ein und betreibt sie (nur über einen Unix-Socket, ohne Passwort, ohne Netzwerkport). Voraussetzung dafür sind vorhandene " +
-			"PostgreSQL-Programme (siehe `SHIPIT_PGBIN`); fehlen sie, nennt der Server, was zu tun ist.",
+			"PostgreSQL-Programme (siehe `SPEAKEASY_PGBIN`); fehlen sie, nennt der Server, was zu tun ist.",
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_PGBIN",
+		Env:     "SPEAKEASY_PGBIN",
 		Default: "",
 		Example: "/usr/lib/postgresql/18/bin",
 		Summary: "Ordner mit den PostgreSQL-Programmen (initdb, pg_ctl, postgres, psql, createdb) für die eigene Datenbank (ADR 0011).",
-		Details: "Nur wirksam, wenn `SHIPIT_DATABASE_URL` leer ist. Leer (Standard): Der Server sucht zuerst neben seiner eigenen " +
+		Details: "Nur wirksam, wenn `SPEAKEASY_DATABASE_URL` leer ist. Leer (Standard): Der Server sucht zuerst neben seiner eigenen " +
 			"Programmdatei (Ordner `pgsql/bin`, so bringt das Linux-Archiv PostgreSQL mit), danach `/usr/lib/postgresql/*/bin` " +
 			"(höchste gefundene Version). Setze diese Einstellung nur, wenn PostgreSQL an einem anderen Ort liegt (zum Beispiel " +
 			"über die Paketverwaltung installiert, aber unter einem abweichenden Pfad). Ohne auffindbare Programme startet der " +
@@ -84,7 +84,7 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_SESSION_DAYS",
+		Env:     "SPEAKEASY_SESSION_DAYS",
 		Default: "30",
 		Example: "30",
 		Summary: "Wie lange eine Anmeldung auf einem Gerät gültig bleibt, in Tagen (1 bis 365).",
@@ -93,7 +93,7 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_TRUSTED_PROXY_HEADER",
+		Env:     "SPEAKEASY_TRUSTED_PROXY_HEADER",
 		Default: "",
 		Example: "X-Forwarded-For",
 		Summary: "Kopfzeile, aus der die Adresse des Besuchers gelesen wird, wenn ein Reverse-Proxy davor steht.",
@@ -102,15 +102,15 @@ var Fields = []Field{
 			"(bei Caddy `X-Forwarded-For`). **Nur setzen, wenn ausschließlich der Proxy den Server erreichen kann**, sonst kann jeder " +
 			"die Zeile fälschen und die Sperre umgehen. Es wird der letzte Eintrag der Zeile verwendet (der vom Proxy angefügte). " +
 			"**Zusätzlich glaubt der Server die Kopfzeile nur, wenn die Verbindung von einem vertrauenswürdigen Proxy kommt** " +
-			"(siehe `SHIPIT_TRUSTED_PROXIES`): Wer den Server direkt erreicht, kann die Zeile nicht mehr fälschen.",
+			"(siehe `SPEAKEASY_TRUSTED_PROXIES`): Wer den Server direkt erreicht, kann die Zeile nicht mehr fälschen.",
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_TRUSTED_PROXIES",
+		Env:     "SPEAKEASY_TRUSTED_PROXIES",
 		Default: "",
 		Example: "<adresse-oder-bereich-deines-proxys>",
 		Summary: "Adressen oder Bereiche der Reverse-Proxys, deren Kopfzeilen der Server glaubt (optional, kommagetrennt).",
-		Details: "Gilt nur zusammen mit `SHIPIT_TRUSTED_PROXY_HEADER`. Der Server liest `X-Forwarded-For` (Adresse des Besuchers) und " +
+		Details: "Gilt nur zusammen mit `SPEAKEASY_TRUSTED_PROXY_HEADER`. Der Server liest `X-Forwarded-For` (Adresse des Besuchers) und " +
 			"`X-Forwarded-Proto` (https oder http) nur, wenn die **Verbindung selbst** von einer der hier genannten Adressen kommt. " +
 			"Eine Verbindung von jeder anderen Adresse bekommt keinen Glauben: Dort zählt die Adresse der Verbindung, und " +
 			"`X-Forwarded-Proto` wird ignoriert. **Leer (Standard): nur Verbindungen von der eigenen Maschine** (Loopback, also ein Proxy " +
@@ -120,7 +120,7 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_LISTEN",
+		Env:     "SPEAKEASY_LISTEN",
 		Default: ":8080",
 		Example: ":8080",
 		Summary: "Lokale Adresse und Port, auf dem der Server lauscht.",
@@ -130,7 +130,7 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_ALLOW_INSECURE_HTTP",
+		Env:     "SPEAKEASY_ALLOW_INSECURE_HTTP",
 		Default: "false",
 		Example: "false",
 		Summary: "Erlaubt eine `http://`-Adresse als öffentliche Adresse (nur für lokale Entwicklung).",
@@ -139,7 +139,7 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_LOG_LEVEL",
+		Env:     "SPEAKEASY_LOG_LEVEL",
 		Default: "info",
 		Example: "info",
 		Summary: "Ausführlichkeit der Protokolle: `debug`, `info`, `warn` oder `error`.",
@@ -147,7 +147,7 @@ var Fields = []Field{
 		Since:   "M1",
 	},
 	{
-		Env:     "SHIPIT_MEDIA_PORT",
+		Env:     "SPEAKEASY_MEDIA_PORT",
 		Default: "7881",
 		Example: "7881",
 		Summary: "Port des Medienservers (SFU, ADR 0010): gilt gleichzeitig für UDP und TCP.",
@@ -157,7 +157,7 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_MEDIA_PUBLIC_IPS",
+		Env:     "SPEAKEASY_MEDIA_PUBLIC_IPS",
 		Default: "",
 		Example: "<öffentliche-IP-deines-Servers>",
 		Summary: "Öffentliche Adresse(n) des Medienservers, kommagetrennt (optional).",
@@ -167,7 +167,7 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_MEDIA_ALLOW_LOOPBACK",
+		Env:     "SPEAKEASY_MEDIA_ALLOW_LOOPBACK",
 		Default: "false",
 		Example: "false",
 		Summary: "Erlaubt Loopback-Adressen (die Adresse des eigenen Rechners) als ICE-Kandidaten des Medienservers.",
@@ -176,62 +176,62 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_RATE_MESSAGES_PER_SEC",
+		Env:     "SPEAKEASY_RATE_MESSAGES_PER_SEC",
 		Default: "5",
 		Example: "5",
 		Summary: "Drosselung für Nachrichten je Konto: erlaubte Rate in Nachrichten je Sekunde (Token-Bucket, Prüfbericht M1).",
 		Details: "Nur im Arbeitsspeicher, nicht persistiert; ein Neustart setzt die Zähler zurück. Gilt je Konto, nicht je " +
 			"Adresse (mehrere Konten können sich eine Adresse teilen). Wird die Rate überschritten, antwortet die " +
 			"HTTP-Schnittstelle mit 429 und `Retry-After`, der Echtzeit-Kanal mit dem Fehlercode `rate_limited`. Der " +
-			"Puffer (`SHIPIT_RATE_MESSAGES_BURST`) lässt kurze Bursts zu (schnelles Tippen mehrerer Nachrichten); erst " +
+			"Puffer (`SPEAKEASY_RATE_MESSAGES_BURST`) lässt kurze Bursts zu (schnelles Tippen mehrerer Nachrichten); erst " +
 			"dauerhaftes Überschreiten der Rate wird gebremst.",
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_RATE_MESSAGES_BURST",
+		Env:     "SPEAKEASY_RATE_MESSAGES_BURST",
 		Default: "20",
 		Example: "20",
 		Summary: "Drosselung für Nachrichten je Konto: Puffergröße (wie viele Nachrichten auf einen Schlag erlaubt sind).",
-		Details: "Siehe `SHIPIT_RATE_MESSAGES_PER_SEC`.",
+		Details: "Siehe `SPEAKEASY_RATE_MESSAGES_PER_SEC`.",
 		Since:   "M1",
 	},
 	{
-		Env:     "SHIPIT_RATE_CALLS_PER_SEC",
+		Env:     "SPEAKEASY_RATE_CALLS_PER_SEC",
 		Default: "0.3333333333333333",
 		Example: "0.3333333333333333",
 		Summary: "Drosselung für Anrufe (call_start) je Konto: erlaubte Rate in Anrufversuchen je Sekunde.",
 		Details: "Standard entspricht einem Anrufversuch alle 3 Sekunden. Bremst wiederholtes Anklingeln (Dauerklingeln " +
-			"eines fremden Kontos). Siehe `SHIPIT_RATE_MESSAGES_PER_SEC` für die Funktionsweise.",
+			"eines fremden Kontos). Siehe `SPEAKEASY_RATE_MESSAGES_PER_SEC` für die Funktionsweise.",
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_RATE_CALLS_BURST",
+		Env:     "SPEAKEASY_RATE_CALLS_BURST",
 		Default: "3",
 		Example: "3",
 		Summary: "Drosselung für Anrufe je Konto: Puffergröße.",
-		Details: "Siehe `SHIPIT_RATE_CALLS_PER_SEC`.",
+		Details: "Siehe `SPEAKEASY_RATE_CALLS_PER_SEC`.",
 		Since:   "M1",
 	},
 	{
-		Env:     "SHIPIT_RATE_UPLOADS_PER_SEC",
+		Env:     "SPEAKEASY_RATE_UPLOADS_PER_SEC",
 		Default: "2",
 		Example: "2",
 		Summary: "Drosselung für Uploads je Konto: erlaubte Rate in Uploads je Sekunde.",
-		Details: "Siehe `SHIPIT_RATE_MESSAGES_PER_SEC` für die Funktionsweise. Ergänzt, nicht ersetzt, die Grenze von " +
+		Details: "Siehe `SPEAKEASY_RATE_MESSAGES_PER_SEC` für die Funktionsweise. Ergänzt, nicht ersetzt, die Grenze von " +
 			"20 gleichzeitig ungesendeten Uploads je Konto (`MaxPendingUploads`) und das Tageskontingent " +
-			"(`SHIPIT_ATTACH_QUOTA_MB`).",
+			"(`SPEAKEASY_ATTACH_QUOTA_MB`).",
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_RATE_UPLOADS_BURST",
+		Env:     "SPEAKEASY_RATE_UPLOADS_BURST",
 		Default: "10",
 		Example: "10",
 		Summary: "Drosselung für Uploads je Konto: Puffergröße.",
-		Details: "Siehe `SHIPIT_RATE_UPLOADS_PER_SEC`.",
+		Details: "Siehe `SPEAKEASY_RATE_UPLOADS_PER_SEC`.",
 		Since:   "M1",
 	},
 	{
-		Env:     "SHIPIT_ATTACH_QUOTA_MB",
+		Env:     "SPEAKEASY_ATTACH_QUOTA_MB",
 		Default: "500",
 		Example: "500",
 		Summary: "Tageskontingent für Anhänge je Konto in MiB (Prüfbericht M2).",
@@ -242,11 +242,11 @@ var Fields = []Field{
 		Since: "M1",
 	},
 	{
-		Env:     "SHIPIT_ATTACH_MIN_FREE_MB",
+		Env:     "SPEAKEASY_ATTACH_MIN_FREE_MB",
 		Default: "1024",
 		Example: "1024",
 		Summary: "Mindest-Freispeicher im Datenverzeichnis in MiB, unterhalb dessen Uploads abgelehnt werden (Prüfbericht M2).",
-		Details: "Vor jedem Upload prüft der Server den freien Speicher im Anhangs-Verzeichnis (`SHIPIT_DATA_DIR`). " +
+		Details: "Vor jedem Upload prüft der Server den freien Speicher im Anhangs-Verzeichnis (`SPEAKEASY_DATA_DIR`). " +
 			"Ist weniger als dieser Wert frei, antwortet der Server mit 507 (Insufficient Storage), unabhängig vom " +
 			"Kontingent des Kontos: Das schützt die Platte selbst, wenn viele Konten gemeinsam nah an ihr Kontingent " +
 			"kommen oder andere Daten des Servers (Datenbank, Protokolle) Platz brauchen.",

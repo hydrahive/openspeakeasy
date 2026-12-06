@@ -13,7 +13,7 @@ Datum: 2026-12-06
 
 ## Ausrichtung (vom Auftraggeber, 2026-12-06)
 
-shipit-connect ist **kein einzelner Messenger für eine Community**, sondern ein **Projekt, das mehrere Teams auf eigenen Servern installieren**. Jeder Server ist ein **Knoten**. Ein Knoten wird benutzt
+OpenSpeakeasy ist **kein einzelner Messenger für eine Community**, sondern ein **Projekt, das mehrere Teams auf eigenen Servern installieren**. Jeder Server ist ein **Knoten**. Ein Knoten wird benutzt
 
 - von Menschen mit dem **Client** (Desktop, später mobil) und im **Web**,
 - von **Agenten** (KI-Programmen und anderer Automatisierung) über eine **API** und über **MCP** (Model Context Protocol).
@@ -77,7 +77,7 @@ Die Knoten sollen untereinander eine Art **Telefonbuch** austauschen. Ob zentral
 
 ## MCP (Entwurf)
 
-- Ein **MCP-Server als Teil von `shipitd`** (kein zweites Programm), der dieselben Funktionen wie die API anbietet: Räume auflisten, Verlauf lesen, Nachricht senden, Anhang laden, Benutzer suchen.
+- Ein **MCP-Server als Teil von `speakeasyd`** (kein zweites Programm), der dieselben Funktionen wie die API anbietet: Räume auflisten, Verlauf lesen, Nachricht senden, Anhang laden, Benutzer suchen.
 - Anmeldung über denselben Agenten-Schlüssel.
 - **Nicht geprüft:** Welche MCP-Version und welcher Transport (Streamable HTTP oder Standard-Ein/Ausgabe) der Zielprogramme der Teams entspricht. Der Stand der MCP-Spezifikation ist mir **nicht aus dem Repo belegbar** und ändert sich schnell. **Vor dem Bau** ist die aktuelle Spezifikation zu lesen. Auf diesem Rechner kann ich sie nicht laden (kein Netz), das müsste jemand mit Netz tun oder mir den Text geben.
 - Ob MCP eine **eigene Abhängigkeit** braucht (Go-Bibliothek) oder selbst geschrieben wird, ist **offen**. Das Prinzip des Projekts („Medienserver selbst bauen, keine Softwarepakete als Abhängigkeit, Go-Module zählen nicht dazu") spricht dafür, dass ein Go-Modul erlaubt ist, aber ein neues Modul braucht den Eintrag in `THIRD_PARTY.md` und eine Lizenzprüfung.
@@ -93,7 +93,7 @@ Nutzer einen Server **findet**, bevor er sich dort anmeldet.
 
 - Jeder Server veröffentlicht freiwillig ein **signiertes Selbstzeugnis**: Name, Adresse, Beschreibung,
   Beitrittsart, Version, öffentlicher Schlüssel. Nie Nutzer- oder Raumlisten. Voreinstellung: nicht veröffentlicht.
-  Der Server liefert Name, Adresse und Schlüssel schon (`/.well-known/shipit/server`), **ungesichert**; die
+  Der Server liefert Name, Adresse und Schlüssel schon (`/.well-known/openspeakeasy/server`), **ungesichert**; die
   Signatur des Dokuments ist die einzige Vorarbeit.
 - **Serverlisten** sind einfache Dateien unter einer Adresse, die jeder hosten kann (wie `server.met` bei eMule).
   Der Client kann **mehrere Listen abonnieren**. Es gibt **keine** Liste im Programm (Adressregel).

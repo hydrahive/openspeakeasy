@@ -16,8 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"shipit-connect/internal/config"
-	"shipit-connect/internal/httpapi"
+	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/httpapi"
 )
 
 const kopf = `<!-- ERZEUGT von tools/gen-config-docs. NICHT von Hand ändern: Änderungen gehen verloren und fallen in der Prüfung auf. -->
@@ -69,10 +69,10 @@ func konfigDoc() string {
 	b.WriteString(kopf)
 	b.WriteString("\n# Konfigurationsreferenz\n\n")
 	b.WriteString("Der Server liest seine Einstellungen aus **Umgebungsvariablen** und optional aus einer **Konfigurationsdatei** ")
-	b.WriteString("(`SHIPIT_CONFIG_FILE=/pfad/zur/datei`, Zeilen der Form `NAME=Wert`). Umgebungsvariablen haben Vorrang.\n\n")
+	b.WriteString("(`SPEAKEASY_CONFIG_FILE=/pfad/zur/datei`, Zeilen der Form `NAME=Wert`). Umgebungsvariablen haben Vorrang.\n\n")
 	b.WriteString("Es gibt **keine eingebauten Adressen**: Pflichtwerte haben keinen Standard. Fehlt einer, startet der Server nicht und nennt den Namen. ")
-	b.WriteString("Unbekannte Einstellungen mit dem Präfix `SHIPIT_` werden als Tippfehler gemeldet.\n\n")
-	b.WriteString("Konfiguration prüfen, ohne zu starten: `shipitd -check-config`.\n\n")
+	b.WriteString("Unbekannte Einstellungen mit dem Präfix `SPEAKEASY_` werden als Tippfehler gemeldet.\n\n")
+	b.WriteString("Konfiguration prüfen, ohne zu starten: `speakeasyd -check-config`.\n\n")
 	b.WriteString("| Einstellung | Pflicht | Standard | Seit |\n|---|---|---|---|\n")
 	for _, f := range config.Fields {
 		pf := "nein"

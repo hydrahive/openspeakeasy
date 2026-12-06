@@ -19,10 +19,10 @@ Der Auftraggeber testet die Sprachverbindung aus einem zweiten, getrennten Netz 
 ## Entscheidungen des Auftraggebers (2026-12-06)
 
 1. **Plattform:** zunächst **Linux**. Windows und macOS sind nicht Teil dieses Schritts.
-2. **Datenbank:** **PostgreSQL wird mitgebracht**, „alles, was für den Betrieb nötig ist". PostgreSQL bleibt Pflicht (ADR 0002); neu ist nur, dass der Server sie selbst einrichtet und betreibt, statt dass der Betreiber sie installiert. Eine fremde Datenbank über `SHIPIT_DATABASE_URL` bleibt möglich.
+2. **Datenbank:** **PostgreSQL wird mitgebracht**, „alles, was für den Betrieb nötig ist". PostgreSQL bleibt Pflicht (ADR 0002); neu ist nur, dass der Server sie selbst einrichtet und betreibt, statt dass der Betreiber sie installiert. Eine fremde Datenbank über `SPEAKEASY_DATABASE_URL` bleibt möglich.
 3. **HTTPS:** **beide Fälle** müssen gehen: mit eigener Domain (öffentliches Zertifikat) und im Heimnetz ohne Domain.
 4. **B4** (Proxy-Kopfzeilen nur von vertrauenswürdigen Proxys) ist umgesetzt (Commit 54309ee).
-5. **HTTPS macht `shipitd` selbst** (Frage 1, Antwort A, 15:46): mit Domain ein öffentliches Zertifikat über ACME (`acme/autocert` aus den schon eingebundenen Go-Erweiterungsmodulen), im Heimnetz ein selbst erzeugtes. Caddy entfällt als Voraussetzung; ein vorhandener Reverse-Proxy bleibt möglich.
+5. **HTTPS macht `speakeasyd` selbst** (Frage 1, Antwort A, 15:46): mit Domain ein öffentliches Zertifikat über ACME (`acme/autocert` aus den schon eingebundenen Go-Erweiterungsmodulen), im Heimnetz ein selbst erzeugtes. Caddy entfällt als Voraussetzung; ein vorhandener Reverse-Proxy bleibt möglich.
 6. **PostgreSQL kommt im Archiv mit** (Frage 2, Antwort A, 15:46): in der CI aus den Quellen übersetzt, mit möglichst wenigen Abhängigkeiten. Als Rückfall installiert der Installer PostgreSQL über die Paketverwaltung der Verteilung (zuerst Ubuntu/Debian).
 
 ## Was geprüft ist (am 2026-12-06 auf dem Entwicklungsrechner und im Testcontainer)
@@ -42,8 +42,8 @@ Der Auftraggeber testet die Sprachverbindung aus einem zweiten, getrennten Netz 
 
 Scheiben, jede mit Test, Handbuch und Beleg:
 
-1. **Verwaltete Datenbank:** `shipitd` richtet bei Bedarf ein eigenes PostgreSQL im Datenverzeichnis ein (nur Unix-Socket, kein Passwort), startet und beendet es mit sich und prüft vor dem Start die Version. Testbar auf dem Entwicklungsrechner mit den vorhandenen Programmen (`PGBIN`).
-2. **Einrichtungsassistent im Browser:** Ohne Konfiguration startet `shipitd` im Einrichtungsmodus und lauscht nur auf der eigenen Maschine. Der Assistent fragt Servername und Erreichbarkeit ab, legt die Datenbank an, erzeugt den ersten Besitzer und zeigt den ersten Einladungslink. Browser-Test mit echtem Chromium.
+1. **Verwaltete Datenbank:** `speakeasyd` richtet bei Bedarf ein eigenes PostgreSQL im Datenverzeichnis ein (nur Unix-Socket, kein Passwort), startet und beendet es mit sich und prüft vor dem Start die Version. Testbar auf dem Entwicklungsrechner mit den vorhandenen Programmen (`PGBIN`).
+2. **Einrichtungsassistent im Browser:** Ohne Konfiguration startet `speakeasyd` im Einrichtungsmodus und lauscht nur auf der eigenen Maschine. Der Assistent fragt Servername und Erreichbarkeit ab, legt die Datenbank an, erzeugt den ersten Besitzer und zeigt den ersten Einladungslink. Browser-Test mit echtem Chromium.
 3. **HTTPS im Server:** ACME für Domains (Ports 80/443 direkt am Server), selbst erzeugtes Zertifikat im Heimnetz, Betrieb hinter einem Proxy weiter möglich.
 4. **Archiv für Linux** mit Dienstanlage (systemd) und dem Datenbankserver. Das Archiv wird in der CI gebaut und dort geprüft.
 5. **Erreichbarkeitsprüfung:** Der Assistent sagt klar, was fehlt (Ports, Zertifikat, Medienport).
@@ -52,7 +52,7 @@ Grenzen, die schon feststehen: Ein **Hauptversionswechsel** des mitgelieferten P
 
 ## Entschiedene Fragen
 
-- **Frage 1, wer macht HTTPS?** Antwort A: `shipitd` selbst. Begründung: ein Programm weniger für Fremde; Caddy aus
+- **Frage 1, wer macht HTTPS?** Antwort A: `speakeasyd` selbst. Begründung: ein Programm weniger für Fremde; Caddy aus
   der Verteilung (2.6.2) ist nicht verlässlich vorhanden. Das ändert den Plan an der Stelle „Reverse-Proxy-Vorlage
   für Caddy“: Die Vorlage bleibt als Möglichkeit, ist aber keine Voraussetzung mehr.
 - **Frage 2, woher kommt PostgreSQL?** Antwort A: im Archiv mitgebracht, in der CI übersetzt; Rückfall B über die

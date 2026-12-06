@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.invalid/shipit/content-room-created.v1.schema.json",
+  "$id": "https://schemas.invalid/speakeasy/content-room-created.v1.schema.json",
   "title": "Inhalt von room.created.v1 (immer seq 1 eines Raums, vom Server geschrieben)",
   "type": "object",
   "additionalProperties": false,

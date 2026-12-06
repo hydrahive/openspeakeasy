@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/db/dbtest"
-	"shipit-connect/internal/password"
+	"openspeakeasy/internal/db/dbtest"
+	"openspeakeasy/internal/password"
 )
 
 // Schwache Hash-Parameter nur für schnelle Tests; das Verhalten ist dasselbe.
@@ -638,7 +638,7 @@ func TestDisableRefusesLastActiveOwner(t *testing.T) {
 }
 
 // Admin-Befehle „invites“/„revoke-invite“ auf Accounts-Ebene (ListInvites, RevokeInvite): Die
-// Befehls-Ebene (cmd/shipitd) ist hier dünn, die eigentliche Logik steht schon in accounts.go und
+// Befehls-Ebene (cmd/speakeasyd) ist hier dünn, die eigentliche Logik steht schon in accounts.go und
 // hat eigene Tests (TestInviteRules); dieser Test sichert, dass revoke-invite auf eine schon
 // zurückgezogene oder unbekannte Einladung den erwarteten Fehler liefert.
 func TestRevokeInviteUnknownOrAlreadyRevoked(t *testing.T) {

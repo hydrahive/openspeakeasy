@@ -48,7 +48,7 @@ Schickt der Server ein Angebot (weil ein Track hinzukommt), während der Client 
 
 ### 7. Ein Port für UDP und TCP
 
-Der Medienserver belegt **einen** Port (`SHIPIT_MEDIA_PORT`, Standard 7881) für UDP und für TCP. Die Firewall braucht eine Regel für beide Protokolle. Die Adressen, die er als Kandidaten meldet, kommen aus der Konfiguration (`SHIPIT_MEDIA_PUBLIC_IPS`) oder, wenn nichts gesetzt ist, aus den Schnittstellen des Rechners. Loopback gibt es nur mit `SHIPIT_MEDIA_ALLOW_LOOPBACK=true` (Tests, lokale Entwicklung). Ein belegter Port ist ein klarer Startfehler. Der Medienserver startet erst **nach** der Verzweigung der Befehle (`shipitd invite` und Verwandte laufen neben dem Server und dürfen den Port nicht belegen).
+Der Medienserver belegt **einen** Port (`SPEAKEASY_MEDIA_PORT`, Standard 7881) für UDP und für TCP. Die Firewall braucht eine Regel für beide Protokolle. Die Adressen, die er als Kandidaten meldet, kommen aus der Konfiguration (`SPEAKEASY_MEDIA_PUBLIC_IPS`) oder, wenn nichts gesetzt ist, aus den Schnittstellen des Rechners. Loopback gibt es nur mit `SPEAKEASY_MEDIA_ALLOW_LOOPBACK=true` (Tests, lokale Entwicklung). Ein belegter Port ist ein klarer Startfehler. Der Medienserver startet erst **nach** der Verzweigung der Befehle (`speakeasyd invite` und Verwandte laufen neben dem Server und dürfen den Port nicht belegen).
 
 ### 8. Wahl der Route im Log
 
@@ -68,5 +68,5 @@ Beim Verbindungsaufbau schreibt der Server je Teilnehmer die gewählte Route ins
 
 - Neue Abhängigkeiten sind Go-Module (Pion und seine Module, alle MIT, BSD-3 oder Go-Lizenz). Sie gehören in `THIRD_PARTY` (Scheibe 7).
 - Neue Rechte-Aktionen: `call.start`, `call.answer`, `voice.connect`. In M1 darf jedes aktive Konto ein anderes anrufen (wie `dm.create`).
-- Neue Einstellungen: `SHIPIT_MEDIA_PORT`, `SHIPIT_MEDIA_PUBLIC_IPS`, `SHIPIT_MEDIA_ALLOW_LOOPBACK`.
+- Neue Einstellungen: `SPEAKEASY_MEDIA_PORT`, `SPEAKEASY_MEDIA_PUBLIC_IPS`, `SPEAKEASY_MEDIA_ALLOW_LOOPBACK`.
 - Der Web-Client holt beim Start über `GET /config`, ob Anrufe verfügbar sind (`calls_enabled`) und welche ICE-Server er nutzen soll (`ice_servers`, in M1 leer).

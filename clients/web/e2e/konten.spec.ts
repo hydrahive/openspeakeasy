@@ -197,7 +197,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
   });
 
   test("Server-Befehl reset-password meldet alle Geräte ab", async ({ page }) => {
-    // wird im Go-Test (cmd/shipitd) geprüft; hier nur: die Anmeldeseite zeigt keinen Hinweis auf Konten Dritter
+    // wird im Go-Test (cmd/speakeasyd) geprüft; hier nur: die Anmeldeseite zeigt keinen Hinweis auf Konten Dritter
     await page.goto(state().baseURL + "/#/anmelden");
     await expect(page.getByText("Einladungslink")).toBeVisible();
   });

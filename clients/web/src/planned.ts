@@ -42,7 +42,7 @@ export function plannedHint(milestone: number, text: string): string {
   return `Kommt mit Meilenstein M${milestone} (${text}). Noch nicht gebaut.`;
 }
 
-const STORAGE_KEY = "shipit.showPlanned";
+const STORAGE_KEY = "speakeasy.showPlanned";
 
 /** Schalter „Geplante Funktionen anzeigen“ im Zahnrad-Menü. Voreinstellung: an. Gespeichert in
  * localStorage, damit die Wahl über Neuladen hinweg erhalten bleibt. */

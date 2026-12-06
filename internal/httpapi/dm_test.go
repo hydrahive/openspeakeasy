@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/accounts"
+	"openspeakeasy/internal/accounts"
 )
 
 func (e *env) roomsOf(c *http.Cookie) map[string]map[string]any {

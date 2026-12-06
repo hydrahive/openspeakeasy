@@ -160,7 +160,7 @@ describe("App", () => {
       await user.click(toggle);
       expect(screen.queryByText("Hilfe")).toBeNull();
       expect(screen.queryByText("Moderation & Bots")).toBeNull();
-      expect(window.localStorage.getItem("shipit.showPlanned")).toBe("0");
+      expect(window.localStorage.getItem("speakeasy.showPlanned")).toBe("0");
     });
 
     it("zeigt auch die geplante zweite Server-Kachel und die Kachel „+“ (M7)", async () => {

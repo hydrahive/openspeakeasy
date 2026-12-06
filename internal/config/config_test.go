@@ -18,10 +18,10 @@ func env(m map[string]string) []string {
 
 func valid() map[string]string {
 	return map[string]string{
-		"SHIPIT_SERVER_NAME":     "chat.example.org",
-		"SHIPIT_PUBLIC_BASE_URL": "https://chat.example.org/",
-		"SHIPIT_DATA_DIR":        "/tmp/x",
-		"SHIPIT_DATABASE_URL":    "postgres://u:geheim@db.example.org/x",
+		"SPEAKEASY_SERVER_NAME":     "chat.example.org",
+		"SPEAKEASY_PUBLIC_BASE_URL": "https://chat.example.org/",
+		"SPEAKEASY_DATA_DIR":        "/tmp/x",
+		"SPEAKEASY_DATABASE_URL":    "postgres://u:geheim@db.example.org/x",
 	}
 }
 
@@ -72,16 +72,16 @@ func TestRequiredFieldsHaveNoDefault(t *testing.T) {
 
 func TestRejects(t *testing.T) {
 	cases := map[string]map[string]string{
-		"http ohne Freigabe":   {"SHIPIT_PUBLIC_BASE_URL": "http://chat.example.org"},
-		"Pfad in Basisadresse": {"SHIPIT_PUBLIC_BASE_URL": "https://chat.example.org/app"},
-		"Servername mit IP":    {"SHIPIT_SERVER_NAME": "192.0.2.1"},
-		"Servername Schema":    {"SHIPIT_SERVER_NAME": "https://chat.example.org"},
-		"Tippfehler":           {"SHIPIT_SERVER_NAMEE": "x"},
-		"Loglevel":             {"SHIPIT_LOG_LEVEL": "laut"},
-		"Bool":                 {"SHIPIT_ALLOW_INSECURE_HTTP": "vielleicht"},
-		"Datenbank Schema":     {"SHIPIT_DATABASE_URL": "mysql://u@db.invalid/x"},
-		"Sitzungstage null":    {"SHIPIT_SESSION_DAYS": "0"},
-		"Sitzungstage Text":    {"SHIPIT_SESSION_DAYS": "viele"},
+		"http ohne Freigabe":   {"SPEAKEASY_PUBLIC_BASE_URL": "http://chat.example.org"},
+		"Pfad in Basisadresse": {"SPEAKEASY_PUBLIC_BASE_URL": "https://chat.example.org/app"},
+		"Servername mit IP":    {"SPEAKEASY_SERVER_NAME": "192.0.2.1"},
+		"Servername Schema":    {"SPEAKEASY_SERVER_NAME": "https://chat.example.org"},
+		"Tippfehler":           {"SPEAKEASY_SERVER_NAMEE": "x"},
+		"Loglevel":             {"SPEAKEASY_LOG_LEVEL": "laut"},
+		"Bool":                 {"SPEAKEASY_ALLOW_INSECURE_HTTP": "vielleicht"},
+		"Datenbank Schema":     {"SPEAKEASY_DATABASE_URL": "mysql://u@db.invalid/x"},
+		"Sitzungstage null":    {"SPEAKEASY_SESSION_DAYS": "0"},
+		"Sitzungstage Text":    {"SPEAKEASY_SESSION_DAYS": "viele"},
 	}
 	for name, over := range cases {
 		m := valid()
@@ -93,8 +93,8 @@ func TestRejects(t *testing.T) {
 		}
 	}
 	m := valid()
-	m["SHIPIT_PUBLIC_BASE_URL"] = "http://chat.example.org"
-	m["SHIPIT_ALLOW_INSECURE_HTTP"] = "true"
+	m["SPEAKEASY_PUBLIC_BASE_URL"] = "http://chat.example.org"
+	m["SPEAKEASY_ALLOW_INSECURE_HTTP"] = "true"
 	if _, err := Load(env(m)); err != nil {
 		t.Errorf("http mit Freigabe sollte gehen: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestRejects(t *testing.T) {
 
 func TestConfigFileAndPrecedence(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "c.env")
-	body := "# Kommentar\nSHIPIT_SERVER_NAME=file.example.org\nSHIPIT_PUBLIC_BASE_URL=\"https://file.example.org\"\nSHIPIT_DATA_DIR=/tmp/y\nSHIPIT_DATABASE_URL=postgres://u:p@db.example.org/y\n"
+	body := "# Kommentar\nSPEAKEASY_SERVER_NAME=file.example.org\nSPEAKEASY_PUBLIC_BASE_URL=\"https://file.example.org\"\nSPEAKEASY_DATA_DIR=/tmp/y\nSPEAKEASY_DATABASE_URL=postgres://u:p@db.example.org/y\n"
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestConfigFileAndPrecedence(t *testing.T) {
 	if err != nil || c.ServerName != "file.example.org" {
 		t.Fatalf("Datei: %v %+v", err, c)
 	}
-	c, err = Load(env(map[string]string{ConfigFileEnv: p, "SHIPIT_SERVER_NAME": "env.example.org"}))
+	c, err = Load(env(map[string]string{ConfigFileEnv: p, "SPEAKEASY_SERVER_NAME": "env.example.org"}))
 	if err != nil || c.ServerName != "env.example.org" {
 		t.Fatalf("Umgebung muss Vorrang haben: %v %+v", err, c)
 	}
@@ -131,16 +131,16 @@ func TestSecretsNotInRedacted(t *testing.T) {
 		}
 	}
 	m := valid()
-	m["SHIPIT_DATABASE_URL"] = "mysql://u:geheim@db.invalid/x"
+	m["SPEAKEASY_DATABASE_URL"] = "mysql://u:geheim@db.invalid/x"
 	if _, err := Load(env(m)); err == nil || strings.Contains(err.Error(), "geheim") {
 		t.Errorf("Fehlermeldung darf das Passwort nicht enthalten: %v", err)
 	}
 }
 
-// Ohne SHIPIT_PUBLIC_BASE_URL startet der Server im Host-Modus (ADR 0007): kein Pflichtwert, keine Adresse im Code.
+// Ohne SPEAKEASY_PUBLIC_BASE_URL startet der Server im Host-Modus (ADR 0007): kein Pflichtwert, keine Adresse im Code.
 func TestPublicBaseURLIsOptionalAndEmptyMeansHostMode(t *testing.T) {
 	m := valid()
-	delete(m, "SHIPIT_PUBLIC_BASE_URL")
+	delete(m, "SPEAKEASY_PUBLIC_BASE_URL")
 	c, err := Load(env(m))
 	if err != nil {
 		t.Fatalf("ohne Basisadresse muss der Server starten: %v", err)
@@ -151,14 +151,14 @@ func TestPublicBaseURLIsOptionalAndEmptyMeansHostMode(t *testing.T) {
 	// Ein gesetzter, aber falscher Wert wird weiter abgelehnt (kein stilles Zurückfallen in den Host-Modus)
 	for name, v := range map[string]string{"Pfad": "https://chat.example.org/x", "Schema": "ftp://chat.example.org", "http ohne Freigabe": "http://chat.example.org", "ohne Host": "https://"} {
 		m := valid()
-		m["SHIPIT_PUBLIC_BASE_URL"] = v
+		m["SPEAKEASY_PUBLIC_BASE_URL"] = v
 		if _, err := Load(env(m)); err == nil {
 			t.Errorf("%s: %q muss abgelehnt werden", name, v)
 		}
 	}
 	// Ein leerer Wert zählt wie nicht gesetzt
 	m = valid()
-	m["SHIPIT_PUBLIC_BASE_URL"] = ""
+	m["SPEAKEASY_PUBLIC_BASE_URL"] = ""
 	if c, err := Load(env(m)); err != nil || c.PublicBaseURL != "" {
 		t.Errorf("leerer Wert: %v %+v", err, c)
 	}

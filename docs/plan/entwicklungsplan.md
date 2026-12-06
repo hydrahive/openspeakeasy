@@ -1,6 +1,6 @@
 # Entwicklungsplan: eigener Community-Messenger für eine Coding-Community
 
-Arbeitstitel: **shipit-connect**. Der Name ist ein Platzhalter und stammt aus dem Projektnamen im Workspace, nicht aus einer Entscheidung.
+Projektname: **OpenSpeakeasy** (entschieden vom Auftraggeber am 2026-12-06; vorher Arbeitstitel `shipit-connect`).
 Stand: 2026-12-06. Das ist ein Planungsdokument ohne Implementierung.
 
 ## Änderungsnotiz 2026-12-06
@@ -26,6 +26,8 @@ mehreren Servern, mit je einem eigenen Konto (M7 bleibt). Daraus folgt:
 - Neuer Abschnitt **„Erweiterungsmodule"** (Abschnitt 3.9): Communitys bauen eigene Erweiterungen ohne Änderung am
   Core. Eingeordnet nach M4 (Webhooks, Agenten-API), Größe **offen**.
 - Die Idee „virtuelle Welt" ist **nicht** Teil dieses Plans; der Auftraggeber sammelt dafür noch Material.
+- **Name:** Das Projekt heißt **OpenSpeakeasy** (vorher Arbeitstitel `shipit-connect`). Server-Programm `speakeasyd`,
+  Einstellungen `SPEAKEASY_…`, Repository `hydrahive/openspeakeasy` (Entscheidung 16:30/16:54).
 
 Grundlage: die Entscheidungen des Auftraggebers vom 2026-12-06, 03:37, 14:38, 14:52 und 14:58 ([ADR 0013](../adr/0013-keine-foederation.md), [ADR 0014](../adr/0014-erweiterungsmodule.md)).
 Betroffen sind laut Stellenliste rund 25 Stellen in diesem Dokument sowie die ADRs 0003, 0004, 0005, 0012 (neu:
@@ -42,7 +44,7 @@ Betroffen sind laut Stellenliste rund 25 Stellen in diesem Dokument sowie die AD
 
 Grenzen dieses Laufs:
 
-- Das Projekt `shipit-connect` ist leer: ein Git-Repo ohne Commits, keine Dateien, keine Mitglieder, kein Memory-Eintrag. Es gibt **keine belegten Rahmenbedingungen**. Alles zu VPS, Nutzerzahl und Budget sind benannte Annahmen (Abschnitt 1.2).
+- Das Projekt (damals `shipit-connect`) war leer: ein Git-Repo ohne Commits, keine Dateien, keine Mitglieder, kein Memory-Eintrag. Es gibt **keine belegten Rahmenbedingungen**. Alles zu VPS, Nutzerzahl und Budget sind benannte Annahmen (Abschnitt 1.2).
 - Die 13 Referenz-Repositories habe ich flach geklont (`_work/refs/`, `--depth 1`). Die Befunde stehen auf dem jeweils genannten Commit.
 - Das Herunterladen von Dateien per `curl -o` ist für mich gesperrt. Ich habe die Sperre nicht umgangen und die Standards über `fetch_url` gelesen:
   - **Gelesen:** RFC 9605 (SFrame) nur bis zum Inhaltsverzeichnis und zur Einleitung (Ausgabe auf 12.000 Zeichen gekürzt). Screen Capture als Editor's Draft (`w3c.github.io/mediacapture-screen-share`, gekürzt).
@@ -102,7 +104,7 @@ Begründung für LiveKit schon in Version 1:
 - Langfristig dezentrales Netz unabhängiger Server, ein Client für mehrere Communities.
 - **Multiserver-fähig und betreiberneutral (Ergänzung vom 2026-12-05):** Der Code landet am Ende in Git. Darum gibt es im Repository **keine festen IP-Adressen oder Domains**. Alle Adressen sind Konfiguration (Abschnitt 5.8).
 - Open-Source-Projekte sind Lesematerial. Kein Quelltext wird übernommen. Abhängigkeiten werden einzeln mit Zweck und Lizenz benannt.
-- **Entschieden am 2026-12-05:** Go, PostgreSQL, AGPL-3.0-or-later (Schemata und Bot-SDK Apache-2.0), VPS-Planungsannahme wie in 1.2, Adressregel mit Ausnahmen wie in 5.8, Arbeitstitel `shipit-connect`.
+- **Entschieden am 2026-12-05:** Go, PostgreSQL, AGPL-3.0-or-later (Schemata und Bot-SDK Apache-2.0), VPS-Planungsannahme wie in 1.2, Adressregel mit Ausnahmen wie in 5.8, Arbeitstitel `shipit-connect` (seit 2026-12-06: Name **OpenSpeakeasy**).
 - Offen bleiben Nutzerzahl, Budget und die Punkte in Abschnitt 9.
 
 **Wichtigste Vorschläge, die dieses Dokument begründet:**
@@ -311,7 +313,7 @@ Direktnachricht auch dann ankommen, wenn beide **keinen** gemeinsamen Server hab
 - **Eng begrenzt:** Nur Direktnachrichten zwischen zwei Menschen (später ggf. Anwesenheit des Gegenübers). **Keine**
   gemeinsamen Räume, **keine** Sprache, **keine** Kopien von Räumen zwischen Servern. ADR 0013 gilt sonst weiter.
 - **Wie (Vorschlag, nicht entschieden):** Server 8 stellt die Nachricht direkt bei Server 1 zu. Die Server weisen
-  sich mit ihrem Serverschlüssel aus (signierte Anfragen, Schlüssel über `/.well-known/shipit/server`). Der Server
+  sich mit ihrem Serverschlüssel aus (signierte Anfragen, Schlüssel über `/.well-known/openspeakeasy/server`). Der Server
   des Empfängers speichert die Unterhaltung; Antworten gehen den umgekehrten Weg.
 - **Schutz:** Der Betreiber schaltet es ein oder aus und kann Server sperren. Der Empfänger entscheidet, ob er
   Nachrichten von Fremden anderer Server annimmt (Voreinstellung: nur von Kontakten oder als „Anfrage“). Drosselung
@@ -333,7 +335,7 @@ andere Module als Coder-Communitys, jeweils für den eigenen Server nachinstalli
 
 | Weg | Wie | Stand |
 |---|---|---|
-| **A: eigenes Programm** | Ein Modul ist ein eigenes Programm, das über API, Ereignisse und Webhooks mit `shipitd` spricht, wie ein Agent (ADR 0012). Rechte vergibt der Betreiber über `rights.Can` (N3). | **K, zuerst** |
+| **A: eigenes Programm** | Ein Modul ist ein eigenes Programm, das über API, Ereignisse und Webhooks mit `speakeasyd` spricht, wie ein Agent (ADR 0012). Rechte vergibt der Betreiber über `rights.Can` (N3). | **K, zuerst** |
 | B: WASM-Sandbox | Modul als `.wasm`, vom Server in einer Sandbox ausgeführt. | **A, später möglich** |
 | C: Go-Plugins im Prozess | Go-`plugin`-Paket. | **ungeeignet**: nur Linux, exakt gleiche Go-Version nötig, keine Abschottung, ein Absturz reißt den ganzen Server mit |
 
@@ -1113,7 +1115,7 @@ Abschnitt 7.1 bei der Roadmap-Tabelle.
 | V2 | **Für die Entwicklung keine echte Domain nötig.** Tests laufen mit reservierten Namen (`*.example.org`, `*.invalid`) und lokalen Testinstanzen. Eine echte Domain mit DNS-Einträgen braucht nur der Betreiber beim späteren Betrieb, und sie steht nur in dessen `.env`. | keine Domain im Repository |
 | V3 | Sprache und Datenbank bestätigt | Go und PostgreSQL (1.3) |
 | V4 | Lizenz für eigenen Code festgelegt | AGPL-3.0-or-later |
-| V5 | Projektname festgelegt (nur Bezeichner, keine Adresse) | Arbeitstitel `shipit-connect` |
+| V5 | Projektname festgelegt (nur Bezeichner, keine Adresse) | Arbeitstitel `shipit-connect` (seit 2026-12-06: Name **OpenSpeakeasy**) |
 | V6 | Zwei getrennte Netze für den Sprachtest | Heimnetz und Mobilfunk-Hotspot |
 | V7 | E-Mail-Versand | **nicht** nötig in M1 (Einladung per Link, Passwortzurücksetzen durch Admin) |
 
@@ -1175,7 +1177,7 @@ Nur Fragen, deren Antwort den Plan ändert. Jede mit Voreinstellung und Grund.
 | O9 | **Gäste ohne Konto** | Nur für einzelne Threads, mit Ablauf 24 h, ab M4 | Wenn Support für Fremde zentral: schon in M1 (verändert das Konto-Modell). |
 | O10 | **Desktop-Hülle Electron oder Tauri** | Electron | Tauri: kleinere Programme, aber WebRTC-Verhalten auf Linux vorab testen. |
 | O11 | **Zielgruppe mobil?** | Android nach Linux, iPhone zuletzt | Überwiegend mobil: PWA mit Push früher, Reihenfolge der Clients ändert sich. |
-| O12 | **Projektname** (die Domain entfällt als Projektentscheidung, siehe 5.8) | Arbeitstitel `shipit-connect` | Nur Bezeichner. Jeder Betreiber wählt seine eigene Domain beim Betrieb; sie steht nur in seiner Konfiguration. Wichtig für den Betreiber: Der `server_name` ist nach dem ersten Start fest. |
+| O12 | **Projektname** (die Domain entfällt als Projektentscheidung, siehe 5.8) | Arbeitstitel `shipit-connect` (seit 2026-12-06: Name **OpenSpeakeasy**) | Nur Bezeichner. Jeder Betreiber wählt seine eigene Domain beim Betrieb; sie steht nur in seiner Konfiguration. Wichtig für den Betreiber: Der `server_name` ist nach dem ersten Start fest. |
 | O13 | **Ausnahmen von der Adressregel** (5.8): Reservierte Testnamen und Loopback in Tests, Loopback in der Entwicklungskonfiguration | wie in 5.8 beschrieben | Strenger (auch Tests ohne Loopback): aufwendigere Testumgebung. Lockerer: erhöht das Risiko, dass feste Werte in den Anwendungscode wandern. |
 | O14 | **Serververzeichnis (M8):** welche Variante? | **[OFFEN]**, Vorschlag: abonnierbare Serverlisten wie eMule (Abschnitt 3.8), kein eingebautes Verzeichnis | Server-weitergibt-Server (optional, später) oder ein zentraler Verzeichnisdienst wären Alternativen; Letzteres ein Sonderserver, der der Adressregel widerspricht. |
 
@@ -1188,7 +1190,7 @@ Nur Fragen, deren Antwort den Plan ändert. Jede mit Voreinstellung und Grund.
 | O4 | Eigener Code unter **AGPL-3.0-or-later**; Schemata und Bot-SDK unter **Apache-2.0**. |
 | O13 | Ausnahmen von der Adressregel wie in Abschnitt 5.8: reservierte Testnamen und Loopback nur in Tests und Entwicklungskonfiguration. |
 
-O12 (Projektname) bleibt beim Arbeitstitel `shipit-connect`. Alle übrigen Punkte behalten ihre Voreinstellung und werden an der genannten Stelle der Roadmap erneut geprüft.
+O12 (Projektname) ist entschieden: **OpenSpeakeasy** (2026-12-06; vorher Arbeitstitel `shipit-connect`). Alle übrigen Punkte behalten ihre Voreinstellung und werden an der genannten Stelle der Roadmap erneut geprüft.
 
 ## 10. Anhang
 

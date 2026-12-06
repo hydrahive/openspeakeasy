@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"shipit-connect/internal/db"
-	"shipit-connect/internal/db/dbtest"
+	"openspeakeasy/internal/db"
+	"openspeakeasy/internal/db/dbtest"
 )
 
 func TestMigrateIdempotentAndChecksum(t *testing.T) {

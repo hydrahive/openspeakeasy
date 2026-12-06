@@ -68,7 +68,7 @@ export function App() {
   const [showPlanned, setShowPlanned] = useState(loadShowPlanned);
   const unreadTotal = totals(unread.map).unread;
   useEffect(() => {
-    document.title = titleFor("shipit-connect", unreadTotal);
+    document.title = titleFor("OpenSpeakeasy", unreadTotal);
   }, [unreadTotal]);
 
   // Anrufe (Scheibe 6): nur, wenn der Server sie anbietet (calls_enabled). Eine Sitzung je App, über

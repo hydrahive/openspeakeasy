@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/rights"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/rights"
 )
 
 func (f *fixture) listOf(a Actor) map[string]Room {

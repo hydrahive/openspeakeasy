@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.invalid/shipit/content-chat-message.v1.schema.json",
+  "$id": "https://schemas.invalid/speakeasy/content-chat-message.v1.schema.json",
   "title": "Inhalt von chat.message.v1",
   "type": "object",
   "additionalProperties": false,

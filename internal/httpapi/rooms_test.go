@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/events"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/events"
 )
 
 func (e *env) createRoom(c *http.Cookie, name, vis string) string {
@@ -208,7 +208,7 @@ func TestRoomWritesRejectForeignOrigin(t *testing.T) {
 // Schnittstelle bekommt, und er bemerkt Fälschungen.
 func TestWellKnownKeyVerifiesEventsFromTheAPI(t *testing.T) {
 	e := newEnv(t)
-	r := e.do("GET", "/.well-known/shipit/server", nil, nil)
+	r := e.do("GET", "/.well-known/openspeakeasy/server", nil, nil)
 	keyText, _ := r.json()["signing_key"].(string)
 	raw, err := base64.RawURLEncoding.DecodeString(keyText)
 	if err != nil || len(raw) != ed25519.PublicKeySize {

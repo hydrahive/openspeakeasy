@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/config"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/config"
 )
 
 // Host-Modus (ADR 0007): Keine feste Adresse. Es gilt die Adresse der Anfrage.
@@ -41,7 +41,7 @@ func TestHostModeConfigAndLinksFollowTheAddressOfTheRequest(t *testing.T) {
 		if r.Code != 200 || r.json()["public_base_url"] != "https://"+host {
 			t.Errorf("%s: %d %s", host, r.Code, r.Body)
 		}
-		d := e.at("GET", "/.well-known/shipit/server", host, nil, viaTLS)
+		d := e.at("GET", "/.well-known/openspeakeasy/server", host, nil, viaTLS)
 		if d.json()["base_url"] != "https://"+host {
 			t.Errorf("%s: Erkennungsdokument: %s", host, d.Body)
 		}
@@ -165,7 +165,7 @@ func TestHostModeNeedsHTTPSUnlessAllowed(t *testing.T) {
 
 func TestHostModeProxyHeaderIsTrustedOnlyWhenConfigured(t *testing.T) {
 	forwarded := func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "https") }
-	// Ohne SHIPIT_TRUSTED_PROXY_HEADER darf ein Besucher sich nicht selbst zu https erklären
+	// Ohne SPEAKEASY_TRUSTED_PROXY_HEADER darf ein Besucher sich nicht selbst zu https erklären
 	e := hostEnv(t)
 	r := e.at("GET", "/config", "192.0.2.10", nil, forwarded)
 	if r.json()["public_base_url"] != "http://192.0.2.10" {

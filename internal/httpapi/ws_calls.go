@@ -3,8 +3,8 @@ package httpapi
 import (
 	"errors"
 
-	"shipit-connect/internal/calls"
-	"shipit-connect/internal/rights"
+	"openspeakeasy/internal/calls"
+	"openspeakeasy/internal/rights"
 )
 
 // callErr bildet calls.Err* auf stabile Fehlercodes ab (Auftrag: „stabile code-Fehler“).

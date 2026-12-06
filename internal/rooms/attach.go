@@ -21,8 +21,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"shipit-connect/internal/blobs"
-	"shipit-connect/internal/rights"
+	"openspeakeasy/internal/blobs"
+	"openspeakeasy/internal/rights"
 )
 
 // Grenzen für Anhänge.
@@ -304,7 +304,7 @@ func (s *Service) dropAttachmentsOf(ctx context.Context, tx pgx.Tx, r Room, targ
 
 func (s *Service) linkKey() []byte {
 	h := sha256.New()
-	h.Write([]byte("shipit-attachment-link|"))
+	h.Write([]byte("speakeasy-attachment-link|"))
 	h.Write(s.priv.Seed())
 	return h.Sum(nil)
 }

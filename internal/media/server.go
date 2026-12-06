@@ -15,8 +15,8 @@ import (
 // DefaultTokenTTL ist die Standard-Gültigkeit eines Fähigkeits-Token (Plan N5: „Gültigkeit 5 Minuten“).
 const DefaultTokenTTL = 5 * time.Minute
 
-// Config steuert den Medienserver (siehe internal/config: SHIPIT_MEDIA_PORT, SHIPIT_MEDIA_PUBLIC_IPS,
-// SHIPIT_MEDIA_ALLOW_LOOPBACK). Das Paket kennt keine Adresse von sich aus.
+// Config steuert den Medienserver (siehe internal/config: SPEAKEASY_MEDIA_PORT, SPEAKEASY_MEDIA_PUBLIC_IPS,
+// SPEAKEASY_MEDIA_ALLOW_LOOPBACK). Das Paket kennt keine Adresse von sich aus.
 type Config struct {
 	Port          int      // gilt für UDP und TCP; 0 = freier Port (Tests)
 	PublicIPs     []string // optional: Adressen, die als Kandidaten gemeldet werden

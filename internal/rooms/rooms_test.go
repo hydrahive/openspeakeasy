@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/db"
-	"shipit-connect/internal/db/dbtest"
-	"shipit-connect/internal/events"
-	"shipit-connect/internal/password"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/db"
+	"openspeakeasy/internal/db/dbtest"
+	"openspeakeasy/internal/events"
+	"openspeakeasy/internal/password"
 )
 
 const (

@@ -4,13 +4,13 @@ import (
 	"context"
 	"log/slog"
 
-	"shipit-connect/internal/config"
-	"shipit-connect/internal/db"
-	"shipit-connect/internal/pgmanaged"
+	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/db"
+	"openspeakeasy/internal/pgmanaged"
 )
 
-// openDatabase verbindet sich mit der Datenbank. Ist SHIPIT_DATABASE_URL gesetzt, gilt das Verhalten
-// wie bisher (fremde Datenbank). Ist sie leer, richtet shipitd eine eigene PostgreSQL-Instanz ein und
+// openDatabase verbindet sich mit der Datenbank. Ist SPEAKEASY_DATABASE_URL gesetzt, gilt das Verhalten
+// wie bisher (fremde Datenbank). Ist sie leer, richtet speakeasyd eine eigene PostgreSQL-Instanz ein und
 // betreibt sie (ADR 0011, Scheibe 1). Die zurückgegebene Instanz ist nil, wenn keine verwaltete
 // Datenbank verwendet wird; stop (falls nicht nil) muss beim Beenden aufgerufen werden.
 func openDatabase(ctx context.Context, cfg *config.Config, log *slog.Logger) (*db.DB, *pgmanaged.Instance, error) {

@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"shipit-connect/internal/events"
-	"shipit-connect/internal/rooms"
+	"openspeakeasy/internal/events"
+	"openspeakeasy/internal/rooms"
 )
 
 func actorFrom(r *http.Request) rooms.Actor {

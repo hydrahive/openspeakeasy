@@ -13,16 +13,16 @@ seit: M1
 ## Starten und beenden
 
 ```text
-shipitd            Server starten
-shipitd -version   Version ausgeben
-shipitd -check-config   Konfiguration prüfen, ohne zu starten und ohne etwas zu speichern
-shipitd invite [-uses N] [-days N] [-role member|owner] [-note TEXT]   Einladung erstellen
-shipitd reset-password BENUTZERNAME   Passwort eines Kontos neu setzen
-shipitd unlock BENUTZERNAME       Anmeldesperre aufheben (Fehlversuche löschen)
-shipitd disable BENUTZERNAME      Konto sperren, alle seine Sitzungen beenden
-shipitd enable BENUTZERNAME       Sperre eines Kontos wieder aufheben
-shipitd invites                   Einladungen auflisten
-shipitd revoke-invite ID          Einladung zurückziehen
+speakeasyd            Server starten
+speakeasyd -version   Version ausgeben
+speakeasyd -check-config   Konfiguration prüfen, ohne zu starten und ohne etwas zu speichern
+speakeasyd invite [-uses N] [-days N] [-role member|owner] [-note TEXT]   Einladung erstellen
+speakeasyd reset-password BENUTZERNAME   Passwort eines Kontos neu setzen
+speakeasyd unlock BENUTZERNAME       Anmeldesperre aufheben (Fehlversuche löschen)
+speakeasyd disable BENUTZERNAME      Konto sperren, alle seine Sitzungen beenden
+speakeasyd enable BENUTZERNAME       Sperre eines Kontos wieder aufheben
+speakeasyd invites                   Einladungen auflisten
+speakeasyd revoke-invite ID          Einladung zurückziehen
 ```
 
 Alle Einstellungen kommen aus Umgebungsvariablen oder einer Konfigurationsdatei ([Konfigurationsreferenz](konfigurationsreferenz.md)). Der Server kennt keine eingebauten Adressen.
@@ -30,40 +30,40 @@ Alle Einstellungen kommen aus Umgebungsvariablen oder einer Konfigurationsdatei 
 Beispiel einer Versionsausgabe:
 
 ```text
-shipitd 0.0.1-dev (lokal), API 1
+speakeasyd 0.0.1-dev (lokal), API 1
 ```
 
 Das Beenden mit `SIGTERM` oder `Strg+C` ist sauber: laufende Anfragen werden bis zu 15 Sekunden zu Ende bearbeitet.
 
 ## Konfiguration prüfen
 
-`shipitd -check-config` beendet sich mit Code `0` („Konfiguration in Ordnung.“) oder mit Code `2` und einer Liste aller Probleme. Beispiel ohne jede Einstellung:
+`speakeasyd -check-config` beendet sich mit Code `0` („Konfiguration in Ordnung.“) oder mit Code `2` und einer Liste aller Probleme. Beispiel ohne jede Einstellung:
 
 ```text
 Konfiguration ungültig:
-Pflichtwert SHIPIT_SERVER_NAME fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
-Pflichtwert SHIPIT_DATABASE_URL fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
-Pflichtwert SHIPIT_DATA_DIR fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
+Pflichtwert SPEAKEASY_SERVER_NAME fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
+Pflichtwert SPEAKEASY_DATABASE_URL fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
+Pflichtwert SPEAKEASY_DATA_DIR fehlt (kein Standardwert; siehe Konfigurationsreferenz im Handbuch)
 ```
 
 `-check-config` prüft nur die Einstellungen. Es baut **keine** Verbindung zur Datenbank auf; ob sie erreichbar ist, zeigt erst der Start.
 
 ## Konten und Einladungen verwalten
 
-Die Befehle `invite`, `reset-password`, `unlock`, `disable`, `enable`, `invites` und `revoke-invite` brauchen **dieselbe Konfiguration wie der Server** (Umgebungsvariablen oder `.env`), vor allem `SHIPIT_DATABASE_URL`. Sie laufen auf dem Server-Rechner und können neben dem laufenden Server benutzt werden.
+Die Befehle `invite`, `reset-password`, `unlock`, `disable`, `enable`, `invites` und `revoke-invite` brauchen **dieselbe Konfiguration wie der Server** (Umgebungsvariablen oder `.env`), vor allem `SPEAKEASY_DATABASE_URL`. Sie laufen auf dem Server-Rechner und können neben dem laufenden Server benutzt werden.
 
 ### Den ersten Besitzer anlegen
 
 Es gibt keine Anmeldung ohne Einladung, auch nicht für den ersten Nutzer. Lege deshalb nach der Installation eine Einladung für den ersten Besitzer an:
 
 ```text
-$ shipitd invite -role owner -note "erster Besitzer"
+$ speakeasyd invite -role owner -note "erster Besitzer"
 Einladung 1 erstellt (owner, 1× verwendbar, gültig bis 12.12.2026 02:40).
 Link (wird nur jetzt angezeigt, gespeichert wird nur ein Hash):
 https://chat.example.org/#/einladung/<langer Code>
 ```
 
-Öffne den Link im Browser und lege das Konto an ([Web-Client](../clients/web.md)). Der Link steht **nur in dieser Ausgabe**; der Server speichert nur einen Hash und kann ihn nicht erneut anzeigen. Ging er verloren, erstelle eine neue Einladung. Der Link beginnt mit der konfigurierten `SHIPIT_PUBLIC_BASE_URL`.
+Öffne den Link im Browser und lege das Konto an ([Web-Client](../clients/web.md)). Der Link steht **nur in dieser Ausgabe**; der Server speichert nur einen Hash und kann ihn nicht erneut anzeigen. Ging er verloren, erstelle eine neue Einladung. Der Link beginnt mit der konfigurierten `SPEAKEASY_PUBLIC_BASE_URL`.
 
 Optionen von `invite`:
 
@@ -79,7 +79,7 @@ Weitere Einladungen können Besitzer im Web-Client unter **Einladungen** selbst 
 ### Passwort zurücksetzen
 
 ```text
-$ shipitd reset-password anna
+$ speakeasyd reset-password anna
 Neues Passwort (wird nur jetzt angezeigt; alle Geräte sind abgemeldet):
 <Zufallspasswort>
 ```
@@ -89,7 +89,7 @@ Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. 
 ### Anmeldesperre aufheben
 
 ```text
-$ shipitd unlock anna
+$ speakeasyd unlock anna
 Anmeldesperre für "anna" aufgehoben (7 Fehlversuch(e) entfernt).
 ```
 
@@ -98,10 +98,10 @@ Anmeldesperre für "anna" aufgehoben (7 Fehlversuch(e) entfernt).
 ### Konto sperren und entsperren
 
 ```text
-$ shipitd disable boris
+$ speakeasyd disable boris
 Konto "boris" gesperrt. Alle seine Sitzungen sind beendet.
 
-$ shipitd enable boris
+$ speakeasyd enable boris
 Konto "boris" ist wieder entsperrt.
 ```
 
@@ -112,7 +112,7 @@ Konto "boris" ist wieder entsperrt.
 **Der letzte aktive Besitzer kann nicht gesperrt werden:**
 
 ```text
-$ shipitd disable anna
+$ speakeasyd disable anna
 Dieses Konto ist der letzte aktive Besitzer und kann nicht gesperrt werden: Es müsste zuerst einen weiteren Besitzer geben.
 ```
 
@@ -123,13 +123,13 @@ Ohne diese Prüfung gäbe es nach dem Sperren keinen Besitzer mehr, der Konten o
 ### Einladungen verwalten
 
 ```text
-$ shipitd invites
+$ speakeasyd invites
 ID     Rolle    Nutzung    Gültig bis          Status        Notiz
 3      member   1/5        20.12.2026 10:00    offen         für Team B
 2      owner    1/1        19.12.2026 09:00    verbraucht    erster Besitzer
 1      member   0/1        05.12.2026 08:00    abgelaufen
 
-$ shipitd revoke-invite 3
+$ speakeasyd revoke-invite 3
 Einladung 3 zurückgezogen.
 ```
 
@@ -149,61 +149,61 @@ Einladung 3 zurückgezogen.
 
 **Sperre bei gleichzeitigen Anfragen (belegt, Prüfbericht B1/B2):** Der Server merkt jeden Versuch **vor** der Passwortprüfung vor und gibt den Platz bei richtiger Anmeldung zurück. Früher wurde erst nach der Prüfung gezählt: Dann sahen 60 gleichzeitige Anfragen alle noch null Fehlversuche, und alle 60 Passwörter wurden geprüft statt höchstens 10 (vom unabhängigen Prüfer gemessen). Jetzt scheitert dieser Test (`TestLoginThrottleHoldsUnderParallelAttempts`), wenn die Sperre fehlt, ebenso `TestChangePasswordCountsWrongAttempts` für die Passwortänderung. **Grenze:** Hinter derselben Adresse (zum Beispiel ein Büronetz) kann eine **richtige** Anmeldung für einen Augenblick gesperrt sein, wenn dort gerade gleichzeitig falsche Versuche laufen. **Bekannt und nicht geändert (Entscheidung offen):** Wer den Benutzernamen kennt, kann das Konto mit 10 falschen Anmeldungen je 10 Minuten aussperren (die Sperre je Name gilt von jeder Adresse aus).
 
-**Adresse für die Sperre hinter einem Reverse-Proxy:** Ohne Einstellung zählt der Server die Adresse der Verbindung. Hinter einem Proxy wäre das immer der Proxy; setze dann `SHIPIT_TRUSTED_PROXY_HEADER` ([Konfigurationsreferenz](konfigurationsreferenz.md)). **Der Server glaubt die Kopfzeilen des Proxys (`X-Forwarded-For`, `X-Forwarded-Proto`) nur, wenn die Verbindung selbst von einem vertrauenswürdigen Proxy kommt** (belegt, Prüfbericht B4, Test `TestProxyHeadersAreIgnoredFromUntrustedConnections`):
+**Adresse für die Sperre hinter einem Reverse-Proxy:** Ohne Einstellung zählt der Server die Adresse der Verbindung. Hinter einem Proxy wäre das immer der Proxy; setze dann `SPEAKEASY_TRUSTED_PROXY_HEADER` ([Konfigurationsreferenz](konfigurationsreferenz.md)). **Der Server glaubt die Kopfzeilen des Proxys (`X-Forwarded-For`, `X-Forwarded-Proto`) nur, wenn die Verbindung selbst von einem vertrauenswürdigen Proxy kommt** (belegt, Prüfbericht B4, Test `TestProxyHeadersAreIgnoredFromUntrustedConnections`):
 - **Ohne weitere Einstellung** gelten nur Verbindungen von der **eigenen Maschine** (Loopback). Das ist der Normalfall der Anleitung: Der Proxy läuft auf demselben Rechner und leitet an `127.0.0.1` weiter. Wer den Server von außen **direkt** erreicht, kann die Zeilen nicht mehr fälschen, um die Sperre je Adresse zu umgehen oder sich zu `https` zu erklären.
-- **Läuft der Proxy auf einem anderen Rechner,** trage dessen Adresse oder Netz in `SHIPIT_TRUSTED_PROXIES` ein (Einzeladresse oder Bereich, IPv4 und IPv6, kommagetrennt). Sobald die Einstellung gesetzt ist, zählt **nur noch diese Liste**, Loopback gilt dann nicht mehr automatisch.
+- **Läuft der Proxy auf einem anderen Rechner,** trage dessen Adresse oder Netz in `SPEAKEASY_TRUSTED_PROXIES` ein (Einzeladresse oder Bereich, IPv4 und IPv6, kommagetrennt). Sobald die Einstellung gesetzt ist, zählt **nur noch diese Liste**, Loopback gilt dann nicht mehr automatisch.
 - **Vergisst du den Eintrag,** sieht der Server die Adresse des Proxys statt der des Besuchers: Die Sperre trifft dann alle gemeinsam und im Host-Modus bleibt das Schema `http` (Anmeldung wird mit `insecure_transport` abgelehnt). Das ist die sichere Richtung und fällt sofort auf.
-- **Grenze:** Gilt ein Proxy als vertrauenswürdig, glaubt der Server den **letzten** Eintrag der Kopfzeile. Ein zweiter Proxy davor (zum Beispiel ein CDN) ist nicht vorgesehen. Es bleibt auch dabei, dass der Server so eingerichtet sein sollte, dass er nur vom Proxy erreichbar ist (Firewall oder `SHIPIT_LISTEN` auf Loopback): Das ist der zweite Riegel.
+- **Grenze:** Gilt ein Proxy als vertrauenswürdig, glaubt der Server den **letzten** Eintrag der Kopfzeile. Ein zweiter Proxy davor (zum Beispiel ein CDN) ist nicht vorgesehen. Es bleibt auch dabei, dass der Server so eingerichtet sein sollte, dass er nur vom Proxy erreichbar ist (Firewall oder `SPEAKEASY_LISTEN` auf Loopback): Das ist der zweite Riegel.
 
 ## Räume, Nachrichten und der Signaturschlüssel
 
 - **Nachrichten stehen im Klartext in der Datenbank.** Der Betreiber kann sie lesen; die Clients weisen darauf hin. Bearbeiten legt ein neues Ereignis an (der alte Text bleibt). **Löscht ein Nutzer eine Nachricht, entfernt der Server den Text und den aller Bearbeitungen aus der Datenbank** (`content` wird `{}`, Salz leer; Hash, Signatur und Kette bleiben). **Ältere Datenbanksicherungen und Schreibprotokolle enthalten den Text weiter**; wer Löschwünsche ernst nimmt, muss Sicherungen entsprechend befristen. Details: [Protokoll](../konzepte/protokoll.md).
 - **Migration 0003** (Löschen, Bearbeiten, Fäden) bricht ab, wenn schon Ereignisse in der Datenbank stehen, weil sich die Kennungen ändern. Vor dem ersten Release: Entwicklungsdatenbank neu anlegen.
-- **Jedes Ereignis ist vom Server signiert** (Ed25519) und verkettet. Den öffentlichen Schlüssel liefert `GET /.well-known/shipit/server` (`signing_key`).
+- **Jedes Ereignis ist vom Server signiert** (Ed25519) und verkettet. Den öffentlichen Schlüssel liefert `GET /.well-known/openspeakeasy/server` (`signing_key`).
 - **Der private Signaturschlüssel steht in der Datenbank** (Tabelle `server_keys`). Er wird beim ersten Start erzeugt. **Jeder Datenbankabzug enthält ihn**; behandle Sicherungen deshalb wie Geheimnisse und gib sie nicht weiter. Geht die Datenbank verloren, geht auch der Schlüssel verloren, und die Ereignisse einer Sicherung lassen sich nur mit dem Schlüssel aus **derselben** Sicherung prüfen.
 - **Räume anlegen** können nur Besitzer, im Web-Client auf der Startseite. Einen Befehl auf der Kommandozeile dafür gibt es nicht.
-- **Echtzeit-Kanal hinter einem Reverse-Proxy:** Der Pfad `/api/v1/ws` braucht eine WebSocket-Weiterleitung (HTTP-Upgrade) und darf nicht nach kurzer Zeit getrennt werden. Der Server prüft die `Origin`: Sie muss genau `SHIPIT_PUBLIC_BASE_URL` entsprechen, sonst antwortet er mit 403. Der Proxy darf die Kopfzeile `Origin` also nicht verändern. Mit **Caddy 2.6.2** ist das ohne Zusatzeinstellung erfüllt (siehe unten, „Hinter einem Reverse-Proxy“). Andere Proxys sind **nicht geprüft**.
+- **Echtzeit-Kanal hinter einem Reverse-Proxy:** Der Pfad `/api/v1/ws` braucht eine WebSocket-Weiterleitung (HTTP-Upgrade) und darf nicht nach kurzer Zeit getrennt werden. Der Server prüft die `Origin`: Sie muss genau `SPEAKEASY_PUBLIC_BASE_URL` entsprechen, sonst antwortet er mit 403. Der Proxy darf die Kopfzeile `Origin` also nicht verändern. Mit **Caddy 2.6.2** ist das ohne Zusatzeinstellung erfüllt (siehe unten, „Hinter einem Reverse-Proxy“). Andere Proxys sind **nicht geprüft**.
 - **Lese-Fristen:** Eine Anfrage, deren Rumpf nur tröpfelt, hielt früher eine Verbindung beliebig lange offen (gemessen: Der Server schloss sie auch nach 6 s nicht). Jetzt gilt für JSON-Anfragen eine Lese-Frist von **30 Sekunden**, für den Dateiupload **15 Minuten** (für die ganze Übertragung, nicht je Stück), für die Echtzeit-Verbindung keine. Belegt in `TestSlowBodyIsCutOff` mit echtem Netz und verkürzten Fristen. **Grenze:** Die 15 Minuten gelten als Obergrenze der ganzen Übertragung; wer 25 MiB über eine Leitung unter etwa 230 kbit/s schickt, wird abgebrochen (zur Zahl: 25 MiB in 900 s sind rund 0,23 Mbit/s). Das ist nicht an einer langsamen Leitung gemessen. Der **Antwort**-Teil hat weiterhin kein Schreibzeitlimit außer in der Echtzeit-Verbindung (10 s).
 - **Abgemeldete Sitzung und Echtzeit:** Meldet sich jemand ab oder wird gesperrt, wird die offene Echtzeit-Verbindung beim nächsten Weckruf (höchstens eine Sekunde später, sonst nach dem 7-Sekunden-Takt) geschlossen; bis dahin gelieferte Ereignisse sind nicht zurückholbar. Belegt in `TestWSLoggedOutSessionGetsNoMoreEventsOnWake`.
 - **Grenzen je Konto:** höchstens 20 gleichzeitige Echtzeit-Verbindungen. Wer mehr braucht (viele offene Tabs und Geräte), erhält ab der 21. den Fehler 429.
-- **Drosselung je Konto (Prüfbericht M1):** Nachrichten, Anrufversuche (`call_start`) und Uploads sind je Konto begrenzt (Token-Bucket, nur im Arbeitsspeicher, kein Datenbankzugriff). Standardwerte: Nachrichten `SHIPIT_RATE_MESSAGES_PER_SEC=5` mit Puffer `SHIPIT_RATE_MESSAGES_BURST=20`, Anrufversuche `SHIPIT_RATE_CALLS_PER_SEC` (≈0,33, ein Versuch alle 3 s) mit Puffer `SHIPIT_RATE_CALLS_BURST=3`, Uploads `SHIPIT_RATE_UPLOADS_PER_SEC=2` mit Puffer `SHIPIT_RATE_UPLOADS_BURST=10`. Der Puffer lässt kurze Bursts zu (schnelles Tippen mehrerer Nachrichten, mehrere Bilder auf einmal einfügen); erst dauerhaftes Überschreiten der Rate wird gebremst. Wird die Grenze überschritten, antwortet die HTTP-Schnittstelle mit 429 und der Kopfzeile `Retry-After`, der Echtzeit-Kanal mit dem Fehlercode `rate_limited` (keine eigene Kopfzeile, WebSocket-Nachrichten tragen keine). **Gemessen (Gegenprobe, `TestMessageRateLimitReturns429`):** Ohne die Drosselung nahm der Server 300 Nachrichten in 346 ms an (Prüfbericht); mit Standard-Puffer stört ein normaler Tester nicht (belegt in `TestMessageRateLimitDoesNotBlockNormalChatting`, 15 Nachrichten am Stück). **Grenze:** Die Zähler liegen im Arbeitsspeicher **eines** Prozesses und je Konto, nicht je Adresse (mehrere Konten können sich eine Adresse teilen, z. B. NAT); ein Neustart setzt sie zurück.
+- **Drosselung je Konto (Prüfbericht M1):** Nachrichten, Anrufversuche (`call_start`) und Uploads sind je Konto begrenzt (Token-Bucket, nur im Arbeitsspeicher, kein Datenbankzugriff). Standardwerte: Nachrichten `SPEAKEASY_RATE_MESSAGES_PER_SEC=5` mit Puffer `SPEAKEASY_RATE_MESSAGES_BURST=20`, Anrufversuche `SPEAKEASY_RATE_CALLS_PER_SEC` (≈0,33, ein Versuch alle 3 s) mit Puffer `SPEAKEASY_RATE_CALLS_BURST=3`, Uploads `SPEAKEASY_RATE_UPLOADS_PER_SEC=2` mit Puffer `SPEAKEASY_RATE_UPLOADS_BURST=10`. Der Puffer lässt kurze Bursts zu (schnelles Tippen mehrerer Nachrichten, mehrere Bilder auf einmal einfügen); erst dauerhaftes Überschreiten der Rate wird gebremst. Wird die Grenze überschritten, antwortet die HTTP-Schnittstelle mit 429 und der Kopfzeile `Retry-After`, der Echtzeit-Kanal mit dem Fehlercode `rate_limited` (keine eigene Kopfzeile, WebSocket-Nachrichten tragen keine). **Gemessen (Gegenprobe, `TestMessageRateLimitReturns429`):** Ohne die Drosselung nahm der Server 300 Nachrichten in 346 ms an (Prüfbericht); mit Standard-Puffer stört ein normaler Tester nicht (belegt in `TestMessageRateLimitDoesNotBlockNormalChatting`, 15 Nachrichten am Stück). **Grenze:** Die Zähler liegen im Arbeitsspeicher **eines** Prozesses und je Konto, nicht je Adresse (mehrere Konten können sich eine Adresse teilen, z. B. NAT); ein Neustart setzt sie zurück.
 
 ## Sicherung und Wiederherstellung
 
-**Mit verwalteter Datenbank** (ohne `SHIPIT_DATABASE_URL`, siehe [Installation](installation.md#ohne-eigene-datenbank-verwaltete-datenbank)):
-Das Sicherungsskript findet die Datenbank selbst über den Socket, den `shipitd` beim Start in
-`<SHIPIT_DATA_DIR>/pg/socket_dir` hinterlegt. Läuft der Server nicht, startet das Skript die Datenbank kurz und
+**Mit verwalteter Datenbank** (ohne `SPEAKEASY_DATABASE_URL`, siehe [Installation](installation.md#ohne-eigene-datenbank-verwaltete-datenbank)):
+Das Sicherungsskript findet die Datenbank selbst über den Socket, den `speakeasyd` beim Start in
+`<SPEAKEASY_DATA_DIR>/pg/socket_dir` hinterlegt. Läuft der Server nicht, startet das Skript die Datenbank kurz und
 beendet sie danach wieder. Die Dateien der Datenbank selbst (`pg/`) sichert es nicht mit `tar`, sondern sauber über
 `pg_dump`. Bei `zurueck` in ein leeres Datenverzeichnis legt das Skript die Datenbank neu an und spielt die
 Sicherung ein. Das ist auch der Weg bei einem **Wechsel der PostgreSQL-Hauptversion**: mit der alten Version sichern,
 neue Programme bereitstellen, in ein leeres Verzeichnis zurückspielen.
 
 
-Das Skript `deploy/backup/shipit-backup.sh` sichert **alles, was zusammengehört**: die Datenbank (`pg_dump`) und das Datenverzeichnis mit `identity.json` und den Anhängen. Eine Sicherung nur der Datenbank enthält keine Dateien, eine nur des Verzeichnisses keine Zuordnung.
+Das Skript `deploy/backup/speakeasy-backup.sh` sichert **alles, was zusammengehört**: die Datenbank (`pg_dump`) und das Datenverzeichnis mit `identity.json` und den Anhängen. Eine Sicherung nur der Datenbank enthält keine Dateien, eine nur des Verzeichnisses keine Zuordnung.
 
 **Sichern:**
 
 ```text
-SHIPIT_DATABASE_URL=… SHIPIT_DATA_DIR=… deploy/backup/shipit-backup.sh sichern /var/backups/shipit
+SPEAKEASY_DATABASE_URL=… SPEAKEASY_DATA_DIR=… deploy/backup/speakeasy-backup.sh sichern /var/backups/speakeasy
 ```
 
-Die Einstellungen sind dieselben wie beim Server (am einfachsten lädst du die Datei `/etc/shipit/shipit.env`). Das Skript legt im Zielordner einen Ordner `sicherung-JJJJMMTT-HHMMSS` an (bei zwei Sicherungen in derselben Sekunde mit angehängtem `-002`, `-003`, …), mit `datenbank.dump`, `daten.tar`, `verlauf.txt` (je Raum Zahl der Ereignisse, letzte Position und eine Prüfsumme über alle Ereignis-Kennungen) und `pruefsummen.txt` (Prüfsummen der drei anderen Dateien). Die Dateien bekommen die Rechte 0700 und 0600. Das Skript braucht `pg_dump`, `pg_restore`, `psql`, `tar`, `sha256sum` und `flock` (Paket `util-linux`).
+Die Einstellungen sind dieselben wie beim Server (am einfachsten lädst du die Datei `/etc/speakeasy/speakeasy.env`). Das Skript legt im Zielordner einen Ordner `sicherung-JJJJMMTT-HHMMSS` an (bei zwei Sicherungen in derselben Sekunde mit angehängtem `-002`, `-003`, …), mit `datenbank.dump`, `daten.tar`, `verlauf.txt` (je Raum Zahl der Ereignisse, letzte Position und eine Prüfsumme über alle Ereignis-Kennungen) und `pruefsummen.txt` (Prüfsummen der drei anderen Dateien). Die Dateien bekommen die Rechte 0700 und 0600. Das Skript braucht `pg_dump`, `pg_restore`, `psql`, `tar`, `sha256sum` und `flock` (Paket `util-linux`).
 
-- **Aufbewahrung:** Das Skript behält die neuesten `SHIPIT_BACKUP_KEEP` Sicherungen (Standard 14). **Angefasst werden nur Ordner, die genau so heißen, wie das Skript sie anlegt, und eine `pruefsummen.txt` enthalten.** Eigene Kopien oder Notizen im Zielordner (`sicherung-manuell`, `sicherung-0notiz.txt`) bleiben unberührt und zählen nicht mit.
-- **Eine Sicherung je Zielordner:** Startet eine zweite gleichzeitig (zum Beispiel doppelt ausgelöster Zeitgeber), wartet sie auf die erste (Sperrdatei `.sperre`, leer und keine Sicherung). Sie gibt nach `SHIPIT_BACKUP_LOCK_WAIT` Sekunden (Standard 7200) auf und meldet es, damit eine hängende Sicherung nicht alle folgenden für immer blockiert.
+- **Aufbewahrung:** Das Skript behält die neuesten `SPEAKEASY_BACKUP_KEEP` Sicherungen (Standard 14). **Angefasst werden nur Ordner, die genau so heißen, wie das Skript sie anlegt, und eine `pruefsummen.txt` enthalten.** Eigene Kopien oder Notizen im Zielordner (`sicherung-manuell`, `sicherung-0notiz.txt`) bleiben unberührt und zählen nicht mit.
+- **Eine Sicherung je Zielordner:** Startet eine zweite gleichzeitig (zum Beispiel doppelt ausgelöster Zeitgeber), wartet sie auf die erste (Sperrdatei `.sperre`, leer und keine Sicherung). Sie gibt nach `SPEAKEASY_BACKUP_LOCK_WAIT` Sekunden (Standard 7200) auf und meldet es, damit eine hängende Sicherung nicht alle folgenden für immer blockiert.
 - **Abbruch:** Scheitert etwas oder wird das Skript beendet (`SIGTERM`, `SIGINT`), bleibt keine halbe Sicherung liegen; es endet mit Fehler. Bei hartem Abbruch (`SIGKILL`, Speichermangel, Stromausfall) kann das Skript nicht aufräumen: Ein halber Arbeitsordner `.neu-…` (darin kann ein halber Dump mit dem Signaturschlüssel liegen) bleibt dann liegen, und **der nächste Lauf entfernt ihn**. Bis dahin liegt er mit den Rechten 0700.
-- **Passwort der Datenbank:** Steht es in `SHIPIT_DATABASE_URL` (`postgres://<benutzer>:<passwort>@<adresse>/<datenbank>`), nimmt das Skript es heraus und übergibt es über `PGPASSWORD`, damit es **nicht in den Argumenten** der PostgreSQL-Programme (`ps`) steht. Das Passwort steht in der Adresse prozent-kodiert. **Grenze:** Nur diese Form wird umgeschrieben. Steht es als `password=…` im Suchteil oder in der Schlüssel-Wert-Schreibweise, warnt das Skript, und das Passwort bleibt sichtbar: Setze dann `PGPASSWORD` selbst. Zusätze, die nur der Server kennt (`pool_max_conns` und ähnliche), versteht `pg_dump` nicht und die Sicherung scheitert laut.
+- **Passwort der Datenbank:** Steht es in `SPEAKEASY_DATABASE_URL` (`postgres://<benutzer>:<passwort>@<adresse>/<datenbank>`), nimmt das Skript es heraus und übergibt es über `PGPASSWORD`, damit es **nicht in den Argumenten** der PostgreSQL-Programme (`ps`) steht. Das Passwort steht in der Adresse prozent-kodiert. **Grenze:** Nur diese Form wird umgeschrieben. Steht es als `password=…` im Suchteil oder in der Schlüssel-Wert-Schreibweise, warnt das Skript, und das Passwort bleibt sichtbar: Setze dann `PGPASSWORD` selbst. Zusätze, die nur der Server kennt (`pool_max_conns` und ähnliche), versteht `pg_dump` nicht und die Sicherung scheitert laut.
 - **Datei ändert sich beim Lesen:** Ändert sich eine Datei im Datenverzeichnis, während `tar` sie liest (Upload), versucht das Skript es bis zu dreimal und meldet es; jeder andere Fehler bricht sofort ab.
 
-**Täglich automatisch (systemd):** Kopiere `shipit-backup.service.example` und `shipit-backup.timer.example` aus `deploy/systemd/` nach `/etc/systemd/system/` (ohne `.example`), das Skript nach `/usr/local/bin/shipit-backup.sh`, lege `/var/backups/shipit` an (Besitzer `shipit`, Rechte 700) und starte `systemctl enable --now shipit-backup.timer`. Der Zeitgeber löst täglich gegen 03:30 aus und holt eine verpasste Sicherung nach dem nächsten Start nach. **Geprüft** ist, dass `systemd-analyze` die Dateien und den Zeitplan akzeptiert. **Nicht geprüft** ist ein tatsächlicher nächtlicher Lauf unter systemd.
+**Täglich automatisch (systemd):** Kopiere `speakeasy-backup.service.example` und `speakeasy-backup.timer.example` aus `deploy/systemd/` nach `/etc/systemd/system/` (ohne `.example`), das Skript nach `/usr/local/bin/speakeasy-backup.sh`, lege `/var/backups/speakeasy` an (Besitzer `speakeasy`, Rechte 700) und starte `systemctl enable --now speakeasy-backup.timer`. Der Zeitgeber löst täglich gegen 03:30 aus und holt eine verpasste Sicherung nach dem nächsten Start nach. **Geprüft** ist, dass `systemd-analyze` die Dateien und den Zeitplan akzeptiert. **Nicht geprüft** ist ein tatsächlicher nächtlicher Lauf unter systemd.
 
 **Wiederherstellen** (nur auf eine **frische, leere** Instanz):
 
 ```text
-SHIPIT_DATABASE_URL=<neue leere Datenbank> SHIPIT_DATA_DIR=<neues leeres Verzeichnis> deploy/backup/shipit-backup.sh zurueck /var/backups/shipit/sicherung-…
+SPEAKEASY_DATABASE_URL=<neue leere Datenbank> SPEAKEASY_DATA_DIR=<neues leeres Verzeichnis> deploy/backup/speakeasy-backup.sh zurueck /var/backups/speakeasy/sicherung-…
 ```
 
-Das Skript prüft zuerst die Prüfsummen (auch die von `verlauf.txt`) und **bricht ab**, wenn die Sicherung beschädigt ist. Es **weigert sich**, in eine Datenbank zu schreiben, in der **irgendetwas** liegt (Tabellen, Sichten oder Folgen in **jedem** Schema, oder ein eigenes Schema), und in ein nicht leeres Verzeichnis. Die Wiederherstellung der Datenbank läuft in **einer Transaktion**: Scheitert sie, bleibt die Zieldatenbank leer. Zum Schluss vergleicht das Skript den Verlauf der Datenbank mit `verlauf.txt` und **warnt** bei einer Abweichung (die Sicherung der Datenbank und der Vergleichsstand werden über zwei Verbindungen kurz nacheinander erhoben; kam dazwischen eine Nachricht, weicht er ab). Danach startest du den Server mit denselben Einstellungen wie zuvor, insbesondere **demselben `SHIPIT_SERVER_NAME`**.
+Das Skript prüft zuerst die Prüfsummen (auch die von `verlauf.txt`) und **bricht ab**, wenn die Sicherung beschädigt ist. Es **weigert sich**, in eine Datenbank zu schreiben, in der **irgendetwas** liegt (Tabellen, Sichten oder Folgen in **jedem** Schema, oder ein eigenes Schema), und in ein nicht leeres Verzeichnis. Die Wiederherstellung der Datenbank läuft in **einer Transaktion**: Scheitert sie, bleibt die Zieldatenbank leer. Zum Schluss vergleicht das Skript den Verlauf der Datenbank mit `verlauf.txt` und **warnt** bei einer Abweichung (die Sicherung der Datenbank und der Vergleichsstand werden über zwei Verbindungen kurz nacheinander erhoben; kam dazwischen eine Nachricht, weicht er ab). Danach startest du den Server mit denselben Einstellungen wie zuvor, insbesondere **demselben `SPEAKEASY_SERVER_NAME`**.
 
 **Was belegt ist (Test T13, mit echter Programmdatei, echter Datenbank und dem echten Skript):** Nach der Wiederherstellung auf einer frischen Instanz gilt dieselbe Anmeldung, der Verlauf ist **Zeile für Zeile gleich** (Position, Typ, Text), eine hochgeladene Datei mit Binärdaten kommt **Byte für Byte** zurück, und `identity.json` stimmt. Ein Neustart des Servers verliert keine Nachricht. Sechs gleichzeitig gestartete Sicherungen enden alle vollständig. Absichtlich eingebaute Fehler im Skript (Verzeichnis nicht gesichert, Prüfsummen nicht geprüft, Schutz vor nicht leerem Ziel entfernt, halbe Sicherung bleibt liegen, Sperre entfernt, Passwort bleibt in der Adresse, Prüfung nur im Standardschema, Aufbewahrung löscht Fremdes, Rest nach hartem Abbruch bleibt, `SIGTERM` ohne Abbruch, Vergleichsstand ohne Prüfsumme, `tar` ohne Wiederholung) lassen den Test scheitern.
 
@@ -213,7 +213,7 @@ Das Skript prüft zuerst die Prüfsummen (auch die von `verlauf.txt`) und **bric
 - Die **Dauer** bei großen Datenmengen. Getestet sind einige Nachrichten und eine kleine Datei.
 - **Gleichzeitiges Schreiben** während der Sicherung: `pg_dump` liefert einen in sich stimmigen Stand der Datenbank, das Verzeichnis wird aber mit `tar` kopiert, während der Server läuft. Eine Datei, die genau in diesem Moment hochgeladen wird, kann in der Datenbank stehen und im Verzeichnis fehlen (oder umgekehrt). Für eine strenge Sicherung den Server kurz anhalten.
 - **Voller Datenträger:** Das Skript bricht dann ab (`set -e`, die Programme melden einen Fehler). Das ist **nicht** durch einen Test belegt, nur durch Lesen des Skripts und eine Probe des Prüfers.
-- **Sperre und Zeitlimit unter systemd:** Ein echter Lauf unter systemd (`ProtectSystem=strict`, Verbindung über einen Unix-Socket) ist nicht geprüft. Die Beispieldatei hat kein `TimeoutStartSec` und kein `OnFailure`: Ein Fehlschlag bleibt dort still, bis du `systemctl status shipit-backup.service` ansiehst. Richte eine Benachrichtigung ein, wenn dir das nicht genügt.
+- **Sperre und Zeitlimit unter systemd:** Ein echter Lauf unter systemd (`ProtectSystem=strict`, Verbindung über einen Unix-Socket) ist nicht geprüft. Die Beispieldatei hat kein `TimeoutStartSec` und kein `OnFailure`: Ein Fehlschlag bleibt dort still, bis du `systemctl status speakeasy-backup.service` ansiehst. Richte eine Benachrichtigung ein, wenn dir das nicht genügt.
 - **Mehr als 999 Sicherungen in einer Sekunde** und eine andere Spracheinstellung (`LC_COLLATE`) als die Standardsprache sind nicht geprüft.
 - **Verschlüsselung der Sicherung.** Sie liegt im Klartext. Sie enthält den **privaten Signaturschlüssel** des Servers und **alle Nachrichten im Klartext**: Lege sie nur dort ab, wo nur du lesen darfst, und kopiere sie nicht ungeschützt auf fremde Speicher.
 - **Gelöschte Nachrichten** stehen in älteren Sicherungen weiter (siehe oben).
@@ -226,7 +226,7 @@ Die Programmdatei und der darin eingebettete Web-Client sind für alle Server **
 
 ## Der Servername ist fest
 
-Beim **ersten Start** schreibt der Server `SHIPIT_SERVER_NAME` in die Datei `identity.json` im Datenverzeichnis. Ab dann vergleicht er bei jedem Start:
+Beim **ersten Start** schreibt der Server `SPEAKEASY_SERVER_NAME` in die Datei `identity.json` im Datenverzeichnis. Ab dann vergleicht er bei jedem Start:
 
 ```text
 servername weicht vom gespeicherten Namen ab: gespeichert "chat.example.org", konfiguriert "neu.example.org" (siehe Handbuch, Servername)
@@ -234,16 +234,16 @@ servername weicht vom gespeicherten Namen ab: gespeichert "chat.example.org", ko
 
 Der Server startet dann nicht (Exit-Code `2`). **Grund:** Der Servername steckt in jeder Kennung (`@anna:chat.example.org`). Ändert er sich, sind alle Kennungen ungültig.
 
-- **Die erreichbare Adresse** ist keine Pflicht: Ohne `SHIPIT_PUBLIC_BASE_URL` gilt die Adresse, unter der der Browser den Server aufruft ([ADR 0007](../../adr/0007-adresse-aus-der-anfrage.md)). Mit gesetztem Wert gilt genau diese und du kannst sie jederzeit ändern. Name und Adresse sind absichtlich getrennt.
+- **Die erreichbare Adresse** ist keine Pflicht: Ohne `SPEAKEASY_PUBLIC_BASE_URL` gilt die Adresse, unter der der Browser den Server aufruft ([ADR 0007](../../adr/0007-adresse-aus-der-anfrage.md)). Mit gesetztem Wert gilt genau diese und du kannst sie jederzeit ändern. Name und Adresse sind absichtlich getrennt.
 - Den **Servernamen** zu ändern ist **nicht vorgesehen**. Wähle ihn zu Beginn mit Bedacht. Ein Umzug auf einen neuen Namen wird erst mit der Kontoumzug-Funktion (Meilenstein M9) möglich.
 - `identity.json` gehört in die Datensicherung. Fehlt die Datei, schreibt der Server beim nächsten Start den *konfigurierten* Namen neu fest. Stelle deshalb bei einer Wiederherstellung sicher, dass der Name zur wiederhergestellten Datenbank passt.
 
 ## Anhänge und Anwesenheit
 
-- **Anhänge** liegen im Klartext unter `<SHIPIT_DATA_DIR>/anhaenge/`. Eine Sicherung der Datenbank allein enthält **keine** Dateien, eine des Verzeichnisses allein keine Zuordnung: **sichere beides gemeinsam**. Eine Datei, deren Nachricht gelöscht wurde, ist aus dem Verzeichnis entfernt; **ältere Sicherungen enthalten sie weiter**.
+- **Anhänge** liegen im Klartext unter `<SPEAKEASY_DATA_DIR>/anhaenge/`. Eine Sicherung der Datenbank allein enthält **keine** Dateien, eine des Verzeichnisses allein keine Zuordnung: **sichere beides gemeinsam**. Eine Datei, deren Nachricht gelöscht wurde, ist aus dem Verzeichnis entfernt; **ältere Sicherungen enthalten sie weiter**.
 - **Größe:** höchstens 25 MiB je Datei.
-- **Tageskontingent je Konto (Prüfbericht M2):** `SHIPIT_ATTACH_QUOTA_MB`, Standard 500 MiB je 24 Stunden (gleitendes Fenster seit dem Upload, nicht Kalendertag). Ist das Kontingent erreicht, lehnt der Server weitere Uploads mit 429 (`quota_exceeded`) ab; der Platz wird **vor** dem Speichern vorgemerkt (gleiches Muster wie die Grenze der ungesendeten Uploads, Prüfbericht A1), damit es auch bei gleichzeitigen Uploads gilt (belegt: `TestAttachQuotaHoldsUnderConcurrency`, 20 parallele Uploads à 1 MiB gegen ein Kontingent von 10 MiB ergeben genau 10 angenommene). **Gemessen (Prüfbericht):** Ohne Kontingent speicherte ein Konto 200 MiB in 3,4 s, ohne an eine Grenze zu stoßen.
-- **Mindest-Freispeicher (Prüfbericht M2):** `SHIPIT_ATTACH_MIN_FREE_MB`, Standard 1024 MiB (1 GiB). Unterschreitet der freie Speicherplatz im Datenverzeichnis diesen Wert, lehnt der Server **jeden** Upload mit 507 (Insufficient Storage) ab, unabhängig vom Kontingent des einzelnen Kontos: Das schützt die Platte selbst (Datenbank, Protokolle brauchen ebenfalls Platz). Lässt sich der freie Speicher nicht ermitteln (nur auf Linux unterstützt), wird nur diese Prüfung übersprungen, das Kontingent gilt unverändert weiter.
+- **Tageskontingent je Konto (Prüfbericht M2):** `SPEAKEASY_ATTACH_QUOTA_MB`, Standard 500 MiB je 24 Stunden (gleitendes Fenster seit dem Upload, nicht Kalendertag). Ist das Kontingent erreicht, lehnt der Server weitere Uploads mit 429 (`quota_exceeded`) ab; der Platz wird **vor** dem Speichern vorgemerkt (gleiches Muster wie die Grenze der ungesendeten Uploads, Prüfbericht A1), damit es auch bei gleichzeitigen Uploads gilt (belegt: `TestAttachQuotaHoldsUnderConcurrency`, 20 parallele Uploads à 1 MiB gegen ein Kontingent von 10 MiB ergeben genau 10 angenommene). **Gemessen (Prüfbericht):** Ohne Kontingent speicherte ein Konto 200 MiB in 3,4 s, ohne an eine Grenze zu stoßen.
+- **Mindest-Freispeicher (Prüfbericht M2):** `SPEAKEASY_ATTACH_MIN_FREE_MB`, Standard 1024 MiB (1 GiB). Unterschreitet der freie Speicherplatz im Datenverzeichnis diesen Wert, lehnt der Server **jeden** Upload mit 507 (Insufficient Storage) ab, unabhängig vom Kontingent des einzelnen Kontos: Das schützt die Platte selbst (Datenbank, Protokolle brauchen ebenfalls Platz). Lässt sich der freie Speicher nicht ermitteln (nur auf Linux unterstützt), wird nur diese Prüfung übersprungen, das Kontingent gilt unverändert weiter.
 - **Grenze:** Beide Werte liegen im Arbeitsspeicher **eines** Prozesses (wie die Grenze der ungesendeten Uploads); mehrere Server-Prozesse an einer Datenbank werden ohnehin nicht unterstützt.
 - **Ungesendete Uploads:** höchstens 20 je Konto. Die Grenze gilt **auch bei gleichzeitigen Uploads** (belegt, Prüfbericht A1: früher wurden 100 von 100 gleichzeitigen Uploads angenommen, weil der Server zuerst zählte und danach speicherte; Test `TestPendingUploadLimitHoldsUnderParallelUploads`). Ein gescheiterter Upload (zu groß, leer, abgebrochen) gibt seinen Platz zurück (`TestFailedUploadsReleaseTheirSlot`). **Grenze:** Die Zählung der gerade laufenden Uploads liegt im Arbeitsspeicher **eines** Prozesses; mehrere Server-Prozesse an einer Datenbank werden ohnehin nicht unterstützt (siehe Anwesenheit).
 - **Aufräumen:** Der Server entfernt alle 10 Minuten hochgeladene Dateien, die seit über einer Stunde an keiner Nachricht hängen, sowie Dateien ohne Eintrag in der Datenbank **und unfertige Dateien (`.tmp-…`), die ein harter Abbruch (`kill -9`, Stromausfall) zurückgelassen hat und die älter als eine Stunde sind** (Prüfbericht A3; Test `TestCleanupOrphansAlsoSweepsOldTempFiles`; ein echter Absturz wurde nicht nachgestellt, nur die zurückgebliebene Datei) (laut Programmtext erscheint dann die Meldung „Anhänge aufgeräumt“ im Protokoll; am laufenden Server nicht geprüft). Die Aufräumfunktion ist in Tests belegt, nicht unter Last.
@@ -254,9 +254,9 @@ Der Server startet dann nicht (Exit-Code `2`). **Grund:** Der Servername steckt 
 
 Der Server enthält einen **eigenen Medienserver** für private Sprachgespräche ([ADR 0010](../../adr/0010-medienserver.md)). Er läuft im selben Prozess, braucht keinen zusätzlichen Dienst und keine zusätzliche Software.
 
-- **Port freigeben:** Der Medienserver belegt **einen Port für UDP und für TCP** (`SHIPIT_MEDIA_PORT`, Standard 7881). In der Firewall des Servers müssen **beide Protokolle** auf diesem Port von außen erreichbar sein. Er läuft **nicht** hinter Caddy: Der Reverse-Proxy leitet nur das Web (HTTPS und WebSocket), der Medienport wird direkt erreicht.
-- **Hinter NAT** (zum Beispiel ein Anbieter mit privater und öffentlicher Adresse): Trage die öffentliche Adresse in `SHIPIT_MEDIA_PUBLIC_IPS` ein. Ohne die Einstellung meldet der Server die Adressen seiner Netzwerkschnittstellen; Clients außerhalb des Netzes erreichen ihn dann nicht.
-- **Start:** Ist der Port belegt, bricht der Server mit einer klaren Meldung ab (`Medienserver`, mit Port). Beim Start steht „Medienserver bereit“ mit dem Port im Protokoll. Befehle wie `shipitd invite` starten den Medienserver nicht und stören ihn nicht.
+- **Port freigeben:** Der Medienserver belegt **einen Port für UDP und für TCP** (`SPEAKEASY_MEDIA_PORT`, Standard 7881). In der Firewall des Servers müssen **beide Protokolle** auf diesem Port von außen erreichbar sein. Er läuft **nicht** hinter Caddy: Der Reverse-Proxy leitet nur das Web (HTTPS und WebSocket), der Medienport wird direkt erreicht.
+- **Hinter NAT** (zum Beispiel ein Anbieter mit privater und öffentlicher Adresse): Trage die öffentliche Adresse in `SPEAKEASY_MEDIA_PUBLIC_IPS` ein. Ohne die Einstellung meldet der Server die Adressen seiner Netzwerkschnittstellen; Clients außerhalb des Netzes erreichen ihn dann nicht.
+- **Start:** Ist der Port belegt, bricht der Server mit einer klaren Meldung ab (`Medienserver`, mit Port). Beim Start steht „Medienserver bereit“ mit dem Port im Protokoll. Befehle wie `speakeasyd invite` starten den Medienserver nicht und stören ihn nicht.
 - **Protokoll:** Bei jedem Gespräch schreibt der Server je Teilnehmer die gewählte Route (`Medienroute`, zum Beispiel `host/udp`). So siehst du, ob ein Gespräch direkt über UDP oder über TCP läuft.
 - **Nur im Arbeitsspeicher:** Laufende Anrufe und Medien-Sitzungen überleben keinen Neustart. Mehrere Server-Prozesse hinter einem Verteiler werden nicht unterstützt.
 - **Daten:** Der Server speichert keinen Ton und keine Aufzeichnung. Die Gespräche sind **nicht** Ende-zu-Ende verschlüsselt; der Server ist die Gegenstelle der Browser und könnte technisch mithören.
@@ -271,19 +271,19 @@ Der Server enthält einen **eigenen Medienserver** für private Sprachgespräche
 
 | Pfad | Inhalt | Rechte |
 |---|---|---|
-| `<SHIPIT_DATA_DIR>/` | alle Daten des Servers | `0700` (nur der Benutzer des Servers) |
-| `<SHIPIT_DATA_DIR>/identity.json` | festgeschriebener Servername und Zeitpunkt | `0600` |
-| `<SHIPIT_DATA_DIR>/anhaenge/` | hochgeladene Dateien, je Datei eine zufällige Kennung, in Unterordnern nach den ersten zwei Zeichen | `0700` |
+| `<SPEAKEASY_DATA_DIR>/` | alle Daten des Servers | `0700` (nur der Benutzer des Servers) |
+| `<SPEAKEASY_DATA_DIR>/identity.json` | festgeschriebener Servername und Zeitpunkt | `0600` |
+| `<SPEAKEASY_DATA_DIR>/anhaenge/` | hochgeladene Dateien, je Datei eine zufällige Kennung, in Unterordnern nach den ersten zwei Zeichen | `0700` |
 
 Der Server läuft **nicht als root**. Lege einen eigenen Benutzer an und gib ihm nur das Datenverzeichnis.
 
 ## Protokolle
 
-Der Server schreibt Textprotokolle nach `stderr` (bei systemd: ins Journal). Die Ausführlichkeit steuert `SHIPIT_LOG_LEVEL`. Beim Start erscheint eine Zeile mit der Konfiguration; sie enthält **keine** Geheimnisse. Protokolle enthalten nie Passwörter, Token oder Nachrichteninhalte.
+Der Server schreibt Textprotokolle nach `stderr` (bei systemd: ins Journal). Die Ausführlichkeit steuert `SPEAKEASY_LOG_LEVEL`. Beim Start erscheint eine Zeile mit der Konfiguration; sie enthält **keine** Geheimnisse. Protokolle enthalten nie Passwörter, Token oder Nachrichteninhalte.
 
 ## Hinter einem Reverse-Proxy
 
-Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht, **hinter einem Reverse-Proxy** zu laufen, der TLS übernimmt. Der Proxy leitet alle Pfade weiter und muss `https` nach außen anbieten, sonst verweigern Browser Mikrofon und Bildschirmfreigabe. Die Vorlage für Caddy steht in `deploy/caddy/Caddyfile.example`: ein einziger Block mit `reverse_proxy 127.0.0.1:8080`.
+Der Server spricht nur Klartext-HTTP auf `SPEAKEASY_LISTEN` und ist dafür gedacht, **hinter einem Reverse-Proxy** zu laufen, der TLS übernimmt. Der Proxy leitet alle Pfade weiter und muss `https` nach außen anbieten, sonst verweigern Browser Mikrofon und Bildschirmfreigabe. Die Vorlage für Caddy steht in `deploy/caddy/Caddyfile.example`: ein einziger Block mit `reverse_proxy 127.0.0.1:8080`.
 
 **Geprüft** (Testserver: Ubuntu 26.04, Caddy 2.6.2, PostgreSQL 18.6, Chromium 153 als Client im Heimnetz, Zertifikat von Caddys eigener Zertifizierungsstelle `tls internal`):
 
@@ -291,7 +291,7 @@ Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht,
 - Echtzeit läuft über `wss://`. Eine Nachricht kam bei einem zweiten Browser nach 81 ms an, das Löschen ebenfalls live. Nach 70 Sekunden ohne Verkehr kam die nächste Nachricht noch an (keine Trennung durch den Proxy; **längere Ruhezeiten wurden nicht geprüft**).
 - Die Sicherheits-Kopfzeilen des Servers (`Content-Security-Policy`) kommen durch den Proxy.
 - `Origin`-Schutz durch den Proxy: richtige Origin am WebSocket 101, fremde Origin 403, falsches Schema (`http://` statt `https://`) 403, ohne Origin (Programme ohne Browser) 101. Ein `POST` mit fremder Origin: 403.
-- **Login-Sperre:** Mit `SHIPIT_TRUSTED_PROXY_HEADER=X-Forwarded-For` sieht der Server die Adresse des **Clients**, nicht die des Proxys (in der Datenbank steht die Client-Adresse). Nach 10 Fehlversuchen kam 429. Gefälschte `X-Forwarded-For`-Werte, die ein Client mitschickt, umgingen die Sperre **nicht**: Caddy ersetzt die Kopfzeile von Clients, denen es nicht vertraut (Standardverhalten von Caddy, hier gemessen). Seit Prüfbericht B4 prüft zusätzlich der Server selbst, dass die Verbindung von einem vertrauenswürdigen Proxy kommt (siehe oben); diese Messung am Testserver stammt noch aus der Zeit davor und wurde danach **nicht** wiederholt.
+- **Login-Sperre:** Mit `SPEAKEASY_TRUSTED_PROXY_HEADER=X-Forwarded-For` sieht der Server die Adresse des **Clients**, nicht die des Proxys (in der Datenbank steht die Client-Adresse). Nach 10 Fehlversuchen kam 429. Gefälschte `X-Forwarded-For`-Werte, die ein Client mitschickt, umgingen die Sperre **nicht**: Caddy ersetzt die Kopfzeile von Clients, denen es nicht vertraut (Standardverhalten von Caddy, hier gemessen). Seit Prüfbericht B4 prüft zusätzlich der Server selbst, dass die Verbindung von einem vertrauenswürdigen Proxy kommt (siehe oben); diese Messung am Testserver stammt noch aus der Zeit davor und wurde danach **nicht** wiederholt.
 - Alle Migrationen (0001 bis 0003) laufen auf PostgreSQL 18.6 aus Ubuntu.
 
 **Nicht geprüft:** Zertifikate über öffentliches ACME (der Testname `chat.example.org` ist reserviert, dafür gibt es kein öffentliches Zertifikat), andere Proxys (nginx, Traefik), Betrieb im offenen Internet, Lastverhalten und Verbindungen länger als 70 Sekunden ohne Verkehr.
@@ -301,21 +301,21 @@ Der Server spricht nur Klartext-HTTP auf `SHIPIT_LISTEN` und ist dafür gedacht,
 | Meldung oder Verhalten | Ursache | Abhilfe |
 |---|---|---|
 | `Pflichtwert … fehlt` | Pflichteinstellung nicht gesetzt | Wert setzen ([Konfigurationsreferenz](konfigurationsreferenz.md)) |
-| `unbekannte Einstellung SHIPIT_…` | Tippfehler im Namen | Schreibweise prüfen; die Referenz listet alle gültigen Namen |
+| `unbekannte Einstellung SPEAKEASY_…` | Tippfehler im Namen | Schreibweise prüfen; die Referenz listet alle gültigen Namen |
 | `servername weicht vom gespeicherten Namen ab` | Name wurde nach dem ersten Start geändert | Alten Namen zurücksetzen ([Der Servername ist fest](#der-servername-ist-fest)) |
-| `http ist nur mit SHIPIT_ALLOW_INSECURE_HTTP=true erlaubt` | Öffentliche Adresse beginnt mit `http://` | `https://` verwenden; `http` nur für lokale Entwicklung |
+| `http ist nur mit SPEAKEASY_ALLOW_INSECURE_HTTP=true erlaubt` | Öffentliche Adresse beginnt mit `http://` | `https://` verwenden; `http` nur für lokale Entwicklung |
 | `ungültiger Servername … IP-Adressen sind als Servername nicht erlaubt` | Servername ist eine IP-Adresse | Einen Hostnamen verwenden, z. B. `chat.example.org` |
 | Exit-Code `2` beim Start | Konfiguration ungültig oder Namenskonflikt | Die Ausgabe nennt jedes Problem einzeln |
-| Nutzer meldet „zu viele Fehlversuche“ | Sperre nach 10 Fehlversuchen in 10 Minuten | Warten (die Meldung nennt die Minuten). Hinter einem Proxy ohne `SHIPIT_TRUSTED_PROXY_HEADER` teilen sich **alle** Nutzer eine Adresse und sperren sich gegenseitig |
+| Nutzer meldet „zu viele Fehlversuche“ | Sperre nach 10 Fehlversuchen in 10 Minuten | Warten (die Meldung nennt die Minuten). Hinter einem Proxy ohne `SPEAKEASY_TRUSTED_PROXY_HEADER` teilen sich **alle** Nutzer eine Adresse und sperren sich gegenseitig |
 | Einladungslink verloren | Der Link wird nur einmal angezeigt | Neue Einladung erstellen |
-| Besitzer ausgesperrt | Passwort vergessen | `shipitd reset-password NAME` |
-| Nutzer meldet, sich nicht anmelden zu können, obwohl das Passwort stimmt und 10 Minuten vergangen sind | Anmeldesperre (10 Fehlversuche in 10 Minuten je Name) hängt noch | `shipitd unlock NAME` |
-| Konto soll kein Zugriff mehr haben (z. B. Mitarbeiter ausgeschieden) | — | `shipitd disable NAME`; Rückgängig mit `shipitd enable NAME` |
-| Browser meldet bei der Echtzeit-Verbindung 403 | `Origin` passt nicht zur Adresse des Servers (bei gesetztem `SHIPIT_PUBLIC_BASE_URL` diese; sonst Schema und Host der Anfrage): falsche Adresse, Proxy verändert `Host` oder `Origin`, http statt https | Adresse und Proxy prüfen; ohne feste Adresse muss der Proxy `Host` unverändert weiterreichen |
-| Anmeldung scheitert mit `insecure_transport` (400) | Der Server ist ohne feste Adresse über `http` aufgerufen worden | Über `https` aufrufen; hinter einem Proxy `SHIPIT_TRUSTED_PROXY_HEADER` setzen, damit `X-Forwarded-Proto` gilt |
+| Besitzer ausgesperrt | Passwort vergessen | `speakeasyd reset-password NAME` |
+| Nutzer meldet, sich nicht anmelden zu können, obwohl das Passwort stimmt und 10 Minuten vergangen sind | Anmeldesperre (10 Fehlversuche in 10 Minuten je Name) hängt noch | `speakeasyd unlock NAME` |
+| Konto soll kein Zugriff mehr haben (z. B. Mitarbeiter ausgeschieden) | — | `speakeasyd disable NAME`; Rückgängig mit `speakeasyd enable NAME` |
+| Browser meldet bei der Echtzeit-Verbindung 403 | `Origin` passt nicht zur Adresse des Servers (bei gesetztem `SPEAKEASY_PUBLIC_BASE_URL` diese; sonst Schema und Host der Anfrage): falsche Adresse, Proxy verändert `Host` oder `Origin`, http statt https | Adresse und Proxy prüfen; ohne feste Adresse muss der Proxy `Host` unverändert weiterreichen |
+| Anmeldung scheitert mit `insecure_transport` (400) | Der Server ist ohne feste Adresse über `http` aufgerufen worden | Über `https` aufrufen; hinter einem Proxy `SPEAKEASY_TRUSTED_PROXY_HEADER` setzen, damit `X-Forwarded-Proto` gilt |
 | Anmeldung scheitert mit `bad_host` (400) | Die Host-Zeile der Anfrage ist keine gültige Adresse | Den Proxy prüfen, der den Host verändert |
 | Die Echtzeit-Verbindung eines Nutzers wird mit 429 abgelehnt, Nachrichten kommen nicht live an | mehr als 20 gleichzeitige Echtzeit-Verbindungen für dieses Konto (jeder offene Tab und jedes Gerät zählt eine) | Nicht benötigte Tabs und Geräte schließen |
-| Beim Start: `Medienserver … address already in use` (Exit-Code `2`) | Der Medienport ist schon belegt (UDP oder TCP) | Einen anderen Port in `SHIPIT_MEDIA_PORT` setzen oder das andere Programm beenden |
-| Nutzer sehen „Medienverbindung fehlgeschlagen.“ | Der Medienport ist von ihrem Netz aus nicht erreichbar (Firewall, fehlende Freigabe für UDP **und** TCP) oder `SHIPIT_MEDIA_PUBLIC_IPS` fehlt hinter NAT | Port für UDP und TCP freigeben; hinter NAT die öffentliche Adresse eintragen |
+| Beim Start: `Medienserver … address already in use` (Exit-Code `2`) | Der Medienport ist schon belegt (UDP oder TCP) | Einen anderen Port in `SPEAKEASY_MEDIA_PORT` setzen oder das andere Programm beenden |
+| Nutzer sehen „Medienverbindung fehlgeschlagen.“ | Der Medienport ist von ihrem Netz aus nicht erreichbar (Firewall, fehlende Freigabe für UDP **und** TCP) oder `SPEAKEASY_MEDIA_PUBLIC_IPS` fehlt hinter NAT | Port für UDP und TCP freigeben; hinter NAT die öffentliche Adresse eintragen |
 | Nutzer sehen „Medienserver nicht verfügbar.“ | Der Medienserver läuft nicht oder ist nicht angebunden | Beim Start nach „Medienserver bereit“ im Protokoll suchen |
 | Gespräche klappen im Heimnetz, aber nicht von unterwegs | Das mobile Netz oder ein Firmennetz sperrt den Medienport; ein Relay über 443 gibt es nicht | Anderes Netz versuchen; der Plan-Punkt „TURN über 443“ ist offen |

@@ -72,7 +72,7 @@ export function formatCount(n: number): string {
   return n > 99 ? "99+" : String(n);
 }
 
-/** Titel des Browser-Tabs: „(3) shipit-connect“, wenn etwas ungelesen ist. */
+/** Titel des Browser-Tabs: „(3) OpenSpeakeasy“, wenn etwas ungelesen ist. */
 export function titleFor(base: string, unread: number): string {
   return unread > 0 ? `(${formatCount(unread)}) ${base}` : base;
 }

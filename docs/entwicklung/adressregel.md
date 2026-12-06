@@ -13,7 +13,7 @@ seit: M1
 ## Die Regeln
 
 1. **Alle Adressen sind Konfiguration.** Sie kommen aus Umgebungsvariablen oder der Konfigurationsdatei, nie aus dem Code.
-2. **Pflichtwerte haben keinen Standardwert** (`SHIPIT_SERVER_NAME`, `SHIPIT_PUBLIC_BASE_URL`, `SHIPIT_DATA_DIR`, `SHIPIT_DATABASE_URL`). Fehlt einer, bricht der Start ab. Standardwerte gibt es nur für Grenzen, Zeiten und Ports.
+2. **Pflichtwerte haben keinen Standardwert** (`SPEAKEASY_SERVER_NAME`, `SPEAKEASY_PUBLIC_BASE_URL`, `SPEAKEASY_DATA_DIR`, `SPEAKEASY_DATABASE_URL`). Fehlt einer, bricht der Start ab. Standardwerte gibt es nur für Grenzen, Zeiten und Ports.
 3. **Servername und Adresse sind getrennt.** Der Servername ist die Identität (steckt in Kennungen, danach fest), die Adresse darf sich ändern.
 4. **Web-Client:** relative Adressen; alles Übrige holt er beim Start von `GET /config`. Ein Build gilt für alle Betreiber.
 5. **Desktop- und Mobil-Clients:** kein eingebauter Server. Der Nutzer gibt eine Adresse ein oder öffnet einen Einladungslink. Die Serverliste sind Nutzerdaten.

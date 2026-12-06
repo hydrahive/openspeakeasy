@@ -1,5 +1,5 @@
 # Reverse-Proxy-Vorlage für ein Heimnetz OHNE eigene Domain (Caddy 2). Der Server läuft im Host-Modus
-# (SHIPIT_PUBLIC_BASE_URL nicht gesetzt, SHIPIT_TRUSTED_PROXY_HEADER=X-Forwarded-For). Siehe
+# (SPEAKEASY_PUBLIC_BASE_URL nicht gesetzt, SPEAKEASY_TRUSTED_PROXY_HEADER=X-Forwarded-For). Siehe
 # docs/manual/server/installation.md und ADR 0007.
 #
 # Caddy nimmt jede Adresse an, unter der der Rechner erreichbar ist (IP, Name im Heimnetz), und stellt das
@@ -11,7 +11,7 @@
 {
 	local_certs
 	on_demand_tls {
-		ask http://<shipitd-adresse>/healthz
+		ask http://<speakeasyd-adresse>/healthz
 	}
 }
 https:// {
@@ -19,5 +19,5 @@ https:// {
 		on_demand
 	}
 	encode zstd gzip
-	reverse_proxy <shipitd-adresse>
+	reverse_proxy <speakeasyd-adresse>
 }

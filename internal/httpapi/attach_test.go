@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/config"
-	"shipit-connect/internal/rooms"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/rooms"
 )
 
 // png ist ein gültiger, winziger PNG-Kopf (die Erkennung liest nur die ersten Bytes).

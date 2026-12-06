@@ -26,8 +26,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"shipit-connect/internal/db"
-	"shipit-connect/internal/password"
+	"openspeakeasy/internal/db"
+	"openspeakeasy/internal/password"
 )
 
 // Rollen. Weitere Rollen mit Rechte-Overrides folgen mit M3 (Plan 6.4).
@@ -256,7 +256,7 @@ func (s *Service) throttleReserve(ctx context.Context, kind, username, ip string
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('shipit.throttle.' || $1))", kind); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('speakeasy.throttle.' || $1))", kind); err != nil {
 		return 0, err
 	}
 	var n int

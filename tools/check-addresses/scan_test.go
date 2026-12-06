@@ -55,7 +55,7 @@ func TestErlaubtesWirdNichtGemeldet(t *testing.T) {
 		"Go-Aufruf":              {"internal/x/x.go", `log.Info("x"); d.Name(); cfg.Listen; os.Exit(1)`},
 		"Go-Felder":              {"internal/x/x.go", `i.name; i.pro; x.int; s.name`},
 		"Dateiname":              {"internal/x/x.go", `// siehe config.go und scan_test.go`},
-		"Platzhalter-URL":        {"deploy/Caddyfile", `https://{$SHIPIT_HOST}/x`},
+		"Platzhalter-URL":        {"deploy/Caddyfile", `https://{$SPEAKEASY_HOST}/x`},
 		"Versionsnummer":         {"internal/x/x.go", `v := "1.2.3"`},
 		"Wort mit Doppelpunkt":   {"internal/x/x.go", `// Regel::ca und a::b`},
 		"dev-Konfiguration":      {"deploy/dev/compose.yml", `url: http://localhost:8080`},
@@ -188,7 +188,7 @@ func TestBuildGegenprobeUndBegrenzteAusnahme(t *testing.T) {
 	for name, inhalt := range map[string]string{
 		"IP":     `fetch("http://203.0.113.9/api")`,
 		"Domain": `const s="chat.mein-server.de"`,
-		"URL":    `location="https://shipit.mein-server.de/x"`,
+		"URL":    `location="https://speakeasy.mein-server.de/x"`,
 	} {
 		_ = os.WriteFile(filepath.Join(assets, "boese.js"), []byte(inhalt+"\n"), 0o644)
 		dateien, _ = BuildDateien(dir, "dist")

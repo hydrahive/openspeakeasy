@@ -1,6 +1,6 @@
-# Löst die tägliche Sicherung aus. Aktivieren: systemctl enable --now shipit-backup.timer
+# Löst die tägliche Sicherung aus. Aktivieren: systemctl enable --now speakeasy-backup.timer
 [Unit]
-Description=Tägliche Sicherung von shipit-connect
+Description=Tägliche Sicherung von OpenSpeakeasy
 
 [Timer]
 OnCalendar=*-*-* 03:30:00

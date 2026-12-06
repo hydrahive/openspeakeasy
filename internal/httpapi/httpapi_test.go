@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"shipit-connect/internal/config"
+	"openspeakeasy/internal/config"
 )
 
 func testConfig(name string) *config.Config {
@@ -37,7 +37,7 @@ func TestEndpoints(t *testing.T) {
 	if code != 200 || m["server_name"] != "a.example.org" || m["public_base_url"] != "https://a.example.org" || m["api_version"] != "1" {
 		t.Errorf("config: %d %v", code, m)
 	}
-	code, m, _ = get(t, h, "/.well-known/shipit/server")
+	code, m, _ = get(t, h, "/.well-known/openspeakeasy/server")
 	if code != 200 || m["server_name"] != "a.example.org" || m["base_url"] != "https://a.example.org" {
 		t.Errorf("well-known: %d %v", code, m)
 	}

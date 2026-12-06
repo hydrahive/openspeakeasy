@@ -3,8 +3,8 @@ package main
 import (
 	"time"
 
-	"shipit-connect/internal/httpapi"
-	"shipit-connect/internal/media"
+	"openspeakeasy/internal/httpapi"
+	"openspeakeasy/internal/media"
 )
 
 // mediaAdapter schließt den Medienserver an die kleine Schnittstelle von httpapi an. Er enthält keine

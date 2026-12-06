@@ -1,8 +1,8 @@
-# shipit-connect – Aufgaben für Entwickler. `make help` zeigt alles.
+# OpenSpeakeasy – Aufgaben für Entwickler. `make help` zeigt alles.
 GO      ?= go
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unbekannt)
-LDFLAGS := -X shipit-connect/internal/buildinfo.Version=$(VERSION) -X shipit-connect/internal/buildinfo.Commit=$(COMMIT)
+LDFLAGS := -X openspeakeasy/internal/buildinfo.Version=$(VERSION) -X openspeakeasy/internal/buildinfo.Commit=$(COMMIT)
 
 .PHONY: help web web-test e2e db build test vet fmt-check addresses thirdparty docs docs-verify docs-check wiki-dry check hooks clean
 
@@ -16,17 +16,17 @@ web: ## Weboberfläche bauen (clients/web -> internal/webui/dist, wird ins Progr
 web-test: ## Unit-Tests der Weboberfläche (Vitest)
 	cd clients/web && npm ci && npm test
 
-db: ## Private Test-Datenbank starten (tools/devdb), falls SHIPIT_TEST_DATABASE_URL nicht gesetzt ist
-	@if [ -z "$$SHIPIT_TEST_DATABASE_URL" ]; then tools/devdb/devdb.sh start >/dev/null; fi
+db: ## Private Test-Datenbank starten (tools/devdb), falls SPEAKEASY_TEST_DATABASE_URL nicht gesetzt ist
+	@if [ -z "$$SPEAKEASY_TEST_DATABASE_URL" ]; then tools/devdb/devdb.sh start >/dev/null; fi
 
 e2e: web build db ## Ende-zu-Ende-Tests im echten Browser (Playwright) gegen Programm und Datenbank
-	cd clients/web && SHIPIT_TEST_DATABASE_URL=$${SHIPIT_TEST_DATABASE_URL:-$$(../../tools/devdb/devdb.sh url)} npm exec -- playwright test
+	cd clients/web && SPEAKEASY_TEST_DATABASE_URL=$${SPEAKEASY_TEST_DATABASE_URL:-$$(../../tools/devdb/devdb.sh url)} npm exec -- playwright test
 
-build: ## Server bauen (bin/shipitd)
-	$(GO) build -ldflags "$(LDFLAGS)" -o bin/shipitd ./cmd/shipitd
+build: ## Server bauen (bin/speakeasyd)
+	$(GO) build -ldflags "$(LDFLAGS)" -o bin/speakeasyd ./cmd/speakeasyd
 
 test: db ## Alle Go-Tests (inkl. Ende-zu-Ende-Tests T17/T18 mit echter Programmdatei und Datenbank)
-	SHIPIT_TEST_DATABASE_URL=$${SHIPIT_TEST_DATABASE_URL:-$$(tools/devdb/devdb.sh url)} $(GO) test ./...
+	SPEAKEASY_TEST_DATABASE_URL=$${SPEAKEASY_TEST_DATABASE_URL:-$$(tools/devdb/devdb.sh url)} $(GO) test ./...
 
 vet: ## Statische Prüfung
 	$(GO) vet ./...

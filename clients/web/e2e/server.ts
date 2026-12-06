@@ -17,8 +17,8 @@ export interface Running {
 }
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const bin = join(root, "bin/shipitd");
-export const stateFile = join(tmpdir(), "shipit-e2e-state.json");
+const bin = join(root, "bin/speakeasyd");
+export const stateFile = join(tmpdir(), "speakeasy-e2e-state.json");
 
 function freePort(): Promise<number> {
   return new Promise((res, rej) => {
@@ -37,8 +37,8 @@ function run(env: NodeJS.ProcessEnv, args: string[]): string {
 
 export async function start(): Promise<Running> {
   if (!existsSync(bin)) throw new Error(`${bin} fehlt: erst \`make build\` ausführen`);
-  const dbBase = process.env.SHIPIT_TEST_DATABASE_URL;
-  if (!dbBase) throw new Error("SHIPIT_TEST_DATABASE_URL ist nicht gesetzt (make e2e startet die Testdatenbank)");
+  const dbBase = process.env.SPEAKEASY_TEST_DATABASE_URL;
+  if (!dbBase) throw new Error("SPEAKEASY_TEST_DATABASE_URL ist nicht gesetzt (make e2e startet die Testdatenbank)");
   const schema = "e2e_" + Math.random().toString(16).slice(2, 10);
   // eigenes Schema, damit der Lauf nichts anderes berührt
   execFileSync("psql", [dbBase, "-v", "ON_ERROR_STOP=1", "-qc", `CREATE SCHEMA ${schema}`]);
@@ -48,22 +48,22 @@ export async function start(): Promise<Running> {
 
   const port = await freePort();
   const baseURL = `http://127.0.0.1:${port}`;
-  const dir = mkdtempSync(join(tmpdir(), "shipit-e2e-"));
+  const dir = mkdtempSync(join(tmpdir(), "speakeasy-e2e-"));
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
-    SHIPIT_SERVER_NAME: "e2e.example.org",
-    SHIPIT_PUBLIC_BASE_URL: baseURL,
-    SHIPIT_ALLOW_INSECURE_HTTP: "true",
-    SHIPIT_DATA_DIR: dir,
-    SHIPIT_DATABASE_URL: dbURL,
-    SHIPIT_LISTEN: `127.0.0.1:${port}`,
+    SPEAKEASY_SERVER_NAME: "e2e.example.org",
+    SPEAKEASY_PUBLIC_BASE_URL: baseURL,
+    SPEAKEASY_ALLOW_INSECURE_HTTP: "true",
+    SPEAKEASY_DATA_DIR: dir,
+    SPEAKEASY_DATABASE_URL: dbURL,
+    SPEAKEASY_LISTEN: `127.0.0.1:${port}`,
     // Medienserver für Anrufe (ADR 0010): eigener freier Port, Loopback erlaubt (nur für diesen Test).
-    SHIPIT_MEDIA_PORT: String(await freePort()),
-    SHIPIT_MEDIA_ALLOW_LOOPBACK: "true",
+    SPEAKEASY_MEDIA_PORT: String(await freePort()),
+    SPEAKEASY_MEDIA_ALLOW_LOOPBACK: "true",
     // Drosselung je Konto (Prüfbericht M1): Einzelne Tests senden absichtlich viele Nachrichten in Folge (z. B. 60 zum
     // Nachladen älterer Seiten). Sie prüfen den Verlauf, nicht die Drosselung; die prüfen die Go-Tests. Darum großer Puffer.
-    SHIPIT_RATE_MESSAGES_BURST: "500",
-    SHIPIT_RATE_UPLOADS_BURST: "100",
+    SPEAKEASY_RATE_MESSAGES_BURST: "500",
+    SPEAKEASY_RATE_UPLOADS_BURST: "100",
   };
   const ownerLink = run(env, ["invite", "-role", "owner", "-uses", "1", "-note", "e2e"]).split("\n").find((l) => l.includes("/#/einladung/"))!.trim();
   const child: ChildProcess = spawn(bin, [], { env, stdio: ["ignore", "ignore", "pipe"], detached: false });
@@ -92,7 +92,7 @@ export function stop(): void {
   } catch {
     /* schon beendet */
   }
-  const dbBase = process.env.SHIPIT_TEST_DATABASE_URL;
+  const dbBase = process.env.SPEAKEASY_TEST_DATABASE_URL;
   if (dbBase) {
     try {
       execFileSync("psql", [dbBase, "-qc", `DROP SCHEMA IF EXISTS ${s.schema} CASCADE`]);
@@ -105,15 +105,15 @@ export function stop(): void {
 /** Erstellt mit dem Server-Befehl eine neue Einladung (wie ein Betreiber) und liefert den Link. */
 export function newInvite(role: "owner" | "member", uses = 1): string {
   const s = state();
-  const dbBase = process.env.SHIPIT_TEST_DATABASE_URL;
-  if (!dbBase) throw new Error("SHIPIT_TEST_DATABASE_URL ist nicht gesetzt");
+  const dbBase = process.env.SPEAKEASY_TEST_DATABASE_URL;
+  if (!dbBase) throw new Error("SPEAKEASY_TEST_DATABASE_URL ist nicht gesetzt");
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
-    SHIPIT_SERVER_NAME: s.serverName,
-    SHIPIT_PUBLIC_BASE_URL: s.baseURL,
-    SHIPIT_ALLOW_INSECURE_HTTP: "true",
-    SHIPIT_DATA_DIR: s.dataDir,
-    SHIPIT_DATABASE_URL: dbBase + (dbBase.includes("?") ? "&" : "?") + "search_path=" + s.schema,
+    SPEAKEASY_SERVER_NAME: s.serverName,
+    SPEAKEASY_PUBLIC_BASE_URL: s.baseURL,
+    SPEAKEASY_ALLOW_INSECURE_HTTP: "true",
+    SPEAKEASY_DATA_DIR: s.dataDir,
+    SPEAKEASY_DATABASE_URL: dbBase + (dbBase.includes("?") ? "&" : "?") + "search_path=" + s.schema,
   };
   const out = run(env, ["invite", "-role", role, "-uses", String(uses), "-note", "e2e"]);
   return out.split("\n").find((l) => l.includes("/#/einladung/"))!.trim();

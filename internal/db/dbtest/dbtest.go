@@ -13,11 +13,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"shipit-connect/internal/db"
+	"openspeakeasy/internal/db"
 )
 
 // EnvURL nennt die Umgebungsvariable mit der Adresse der Testdatenbank.
-const EnvURL = "SHIPIT_TEST_DATABASE_URL"
+const EnvURL = "SPEAKEASY_TEST_DATABASE_URL"
 
 // BaseURL liefert die Adresse der Testdatenbank oder beendet den Test mit einer Anleitung.
 func BaseURL(t testing.TB) string {

@@ -1,14 +1,14 @@
 ---
-titel: Handbuch shipit-connect
+titel: Handbuch OpenSpeakeasy
 zielgruppe: alle
 stand: aktuell
 geprüft: 2026-12-05
 seit: M1
 ---
 
-# Handbuch shipit-connect
+# Handbuch OpenSpeakeasy
 
-shipit-connect ist ein selbst gehostetes Kommunikationssystem, das mehrere Teams auf eigenen Servern installieren können. Jeder Server ist ein **Knoten** mit eigenen Konten, Räumen und Daten. Menschen nutzen ihn im Web (Desktop- und Mobil-Clients sind geplant); Agenten sollen ihn über eine API und MCP benutzen (**geplant**, Entwurf: [ADR 0012](../adr/0012-knoten-agenten-verzeichnis.md)). Funktionen: Text, Sprache und später Video, Bildschirmfreigabe, gemeinsamer Editor und Fernhilfe. Jeder Betreiber hostet seinen eigenen Server; langfristig können unabhängige Knoten Räume teilen.
+OpenSpeakeasy ist ein selbst gehostetes Kommunikationssystem, das mehrere Teams auf eigenen Servern installieren können. Jeder Server ist ein **Knoten** mit eigenen Konten, Räumen und Daten. Menschen nutzen ihn im Web (Desktop- und Mobil-Clients sind geplant); Agenten sollen ihn über eine API und MCP benutzen (**geplant**, Entwurf: [ADR 0012](../adr/0012-knoten-agenten-verzeichnis.md)). Funktionen: Text, Sprache und später Video, Bildschirmfreigabe, gemeinsamer Editor und Fernhilfe. Jeder Betreiber hostet seinen eigenen Server; Server teilen keine Räume ([ADR 0013](../adr/0013-keine-foederation.md)), ein Client verbindet sich aber mit mehreren Servern (geplant, M7).
 
 > **Wo steht das Projekt?** Es ist im Aufbau (Meilenstein M1, noch nicht abgenommen: [Abnahmematrix](../entwicklung/abnahme-m1.md)). Heute gibt es einen Server (Knoten) mit Konten, Einladungen, Anmeldung, Räumen, Textnachrichten in Echtzeit, Direktnachrichten, Anhängen, Anwesenheit, Sicherung und einem **privaten Sprachgespräch** zwischen zwei Nutzern, dazu einen **Web-Client**. Das alles ist auf **einem Rechner** im Test belegt; ein Gespräch aus zwei getrennten Netzen und der Betrieb auf einem fremden Rechner sind **nicht** belegt. **Noch nicht gebaut** sind der Installationsassistent, Desktop- und Mobil-Clients, der Agenten-Zugang, MCP und der Austausch zwischen Knoten. Jede Seite trägt im Kopf ihren Stand; Seiten über Nichtvorhandenes sind als **geplant** gekennzeichnet. Der Gesamtfahrplan steht im [Entwicklungsplan](../plan/entwicklungsplan.md).
 

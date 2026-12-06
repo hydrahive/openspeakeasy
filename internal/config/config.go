@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"shipit-connect/internal/servername"
+	"openspeakeasy/internal/servername"
 )
 
 // Config sind die geprüften Betreiber-Einstellungen.
@@ -23,7 +23,7 @@ type Config struct {
 	AllowInsecureHTTP bool
 	LogLevel          string
 	DatabaseURL       string // Geheimnis: nie ausgeben; leer = verwaltete PostgreSQL-Instanz (ADR 0011)
-	PGBin             string // SHIPIT_PGBIN: nur wirksam, wenn DatabaseURL leer ist
+	PGBin             string // SPEAKEASY_PGBIN: nur wirksam, wenn DatabaseURL leer ist
 	SessionDays       int
 	ProxyHeader       string
 	TrustedProxies    []*net.IPNet // Netze, deren Kopfzeilen (ProxyHeader, X-Forwarded-Proto) gelten; leer = nur Loopback
@@ -50,11 +50,11 @@ type Config struct {
 }
 
 // ConfigFileEnv nennt die Umgebungsvariable, die auf eine optionale Konfigurationsdatei zeigt.
-const ConfigFileEnv = "SHIPIT_CONFIG_FILE"
+const ConfigFileEnv = "SPEAKEASY_CONFIG_FILE"
 
 // Load liest zuerst die optionale Konfigurationsdatei (Zeilen `SCHLÜSSEL=Wert`), dann die
 // Umgebungsvariablen. Umgebungsvariablen haben Vorrang. environ hat das Format von os.Environ()
-// ("NAME=Wert") und ist für Tests austauschbar. Unbekannte SHIPIT_*-Namen (Tippfehler) werden gemeldet.
+// ("NAME=Wert") und ist für Tests austauschbar. Unbekannte SPEAKEASY_*-Namen (Tippfehler) werden gemeldet.
 func Load(environ []string) (*Config, error) {
 	envMap := map[string]string{}
 	for _, kv := range environ {
@@ -78,14 +78,14 @@ func Load(environ []string) (*Config, error) {
 		known[f.Env] = true
 	}
 	for k, v := range envMap {
-		if strings.HasPrefix(k, "SHIPIT_") && v != "" {
+		if strings.HasPrefix(k, "SPEAKEASY_") && v != "" {
 			values[k] = v
 		}
 	}
 
 	var problems []string
 	for k := range values {
-		if strings.HasPrefix(k, "SHIPIT_") && !known[k] && k != ConfigFileEnv {
+		if strings.HasPrefix(k, "SPEAKEASY_") && !known[k] && k != ConfigFileEnv {
 			problems = append(problems, fmt.Sprintf("unbekannte Einstellung %s (Tippfehler? siehe Konfigurationsreferenz im Handbuch)", k))
 		}
 	}
@@ -108,15 +108,15 @@ func Load(environ []string) (*Config, error) {
 	for _, f := range Fields {
 		v := get(f)
 		switch f.Env {
-		case "SHIPIT_SERVER_NAME":
+		case "SPEAKEASY_SERVER_NAME":
 			c.ServerName = v
-		case "SHIPIT_PUBLIC_BASE_URL":
+		case "SPEAKEASY_PUBLIC_BASE_URL":
 			c.PublicBaseURL = v
-		case "SHIPIT_DATA_DIR":
+		case "SPEAKEASY_DATA_DIR":
 			c.DataDir = v
-		case "SHIPIT_LISTEN":
+		case "SPEAKEASY_LISTEN":
 			c.Listen = v
-		case "SHIPIT_ALLOW_INSECURE_HTTP":
+		case "SPEAKEASY_ALLOW_INSECURE_HTTP":
 			switch strings.ToLower(v) {
 			case "true", "1", "yes":
 				c.AllowInsecureHTTP = true
@@ -124,21 +124,21 @@ func Load(environ []string) (*Config, error) {
 			default:
 				problems = append(problems, fmt.Sprintf("%s: erwartet true oder false, war %q", f.Env, v))
 			}
-		case "SHIPIT_LOG_LEVEL":
+		case "SPEAKEASY_LOG_LEVEL":
 			c.LogLevel = strings.ToLower(v)
-		case "SHIPIT_DATABASE_URL":
+		case "SPEAKEASY_DATABASE_URL":
 			c.DatabaseURL = v
-		case "SHIPIT_PGBIN":
+		case "SPEAKEASY_PGBIN":
 			c.PGBin = v
-		case "SHIPIT_SESSION_DAYS":
+		case "SPEAKEASY_SESSION_DAYS":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 || n > 365 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl von 1 bis 365, war %q", f.Env, v))
 			}
 			c.SessionDays = n
-		case "SHIPIT_TRUSTED_PROXY_HEADER":
+		case "SPEAKEASY_TRUSTED_PROXY_HEADER":
 			c.ProxyHeader = http.CanonicalHeaderKey(strings.TrimSpace(v))
-		case "SHIPIT_TRUSTED_PROXIES":
+		case "SPEAKEASY_TRUSTED_PROXIES":
 			c.TrustedProxies = nil
 			for _, e := range strings.Split(v, ",") {
 				e = strings.TrimSpace(e)
@@ -147,18 +147,18 @@ func Load(environ []string) (*Config, error) {
 				}
 				n, err := ParseProxyNet(e)
 				if err != nil {
-					problems = append(problems, fmt.Sprintf("SHIPIT_TRUSTED_PROXIES: %q ist keine IP-Adresse und kein Bereich (z. B. Adresse oder Adresse/Länge)", e))
+					problems = append(problems, fmt.Sprintf("SPEAKEASY_TRUSTED_PROXIES: %q ist keine IP-Adresse und kein Bereich (z. B. Adresse oder Adresse/Länge)", e))
 					continue
 				}
 				c.TrustedProxies = append(c.TrustedProxies, n)
 			}
-		case "SHIPIT_MEDIA_PORT":
+		case "SPEAKEASY_MEDIA_PORT":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 || n > 65535 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet einen Port von 1 bis 65535, war %q", f.Env, v))
 			}
 			c.MediaPort = n
-		case "SHIPIT_MEDIA_PUBLIC_IPS":
+		case "SPEAKEASY_MEDIA_PUBLIC_IPS":
 			c.MediaPublicIPs = nil
 			for _, ip := range strings.Split(v, ",") {
 				ip = strings.TrimSpace(ip)
@@ -167,7 +167,7 @@ func Load(environ []string) (*Config, error) {
 				}
 				c.MediaPublicIPs = append(c.MediaPublicIPs, ip)
 			}
-		case "SHIPIT_MEDIA_ALLOW_LOOPBACK":
+		case "SPEAKEASY_MEDIA_ALLOW_LOOPBACK":
 			switch strings.ToLower(v) {
 			case "true", "1", "yes":
 				c.MediaAllowLoopback = true
@@ -175,49 +175,49 @@ func Load(environ []string) (*Config, error) {
 			default:
 				problems = append(problems, fmt.Sprintf("%s: erwartet true oder false, war %q", f.Env, v))
 			}
-		case "SHIPIT_RATE_MESSAGES_PER_SEC":
+		case "SPEAKEASY_RATE_MESSAGES_PER_SEC":
 			n, err := strconv.ParseFloat(v, 64)
 			if err != nil || n <= 0 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine Zahl größer 0, war %q", f.Env, v))
 			}
 			c.RateMessagesPerSec = n
-		case "SHIPIT_RATE_MESSAGES_BURST":
+		case "SPEAKEASY_RATE_MESSAGES_BURST":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 1, war %q", f.Env, v))
 			}
 			c.RateMessagesBurst = n
-		case "SHIPIT_RATE_CALLS_PER_SEC":
+		case "SPEAKEASY_RATE_CALLS_PER_SEC":
 			n, err := strconv.ParseFloat(v, 64)
 			if err != nil || n <= 0 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine Zahl größer 0, war %q", f.Env, v))
 			}
 			c.RateCallsPerSec = n
-		case "SHIPIT_RATE_CALLS_BURST":
+		case "SPEAKEASY_RATE_CALLS_BURST":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 1, war %q", f.Env, v))
 			}
 			c.RateCallsBurst = n
-		case "SHIPIT_RATE_UPLOADS_PER_SEC":
+		case "SPEAKEASY_RATE_UPLOADS_PER_SEC":
 			n, err := strconv.ParseFloat(v, 64)
 			if err != nil || n <= 0 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine Zahl größer 0, war %q", f.Env, v))
 			}
 			c.RateUploadsPerSec = n
-		case "SHIPIT_RATE_UPLOADS_BURST":
+		case "SPEAKEASY_RATE_UPLOADS_BURST":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 1, war %q", f.Env, v))
 			}
 			c.RateUploadsBurst = n
-		case "SHIPIT_ATTACH_QUOTA_MB":
+		case "SPEAKEASY_ATTACH_QUOTA_MB":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 1, war %q", f.Env, v))
 			}
 			c.AttachQuotaMB = n
-		case "SHIPIT_ATTACH_MIN_FREE_MB":
+		case "SPEAKEASY_ATTACH_MIN_FREE_MB":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 0 {
 				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 0, war %q", f.Env, v))
@@ -225,18 +225,18 @@ func Load(environ []string) (*Config, error) {
 			c.AttachMinFreeMB = n
 		}
 	}
-	// Leer ist erlaubt: Dann richtet shipitd eine eigene PostgreSQL-Instanz ein (ADR 0011, Scheibe 1).
+	// Leer ist erlaubt: Dann richtet speakeasyd eine eigene PostgreSQL-Instanz ein (ADR 0011, Scheibe 1).
 	if c.DatabaseURL != "" {
 		if u, err := url.Parse(c.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-			problems = append(problems, "SHIPIT_DATABASE_URL: muss mit postgres:// oder postgresql:// beginnen (der Wert wird aus Sicherheitsgründen nicht angezeigt)")
+			problems = append(problems, "SPEAKEASY_DATABASE_URL: muss mit postgres:// oder postgresql:// beginnen (der Wert wird aus Sicherheitsgründen nicht angezeigt)")
 		}
 	}
 	if err := servername.Validate(c.ServerName); err != nil {
-		problems = append(problems, fmt.Sprintf("SHIPIT_SERVER_NAME %q: %v", c.ServerName, err))
+		problems = append(problems, fmt.Sprintf("SPEAKEASY_SERVER_NAME %q: %v", c.ServerName, err))
 	}
 	if c.PublicBaseURL != "" {
 		if u, err := normalizeBaseURL(c.PublicBaseURL, c.AllowInsecureHTTP); err != nil {
-			problems = append(problems, fmt.Sprintf("SHIPIT_PUBLIC_BASE_URL %q: %v", c.PublicBaseURL, err))
+			problems = append(problems, fmt.Sprintf("SPEAKEASY_PUBLIC_BASE_URL %q: %v", c.PublicBaseURL, err))
 		} else {
 			c.PublicBaseURL = u
 		}
@@ -244,11 +244,11 @@ func Load(environ []string) (*Config, error) {
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":
 	default:
-		problems = append(problems, fmt.Sprintf("SHIPIT_LOG_LEVEL: erwartet debug, info, warn oder error, war %q", c.LogLevel))
+		problems = append(problems, fmt.Sprintf("SPEAKEASY_LOG_LEVEL: erwartet debug, info, warn oder error, war %q", c.LogLevel))
 	}
 	for _, ip := range c.MediaPublicIPs {
 		if net.ParseIP(ip) == nil {
-			problems = append(problems, fmt.Sprintf("SHIPIT_MEDIA_PUBLIC_IPS: %q ist keine gültige IP-Adresse", ip))
+			problems = append(problems, fmt.Sprintf("SPEAKEASY_MEDIA_PUBLIC_IPS: %q ist keine gültige IP-Adresse", ip))
 		}
 	}
 	if len(problems) > 0 {
@@ -266,7 +266,7 @@ func normalizeBaseURL(raw string, allowHTTP bool) (string, error) {
 	case "https":
 	case "http":
 		if !allowHTTP {
-			return "", errors.New("http ist nur mit SHIPIT_ALLOW_INSECURE_HTTP=true erlaubt")
+			return "", errors.New("http ist nur mit SPEAKEASY_ALLOW_INSECURE_HTTP=true erlaubt")
 		}
 	default:
 		return "", errors.New("Schema muss https sein")

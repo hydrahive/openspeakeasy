@@ -21,7 +21,7 @@ export function Logo({ size = 48 }: { size?: number }) {
 
 /** Wortmarke neben/unter dem Logo (Anmeldeseite). Eigener Baustein, damit die Anmeldeseite den Namen
  * nicht selbst zusammenbaut — auch der Text soll an einer einzigen Stelle austauschbar sein. */
-export function Wordmark({ name = "shipit-connect" }: { name?: string }) {
+export function Wordmark({ name = "OpenSpeakeasy" }: { name?: string }) {
   const i = name.indexOf("-");
   if (i < 0) return <span className="wordmark">{name}</span>;
   return (

@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/blobs"
-	"shipit-connect/internal/calls"
-	"shipit-connect/internal/config"
-	"shipit-connect/internal/db"
-	"shipit-connect/internal/db/dbtest"
-	"shipit-connect/internal/password"
-	"shipit-connect/internal/rooms"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/blobs"
+	"openspeakeasy/internal/calls"
+	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/db"
+	"openspeakeasy/internal/db/dbtest"
+	"openspeakeasy/internal/password"
+	"openspeakeasy/internal/rooms"
 )
 
 // fakeMedia ist die Attrappe für MediaServer (siehe calls.go): Sie merkt sich ausgestellte Token und

@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"shipit-connect/internal/calls"
-	"shipit-connect/internal/rights"
-	"shipit-connect/internal/rooms"
+	"openspeakeasy/internal/calls"
+	"openspeakeasy/internal/rights"
+	"openspeakeasy/internal/rooms"
 )
 
 // mediaTokenTTL ist die Gültigkeit des Fähigkeits-Token für media_join (Plan N5: „Gültigkeit 5

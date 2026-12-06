@@ -103,7 +103,7 @@ Der gleiche Aufbau macht die Anleitungen vergleichbar: Wer die Web-Anleitung ken
 
 ## Veröffentlichung und Autorenangabe
 
-Der Code liegt auf GitHub (`hydrahive/shipit-connect`, Zweig `main`). Bei jedem Push läuft derselbe Prüflauf wie lokal (`.github/workflows/check.yml`, ruft `make check` auf). Bei Pull Requests prüft er zusätzlich die Abdeckungsregel für alle Commits des Pull Requests.
+Der Code liegt auf GitHub (`hydrahive/openspeakeasy`, Zweig `main`). Bei jedem Push läuft derselbe Prüflauf wie lokal (`.github/workflows/check.yml`, ruft `make check` auf). Bei Pull Requests prüft er zusätzlich die Abdeckungsregel für alle Commits des Pull Requests.
 
 - Commits tragen als Autor eine **GitHub-noreply-Adresse**, keine interne oder private Adresse. Vor dem ersten Push in ein öffentliches Repository wird die Historie nach internen Namen durchsucht.
 - Mitwirkende stellen `git config user.name` und `git config user.email` auf ihre noreply-Adresse (GitHub: Einstellungen, E-Mail-Adressen, „Keep my email address private“).

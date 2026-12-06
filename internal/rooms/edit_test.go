@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"shipit-connect/internal/events"
+	"openspeakeasy/internal/events"
 )
 
 func (f *fixture) say(a Actor, room string, body, txn string) events.Event {

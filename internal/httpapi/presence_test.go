@@ -13,8 +13,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/presence"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/presence"
 )
 
 func onlineOf(m map[string]any) []string {

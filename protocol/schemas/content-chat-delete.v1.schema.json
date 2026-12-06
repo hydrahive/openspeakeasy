@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.invalid/shipit/content-chat-delete.v1.schema.json",
+  "$id": "https://schemas.invalid/speakeasy/content-chat-delete.v1.schema.json",
   "title": "Inhalt von chat.delete.v1: Löscht eine eigene Nachricht. Der Inhalt der Nachricht und ihrer Bearbeitungen wird entfernt.",
   "type": "object",
   "additionalProperties": false,

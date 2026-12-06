@@ -7,6 +7,6 @@ Schnellstart:
 
 ```text
 make build
-SHIPIT_SERVER_NAME=dev.example.org SHIPIT_PUBLIC_BASE_URL=http://localhost:8080 \
-SHIPIT_ALLOW_INSECURE_HTTP=true SHIPIT_DATA_DIR=/tmp/shipit-dev SHIPIT_LISTEN=localhost:8080 ./bin/shipitd
+SPEAKEASY_SERVER_NAME=dev.example.org SPEAKEASY_PUBLIC_BASE_URL=http://localhost:8080 \
+SPEAKEASY_ALLOW_INSECURE_HTTP=true SPEAKEASY_DATA_DIR=/tmp/speakeasy-dev SPEAKEASY_LISTEN=localhost:8080 ./bin/speakeasyd
 ```

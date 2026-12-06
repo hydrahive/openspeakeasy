@@ -1,4 +1,4 @@
-module shipit-connect
+module openspeakeasy
 
 go 1.26.0
 

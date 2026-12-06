@@ -12,9 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"shipit-connect/internal/events"
-	"shipit-connect/internal/ids"
-	"shipit-connect/internal/rights"
+	"openspeakeasy/internal/events"
+	"openspeakeasy/internal/ids"
+	"openspeakeasy/internal/rights"
 )
 
 // DMName ist der Name, den eine Direktnachricht in der Datenbank trägt. Angezeigt wird das andere Konto.

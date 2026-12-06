@@ -2,7 +2,7 @@ package httpapi
 
 // Die Adresse, unter der der Server erreichbar ist (ADR 0007).
 //
-// Mit gesetztem SHIPIT_PUBLIC_BASE_URL gilt genau diese Adresse (öffentlicher Server mit fester Domain).
+// Mit gesetztem SPEAKEASY_PUBLIC_BASE_URL gilt genau diese Adresse (öffentlicher Server mit fester Domain).
 // Ist sie leer, gilt je Anfrage die Adresse, unter der der Browser den Server aufgerufen hat: Schema aus der
 // Verbindung, Host aus der Kopfzeile Host. So läuft derselbe Build in jedem Netz, ohne dass der Betreiber eine
 // Adresse eintragen muss (Heimnetz, IP-Adresse, mehrere Namen).
@@ -20,7 +20,7 @@ var hostRE = regexp.MustCompile(`^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]{
 func (s *Server) hostMode() bool { return s.cfg.PublicBaseURL == "" }
 
 // scheme liefert https oder http. Im Host-Modus: https, wenn die Verbindung TLS trägt oder der vertrauenswürdige
-// Proxy (SHIPIT_TRUSTED_PROXY_HEADER gesetzt) X-Forwarded-Proto: https meldet. Der letzte Eintrag zählt, denn nur
+// Proxy (SPEAKEASY_TRUSTED_PROXY_HEADER gesetzt) X-Forwarded-Proto: https meldet. Der letzte Eintrag zählt, denn nur
 // er stammt vom eigenen Proxy.
 func (s *Server) scheme(r *http.Request) string {
 	if !s.hostMode() {
@@ -55,7 +55,7 @@ func (s *Server) baseURL(r *http.Request) string {
 func (s *Server) secure(r *http.Request) bool { return s.scheme(r) == "https" }
 
 // transportOK prüft, ob die Anfrage unter einer zulässigen Adresse eingeht. Im Host-Modus muss der Host
-// wohlgeformt sein, und ohne SHIPIT_ALLOW_INSECURE_HTTP ist nur https erlaubt: Das Sitzungs-Cookie trägt
+// wohlgeformt sein, und ohne SPEAKEASY_ALLOW_INSECURE_HTTP ist nur https erlaubt: Das Sitzungs-Cookie trägt
 // `Secure`, ein Browser würde es über http verwerfen, und die Anmeldung scheiterte unbemerkt.
 func (s *Server) transportOK(r *http.Request) (ok bool, code, msg string) {
 	if !s.hostMode() {
@@ -65,7 +65,7 @@ func (s *Server) transportOK(r *http.Request) (ok bool, code, msg string) {
 		return false, "bad_host", "Die aufgerufene Adresse ist ungültig."
 	}
 	if !s.secure(r) && !s.cfg.AllowInsecureHTTP {
-		return false, "insecure_transport", "Dieser Server ist nur über https erreichbar. Rufe ihn über https auf (hinter einem Proxy: den Proxy so einstellen, dass er X-Forwarded-Proto meldet und SHIPIT_TRUSTED_PROXY_HEADER gesetzt ist)."
+		return false, "insecure_transport", "Dieser Server ist nur über https erreichbar. Rufe ihn über https auf (hinter einem Proxy: den Proxy so einstellen, dass er X-Forwarded-Proto meldet und SPEAKEASY_TRUSTED_PROXY_HEADER gesetzt ist)."
 	}
 	return true, "", ""
 }

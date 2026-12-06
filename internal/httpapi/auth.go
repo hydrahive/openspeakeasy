@@ -12,14 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"shipit-connect/internal/accounts"
+	"openspeakeasy/internal/accounts"
 )
 
 // Name des Sitzungs-Cookies. Das Präfix __Host- erzwingt: nur über https, Pfad /, ohne Domain.
 // Bei lokaler Entwicklung über http gilt der Name ohne Präfix.
 const (
-	cookieSecure = "__Host-shipit_session"
-	cookiePlain  = "shipit_session"
+	cookieSecure = "__Host-speakeasy_session"
+	cookiePlain  = "speakeasy_session"
 )
 
 type ctxKey int
@@ -53,7 +53,7 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// fromTrustedProxy sagt, ob die Verbindung von einem Proxy kommt, dessen Kopfzeilen gelten (SHIPIT_TRUSTED_PROXIES;
+// fromTrustedProxy sagt, ob die Verbindung von einem Proxy kommt, dessen Kopfzeilen gelten (SPEAKEASY_TRUSTED_PROXIES;
 // ohne Einstellung nur Loopback). Ohne diese Prüfung könnte jeder, der den Server direkt erreicht, die Kopfzeilen
 // fälschen und damit die Sperre je Adresse umgehen oder sich zu https erklären (Prüfbericht B4).
 func (s *Server) fromTrustedProxy(r *http.Request) bool {

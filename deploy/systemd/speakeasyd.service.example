@@ -1,0 +1,22 @@
+# systemd-Einheit für speakeasyd. Anleitung: docs/manual/server/installation.md
+# Benutzer anlegen:  useradd --system --home /var/lib/speakeasy --create-home --shell /usr/sbin/nologin speakeasy
+# Einstellungen in /etc/speakeasy/speakeasy.env (Rechte 640, Besitzer root:speakeasy), Namen siehe Konfigurationsreferenz.
+[Unit]
+Description=OpenSpeakeasy Server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=speakeasy
+Group=speakeasy
+EnvironmentFile=/etc/speakeasy/speakeasy.env
+ExecStart=/usr/local/bin/speakeasyd
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/speakeasy
+
+[Install]
+WantedBy=multi-user.target

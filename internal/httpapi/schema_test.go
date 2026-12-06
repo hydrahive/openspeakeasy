@@ -11,13 +11,13 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"shipit-connect/internal/accounts"
+	"openspeakeasy/internal/accounts"
 )
 
 // Die Schemas unter protocol/schemas sind der Vertrag mit Clients, Bots und später anderen Servern.
 // Dieser Test prüft sie gegen echte Nachrichten des laufenden Servers und gegen absichtlich falsche.
 
-const schemaBase = "https://schemas.invalid/shipit/"
+const schemaBase = "https://schemas.invalid/speakeasy/"
 
 func loadSchemas(t *testing.T) *jsonschema.Compiler {
 	t.Helper()

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.invalid/shipit/ws.client.v1.schema.json",
+  "$id": "https://schemas.invalid/speakeasy/ws.client.v1.schema.json",
   "title": "Echtzeit-Kanal (N4), Nachrichten des Clients, Version 1",
   "type": "object",
   "required": [

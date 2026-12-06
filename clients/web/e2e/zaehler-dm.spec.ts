@@ -86,13 +86,13 @@ test.describe.serial("Direktnachrichten, Zähler und Erwähnungen im echten Brow
 
     for (const p of [b, b2]) {
       await expect(roomLink(p, "Zählraum").getByLabel("3 ungelesen")).toBeVisible({ timeout: 4000 });
-      await expect(p).toHaveTitle("(3) shipit-connect");
+      await expect(p).toHaveTitle("(3) OpenSpeakeasy");
     }
     // B liest in Tab 1: beide Tabs zeigen 0, der Titel ist wieder sauber
     await roomLink(b, "Zählraum").getByRole("link").click();
     await expect(msgOf(b, "drei")).toBeVisible();
     await expect(b2.getByLabel("3 ungelesen")).toHaveCount(0, { timeout: 4000 });
-    await expect(b2).toHaveTitle("shipit-connect");
+    await expect(b2).toHaveTitle("OpenSpeakeasy");
     // Neuladen: bleibt gelesen
     await go(b, "#/");
     await b.reload();

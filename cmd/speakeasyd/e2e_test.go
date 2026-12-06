@@ -7,10 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"openspeakeasy/internal/db/dbtest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"shipit-connect/internal/db/dbtest"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +19,7 @@ import (
 // bauen baut die echte Programmdatei einmal pro Testlauf.
 func bauen(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "shipitd")
+	bin := filepath.Join(t.TempDir(), "speakeasyd")
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Bauen fehlgeschlagen: %v\n%s", err, out)
@@ -58,11 +58,11 @@ func freierMedienPort(t *testing.T) string {
 	return ""
 }
 
-// umgebung liefert eine saubere Umgebung ohne geerbte SHIPIT_*-Werte.
+// umgebung liefert eine saubere Umgebung ohne geerbte SPEAKEASY_*-Werte.
 func umgebung(extra ...string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "SHIPIT_") {
+		if !strings.HasPrefix(kv, "SPEAKEASY_") {
 			env = append(env, kv)
 		}
 	}
@@ -114,17 +114,17 @@ func TestT17_ZweiServerEinBuild(t *testing.T) {
 	}
 	for _, i := range is {
 		starte(t, bin, umgebung(
-			"SHIPIT_SERVER_NAME="+i.name,
-			"SHIPIT_PUBLIC_BASE_URL=https://"+i.name,
-			"SHIPIT_DATA_DIR="+i.dir,
-			"SHIPIT_DATABASE_URL="+i.dbURL,
-			"SHIPIT_LISTEN=127.0.0.1:"+i.port,
+			"SPEAKEASY_SERVER_NAME="+i.name,
+			"SPEAKEASY_PUBLIC_BASE_URL=https://"+i.name,
+			"SPEAKEASY_DATA_DIR="+i.dir,
+			"SPEAKEASY_DATABASE_URL="+i.dbURL,
+			"SPEAKEASY_LISTEN=127.0.0.1:"+i.port,
 			// Zwei Server auf einem Rechner brauchen verschiedene Medienports (der Standard ist für beide derselbe).
-			"SHIPIT_MEDIA_PORT="+freierMedienPort(t),
+			"SPEAKEASY_MEDIA_PORT="+freierMedienPort(t),
 		))
 	}
 	for _, i := range is {
-		m := warteBis(t, "http://127.0.0.1:"+i.port+"/.well-known/shipit/server")
+		m := warteBis(t, "http://127.0.0.1:"+i.port+"/.well-known/openspeakeasy/server")
 		if m["server_name"] != i.name || m["base_url"] != "https://"+i.name {
 			t.Errorf("Instanz %s liefert falsche Identität: %v", i.name, m)
 		}
@@ -185,11 +185,11 @@ func skriptePfade(html string) []string {
 func TestT18_Pflichtwerte(t *testing.T) {
 	bin := bauen(t)
 	dir := t.TempDir()
-	voll := []string{"SHIPIT_SERVER_NAME=a.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR=" + dir, "SHIPIT_DATABASE_URL=" + dbtest.NewSchema(t)}
+	voll := []string{"SPEAKEASY_SERVER_NAME=a.example.org", "SPEAKEASY_PUBLIC_BASE_URL=https://a.example.org", "SPEAKEASY_DATA_DIR=" + dir, "SPEAKEASY_DATABASE_URL=" + dbtest.NewSchema(t)}
 
-	// SHIPIT_DATABASE_URL ist seit ADR 0011 (verwaltete Datenbank) kein Pflichtwert mehr: Ohne sie betreibt shipitd
+	// SPEAKEASY_DATABASE_URL ist seit ADR 0011 (verwaltete Datenbank) kein Pflichtwert mehr: Ohne sie betreibt speakeasyd
 	// eine eigene PostgreSQL-Instanz im Datenverzeichnis.
-	for i, fehlt := range []string{"SHIPIT_SERVER_NAME", "SHIPIT_DATA_DIR"} {
+	for i, fehlt := range []string{"SPEAKEASY_SERVER_NAME", "SPEAKEASY_DATA_DIR"} {
 		var env []string
 		for _, kv := range voll {
 			if !strings.HasPrefix(kv, fehlt+"=") {
@@ -209,36 +209,36 @@ func TestT18_Pflichtwerte(t *testing.T) {
 	// gesetzter, aber falscher Wert bricht weiter ab.
 	var ohneAdresse []string
 	for _, kv := range voll {
-		if !strings.HasPrefix(kv, "SHIPIT_PUBLIC_BASE_URL=") {
+		if !strings.HasPrefix(kv, "SPEAKEASY_PUBLIC_BASE_URL=") {
 			ohneAdresse = append(ohneAdresse, kv)
 		}
 	}
 	cmd0 := exec.Command(bin, "-check-config")
 	cmd0.Env = umgebung(ohneAdresse...)
 	if out, err := cmd0.CombinedOutput(); err != nil {
-		t.Errorf("ohne SHIPIT_PUBLIC_BASE_URL muss der Server starten (Host-Modus): %v %s", err, out)
+		t.Errorf("ohne SPEAKEASY_PUBLIC_BASE_URL muss der Server starten (Host-Modus): %v %s", err, out)
 	}
 	cmd0 = exec.Command(bin, "-check-config")
-	cmd0.Env = umgebung(append(ohneAdresse, "SHIPIT_PUBLIC_BASE_URL=https://a.example.org/pfad")...)
-	if out, err := cmd0.CombinedOutput(); err == nil || !strings.Contains(string(out), "SHIPIT_PUBLIC_BASE_URL") {
+	cmd0.Env = umgebung(append(ohneAdresse, "SPEAKEASY_PUBLIC_BASE_URL=https://a.example.org/pfad")...)
+	if out, err := cmd0.CombinedOutput(); err == nil || !strings.Contains(string(out), "SPEAKEASY_PUBLIC_BASE_URL") {
 		t.Errorf("falsche Basisadresse muss abbrechen: %v %s", err, out)
 	}
 
 	cmd := exec.Command(bin, "-check-config")
-	cmd.Env = umgebung(append(voll, "SHIPIT_SERVER_NAMEE=tippfehler")...)
-	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "SHIPIT_SERVER_NAMEE") {
+	cmd.Env = umgebung(append(voll, "SPEAKEASY_SERVER_NAMEE=tippfehler")...)
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "SPEAKEASY_SERVER_NAMEE") {
 		t.Errorf("Tippfehler muss gemeldet werden: %v %s", err, out)
 	}
 
 	// Erster Start schreibt den Namen fest; zweiter Start mit anderem Namen wird verweigert.
 	port := freierPort(t)
-	cmd1, _ := starte(t, bin, umgebung(append(voll, "SHIPIT_LISTEN=127.0.0.1:"+port)...))
+	cmd1, _ := starte(t, bin, umgebung(append(voll, "SPEAKEASY_LISTEN=127.0.0.1:"+port)...))
 	warteBis(t, "http://127.0.0.1:"+port+"/healthz")
 	_ = cmd1.Process.Kill()
 	_, _ = cmd1.Process.Wait()
 
 	cmd2 := exec.Command(bin)
-	cmd2.Env = umgebung("SHIPIT_SERVER_NAME=andere.example.org", "SHIPIT_PUBLIC_BASE_URL=https://a.example.org", "SHIPIT_DATA_DIR="+dir, "SHIPIT_DATABASE_URL="+voll[3][len("SHIPIT_DATABASE_URL="):], "SHIPIT_LISTEN=127.0.0.1:"+freierPort(t))
+	cmd2.Env = umgebung("SPEAKEASY_SERVER_NAME=andere.example.org", "SPEAKEASY_PUBLIC_BASE_URL=https://a.example.org", "SPEAKEASY_DATA_DIR="+dir, "SPEAKEASY_DATABASE_URL="+voll[3][len("SPEAKEASY_DATABASE_URL="):], "SPEAKEASY_LISTEN=127.0.0.1:"+freierPort(t))
 	out, err := cmd2.CombinedOutput()
 	ee, ok := err.(*exec.ExitError)
 	if !ok || ee.ExitCode() != 2 || !strings.Contains(string(out), "weicht vom gespeicherten Namen ab") {

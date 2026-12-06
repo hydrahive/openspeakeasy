@@ -24,7 +24,7 @@ Die Angaben stehen im signierten Inhalt der Nachricht und verschwinden mit ihm b
 
 ### 2. Blob-Store hinter einer Schnittstelle
 
-`internal/blobs.Store` (`Put`, `Open`, `Delete`, `List`). Heute gibt es einen Speicher im Dateisystem unter `<SHIPIT_DATA_DIR>/anhaenge/`. Die Datei liegt unter einer **zufälligen Kennung** (128 Bit), nicht unter dem Namen des Nutzers; nur wohlgeformte Kennungen erreichen das Dateisystem. Das Verzeichnis hat die Rechte `0700`. Geschrieben wird erst in eine Zwischendatei und dann umbenannt, damit nie eine halbe Datei unter ihrer Kennung liegt. Ein Objektspeicher ließe sich hinter dieselbe Schnittstelle setzen.
+`internal/blobs.Store` (`Put`, `Open`, `Delete`, `List`). Heute gibt es einen Speicher im Dateisystem unter `<SPEAKEASY_DATA_DIR>/anhaenge/`. Die Datei liegt unter einer **zufälligen Kennung** (128 Bit), nicht unter dem Namen des Nutzers; nur wohlgeformte Kennungen erreichen das Dateisystem. Das Verzeichnis hat die Rechte `0700`. Geschrieben wird erst in eine Zwischendatei und dann umbenannt, damit nie eine halbe Datei unter ihrer Kennung liegt. Ein Objektspeicher ließe sich hinter dieselbe Schnittstelle setzen.
 
 > **Abweichung vom Plan:** Der Plan nennt Speicherung „unter Hash-Namen“ (Abschnitt 5.1). Hier ist es eine **Zufalls**kennung; der SHA-256 der Datei steht zusätzlich in der Datenbank. Grund (Überlegung des Entwicklers, nicht gemessen): Eine Kennung aus dem Inhalt ließe erkennen, ob eine bestimmte Datei schon auf dem Server liegt. Der Auftraggeber ist über diese Abweichung noch nicht befragt; sie ist rückholbar.
 
@@ -68,4 +68,4 @@ Löscht der Verfasser eine Nachricht, entfernt der Server in derselben Transakti
 
 - Migration `0005` (Tabelle `attachments`).
 - Neue Schnittstellen: vier Routen (Hochladen, Link, Abruf, Entfernen), Feld `content.attachments`.
-- Backups müssen `<SHIPIT_DATA_DIR>/anhaenge/` einschließen (Handbuch Betrieb).
+- Backups müssen `<SPEAKEASY_DATA_DIR>/anhaenge/` einschließen (Handbuch Betrieb).

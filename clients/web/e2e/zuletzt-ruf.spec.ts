@@ -14,7 +14,7 @@ const bar = (p: Page) => p.getByRole("region", { name: "Anrufleiste" });
 
 test.describe.serial("Privates 1:1-Gespräch im echten Browser (T11, Phase 1)", () => {
   test.beforeAll(async () => {
-    // Phase-1-Grenze (Auftrag): cmd/shipitd/main.go verdrahtet den Medienserver noch nicht (folgt vom
+    // Phase-1-Grenze (Auftrag): cmd/speakeasyd/main.go verdrahtet den Medienserver noch nicht (folgt vom
     // Auftraggeber selbst), darum liefert der Testserver aktuell `calls_enabled: false` und die
     // "Anrufen"-Schaltfläche bleibt absichtlich verborgen (Auftrag: nur zeigen, wenn calls_enabled).
     // Diese Tests werden dann übersprungen statt falsch rot zu laufen; sobald main.go einen

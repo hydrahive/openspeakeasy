@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/accounts"
+	"openspeakeasy/internal/accounts"
 )
 
 func (e *env) post(c *http.Cookie, room string, body map[string]any) resp {

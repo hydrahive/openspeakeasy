@@ -1,4 +1,4 @@
-// Befehl shipitd ist der Server von shipit-connect.
+// Befehl speakeasyd ist der Server von OpenSpeakeasy.
 //
 // Alle Einstellungen kommen aus Konfigurationsdatei und Umgebungsvariablen
 // (Handbuch: Server → Konfigurationsreferenz). Es gibt keine eingebauten Adressen.
@@ -17,15 +17,15 @@ import (
 	"syscall"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/blobs"
-	"shipit-connect/internal/buildinfo"
-	"shipit-connect/internal/config"
-	"shipit-connect/internal/httpapi"
-	"shipit-connect/internal/media"
-	"shipit-connect/internal/rooms"
-	"shipit-connect/internal/servername"
-	"shipit-connect/internal/webui"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/blobs"
+	"openspeakeasy/internal/buildinfo"
+	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/httpapi"
+	"openspeakeasy/internal/media"
+	"openspeakeasy/internal/rooms"
+	"openspeakeasy/internal/servername"
+	"openspeakeasy/internal/webui"
 )
 
 func main() {
@@ -42,7 +42,7 @@ func run() int {
 	flag.Parse()
 
 	if *version {
-		fmt.Printf("shipitd %s (%s), API %s\n", buildinfo.Version, buildinfo.Commit, buildinfo.APIVersion)
+		fmt.Printf("speakeasyd %s (%s), API %s\n", buildinfo.Version, buildinfo.Commit, buildinfo.APIVersion)
 		return 0
 	}
 
@@ -129,18 +129,18 @@ func run() int {
 
 	// Erst ab hier läuft der Server selbst (nicht nur ein Befehl wie `invite`): Jetzt lohnt sich die
 	// Überwachung der eigenen PostgreSQL-Instanz auf einen Absturz im Betrieb. Begründung für das
-	// Verhalten bei Absturz (shipitd beendet sich SELBST mit Fehler, statt intern neu zu starten):
+	// Verhalten bei Absturz (speakeasyd beendet sich SELBST mit Fehler, statt intern neu zu starten):
 	//   - systemd (Restart=on-failure) übernimmt den Neustart mit seiner eigenen, im Journal sichtbaren
-	//     Backoff-Logik (RestartSec), statt dass shipitd eine zweite, weniger sichtbare Neustart-Logik
+	//     Backoff-Logik (RestartSec), statt dass speakeasyd eine zweite, weniger sichtbare Neustart-Logik
 	//     mitbringen muss,
 	//   - ein wiederholt abstürzendes PostgreSQL (Datenträger voll, Datenkorruption) soll NICHT zu einer
-	//     Neustart-Schleife innerhalb eines einzelnen, scheinbar durchgehend laufenden shipitd-Prozesses
+	//     Neustart-Schleife innerhalb eines einzelnen, scheinbar durchgehend laufenden speakeasyd-Prozesses
 	//     führen, die kein Administrator als "der Dienst wurde neu gestartet" im Journal sieht,
 	//   - der HTTP-Server kann ohne Datenbank ohnehin nichts Sinnvolles mehr tun (Login, Nachrichten,
 	//     alles scheitert): ein lautloser Teilausfall ist schlechter als ein klar protokollierter Absturz.
 	if pg != nil {
 		stopWatch := pg.Watch(func(err error) {
-			log.Error("PostgreSQL abgestürzt, beende shipitd", "fehler", err)
+			log.Error("PostgreSQL abgestürzt, beende speakeasyd", "fehler", err)
 			os.Exit(1)
 		})
 		defer stopWatch()

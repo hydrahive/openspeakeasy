@@ -92,7 +92,7 @@ Die `event_id` ist der Hash über die **kanonische Form** der Felder `room_id`, 
 
 Wer ein Ereignis prüfen will:
 
-1. Den öffentlichen Schlüssel aus `GET /.well-known/shipit/server` lesen (`signing_key`, Ed25519, Base64url).
+1. Den öffentlichen Schlüssel aus `GET /.well-known/openspeakeasy/server` lesen (`signing_key`, Ed25519, Base64url).
 2. Bei einem Ereignis mit Inhalt: Den Inhalts-Hash aus `content_salt` und `content` neu bilden und mit `content_hash` vergleichen. Bei einem gelöschten Ereignis (`content_salt` leer) muss `content` gleich `{}` sein.
 3. Die kanonische Form bilden, hashen und mit `event_id` vergleichen.
 4. Die Signatur über die `event_id` prüfen.
@@ -171,7 +171,7 @@ Ein WebSocket unter `/api/v1/ws`. Jede Nachricht ist ein JSON-Textrahmen mit `"v
 - **Rechte gelten laufend:** Wird die Mitgliedschaft entzogen, endet die Zustellung für diesen Raum sofort (`unsubscribed`). Bei jedem `send` wird zusätzlich geprüft, ob die Sitzung noch gilt.
 - **Abgemeldete Sitzungen:** Eine ruhende Verbindung prüft alle 7 Sekunden, ob ihre Sitzung noch gilt und die Leitung noch lebt (Ping; Antwort binnen 4 Sekunden), und wird sonst geschlossen ([ADR 0008](../../adr/0008-anwesenheit.md)).
 - **Grenzen:** 64 KiB je Nachricht des Clients (größere schließen die Verbindung), höchstens 20 gleichzeitige Verbindungen je Konto (die 21. bekommt 429), höchstens 200 Abonnements je Verbindung. Unbekannte Felder, ungültiges JSON, Binärrahmen und eine falsche Version schließen die Verbindung.
-- **Drosselung je Konto (Prüfbericht M1):** `send` ist auf `SHIPIT_RATE_MESSAGES_PER_SEC` (Standard 5/s) mit Puffer `SHIPIT_RATE_MESSAGES_BURST` (Standard 20) begrenzt, `call_start` auf `SHIPIT_RATE_CALLS_PER_SEC` (Standard ≈0,33/s, ein Versuch alle 3 s) mit Puffer `SHIPIT_RATE_CALLS_BURST` (Standard 3). Wird die Grenze überschritten, antwortet der Server mit dem Fehlercode `rate_limited` statt des üblichen `ack`. Details: [Betrieb](../server/betrieb.md).
+- **Drosselung je Konto (Prüfbericht M1):** `send` ist auf `SPEAKEASY_RATE_MESSAGES_PER_SEC` (Standard 5/s) mit Puffer `SPEAKEASY_RATE_MESSAGES_BURST` (Standard 20) begrenzt, `call_start` auf `SPEAKEASY_RATE_CALLS_PER_SEC` (Standard ≈0,33/s, ein Versuch alle 3 s) mit Puffer `SPEAKEASY_RATE_CALLS_BURST` (Standard 3). Wird die Grenze überschritten, antwortet der Server mit dem Fehlercode `rate_limited` statt des üblichen `ack`. Details: [Betrieb](../server/betrieb.md).
 
 Anrufe stehen im Abschnitt „Anrufe und Medien“ unten.
 
@@ -212,7 +212,7 @@ Die **Lesemarke** setzt `PUT /api/v1/rooms/{room}/read` mit `{"seq": N}`. Sie **
 
 Eine Datei wird in zwei Schritten gesendet ([ADR 0009](../../adr/0009-anhaenge.md)): `POST /api/v1/rooms/{room}/attachments?name=…` mit der Datei als rohem Rumpf liefert `id`, `name`, `size` und `type`; diese vier Angaben stehen danach in `content.attachments` der Nachricht. Beim Senden prüft der Server, dass jeder Anhang vom Absender stammt, zu **diesem** Raum gehört, noch frei ist und in Name, Größe und Typ stimmt; sonst scheitert die Nachricht mit 409 (`attachment_unavailable` oder `attachment_mismatch`) und nichts bleibt halb verknüpft.
 
-- **Grenzen:** 25 MiB (26 214 400 Bytes) je Datei, 413 darüber (auch ohne Längenangabe der Anfrage); leere Datei 400; höchstens 10 Anhänge je Nachricht; höchstens 20 noch nicht gesendete Uploads je Konto (429), auch bei gleichzeitigen Uploads; Drosselung `SHIPIT_RATE_UPLOADS_PER_SEC` (Standard 2/s, Puffer 10, 429 `rate_limited`); Tageskontingent `SHIPIT_ATTACH_QUOTA_MB` (Standard 500 MiB je 24 h, 429 `quota_exceeded`, auch bei gleichzeitigen Uploads, Prüfbericht M2); Mindest-Freispeicher `SHIPIT_ATTACH_MIN_FREE_MB` (Standard 1024 MiB, 507 unabhängig vom Kontingent, Prüfbericht M2).
+- **Grenzen:** 25 MiB (26 214 400 Bytes) je Datei, 413 darüber (auch ohne Längenangabe der Anfrage); leere Datei 400; höchstens 10 Anhänge je Nachricht; höchstens 20 noch nicht gesendete Uploads je Konto (429), auch bei gleichzeitigen Uploads; Drosselung `SPEAKEASY_RATE_UPLOADS_PER_SEC` (Standard 2/s, Puffer 10, 429 `rate_limited`); Tageskontingent `SPEAKEASY_ATTACH_QUOTA_MB` (Standard 500 MiB je 24 h, 429 `quota_exceeded`, auch bei gleichzeitigen Uploads, Prüfbericht M2); Mindest-Freispeicher `SPEAKEASY_ATTACH_MIN_FREE_MB` (Standard 1024 MiB, 507 unabhängig vom Kontingent, Prüfbericht M2).
 - **Typ:** wird aus den ersten Bytes erkannt, nicht aus Angaben des Clients. Nur PNG, JPEG, GIF und WebP werden angezeigt, alles andere ist Download.
 - **Name:** ohne Pfad (auch Windows-Pfade), ohne Steuer- und Umkehrzeichen, höchstens 200 Zeichen.
 - **Link:** `GET /api/v1/attachments/{id}/link` (Leserecht im Raum nötig) liefert einen **Pfad**, der **5 Minuten** gilt. Er trägt eine Signatur über Datei, Konto und Frist; keine dieser drei Angaben lässt sich austauschen.

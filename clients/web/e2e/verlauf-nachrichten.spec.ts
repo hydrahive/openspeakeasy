@@ -108,9 +108,9 @@ test.describe.serial("Bearbeiten, Löschen, Fäden und Code im echten Browser", 
     await msgOf(b, "Wie starte ich den Server?").getByRole("button", { name: "Antworten" }).click();
     const thread = b.getByRole("complementary", { name: "Faden" });
     await expect(thread).toBeVisible();
-    await b.getByLabel("Antwort", { exact: true }).fill("Mit make build und dann ./bin/shipitd");
+    await b.getByLabel("Antwort", { exact: true }).fill("Mit make build und dann ./bin/speakeasyd");
     await b.getByRole("button", { name: "Senden", exact: true }).last().click();
-    await expect(thread.getByText("Mit make build und dann ./bin/shipitd")).toBeVisible();
+    await expect(thread.getByText("Mit make build und dann ./bin/speakeasyd")).toBeVisible();
 
     // Im Hauptverlauf beider Browser steht die Antwort NICHT, nur der Zähler
     await expect(log(b).getByText("Mit make build")).toHaveCount(0);

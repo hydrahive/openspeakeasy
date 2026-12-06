@@ -39,7 +39,7 @@ mit einem eigenen Konto auf jedem Server an (M7).
 - **Bleibt, mit neuer Begründung:**
   - Der Servername in Kennungen (`@name:server`, `!zufall:server`): Er unterscheidet im Client Konten und Räume
     verschiedener Server, auch ohne Föderation (`@anna:a` ≠ `@anna:b`).
-  - `/.well-known/shipit/server`: Client und ein mögliches Serververzeichnis (M8) lesen dort Name, Adresse und
+  - `/.well-known/openspeakeasy/server`: Client und ein mögliches Serververzeichnis (M8) lesen dort Name, Adresse und
     Version.
   - `seq`, Ereignis-Hash und Signatur (ADR 0004): Sie sichern eine lückenlose Fortsetzung im Client und machen
     nachträgliche Änderungen sichtbar, unabhängig von Föderation.

@@ -13,11 +13,11 @@ import (
 
 	"github.com/coder/websocket"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/calls"
-	"shipit-connect/internal/events"
-	"shipit-connect/internal/presence"
-	"shipit-connect/internal/rooms"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/calls"
+	"openspeakeasy/internal/events"
+	"openspeakeasy/internal/presence"
+	"openspeakeasy/internal/rooms"
 )
 
 // Takte der Anwesenheit (T9: ein hart geschlossener Tab ist nach höchstens 15 s offline). Im schlimmsten Fall

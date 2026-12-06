@@ -14,12 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/buildinfo"
-	"shipit-connect/internal/calls"
-	"shipit-connect/internal/config"
-	"shipit-connect/internal/presence"
-	"shipit-connect/internal/rooms"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/buildinfo"
+	"openspeakeasy/internal/calls"
+	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/presence"
+	"openspeakeasy/internal/rooms"
 )
 
 // Route beschreibt einen Endpunkt.
@@ -157,7 +157,7 @@ func (s *Server) routes() []Route {
 			},
 		},
 		{
-			Method: "GET", Path: "/.well-known/shipit/server", Auth: "keine", Since: "M1",
+			Method: "GET", Path: "/.well-known/openspeakeasy/server", Auth: "keine", Since: "M1",
 			Summary: "Erkennungsdokument: Clients und später andere Server erfahren hier, wer hinter einem Servernamen steckt, wo er erreichbar ist und mit welchem Schlüssel (`signing_key`, Ed25519) seine Ereignisse signiert sind.",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				doc := map[string]string{

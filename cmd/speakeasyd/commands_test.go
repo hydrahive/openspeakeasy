@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"shipit-connect/internal/accounts"
-	"shipit-connect/internal/config"
-	"shipit-connect/internal/db/dbtest"
-	"shipit-connect/internal/password"
+	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/db/dbtest"
+	"openspeakeasy/internal/password"
 )
 
 // Schwache Hash-Parameter, nur damit die Tests schnell sind; das Verhalten ist dasselbe wie im Betrieb.

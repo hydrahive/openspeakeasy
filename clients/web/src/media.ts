@@ -53,7 +53,7 @@ export function microphoneErrorText(err: unknown): string {
 }
 
 /** Schlüssel für das gemerkte Eingabegerät (localStorage). */
-export const MIC_STORAGE_KEY = "shipit.mic_device_id";
+export const MIC_STORAGE_KEY = "speakeasy.mic_device_id";
 
 /** Eingabegerät für die Auswahl in der Anrufleiste. */
 export interface InputDevice {

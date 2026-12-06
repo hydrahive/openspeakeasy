@@ -69,8 +69,8 @@ describe("Anzeige", () => {
     expect(formatCount(100)).toBe("99+");
   });
   it("setzt die Zahl in den Titel des Tabs", () => {
-    expect(titleFor("shipit-connect", 0)).toBe("shipit-connect");
-    expect(titleFor("shipit-connect", 3)).toBe("(3) shipit-connect");
-    expect(titleFor("shipit-connect", 250)).toBe("(99+) shipit-connect");
+    expect(titleFor("OpenSpeakeasy", 0)).toBe("OpenSpeakeasy");
+    expect(titleFor("OpenSpeakeasy", 3)).toBe("(3) OpenSpeakeasy");
+    expect(titleFor("OpenSpeakeasy", 250)).toBe("(99+) OpenSpeakeasy");
   });
 });

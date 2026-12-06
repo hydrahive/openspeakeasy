@@ -5,15 +5,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"openspeakeasy/internal/accounts"
 	"os"
 	"path/filepath"
-	"shipit-connect/internal/accounts"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"shipit-connect/internal/blobs"
+	"openspeakeasy/internal/blobs"
 )
 
 func attachFixture(t *testing.T) *fixture {

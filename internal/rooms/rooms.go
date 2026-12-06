@@ -25,11 +25,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"shipit-connect/internal/blobs"
-	"shipit-connect/internal/db"
-	"shipit-connect/internal/events"
-	"shipit-connect/internal/ids"
-	"shipit-connect/internal/rights"
+	"openspeakeasy/internal/blobs"
+	"openspeakeasy/internal/db"
+	"openspeakeasy/internal/events"
+	"openspeakeasy/internal/ids"
+	"openspeakeasy/internal/rights"
 )
 
 // Ereignistypen, die der Server in M1 kennt.
@@ -170,7 +170,7 @@ func (s *Service) PublicKey() ed25519.PublicKey { return s.pub }
 // rohen Bytes, keinen Datenbankzugriff: Er prüft Token, kennt aber keine Konten (Plan 4.6).
 func (s *Service) MediaSigningKey() []byte {
 	h := sha256.New()
-	h.Write([]byte("shipit-media-token|"))
+	h.Write([]byte("speakeasy-media-token|"))
 	h.Write(s.priv.Seed())
 	return h.Sum(nil)
 }

@@ -15,7 +15,7 @@ Quelle der Anforderungen ist der Plan, Abschnitt 8.5 (`docs/plan/entwicklungspla
 
 ## Wie die Belege entstanden sind
 
-- Go-Tests: `go test` gegen eine echte PostgreSQL-Datenbank (`SHIPIT_TEST_DATABASE_URL`). Die Tests T13, T17 und T18 bauen die **echte Programmdatei** und starten sie als eigenen Prozess.
+- Go-Tests: `go test` gegen eine echte PostgreSQL-Datenbank (`SPEAKEASY_TEST_DATABASE_URL`). Die Tests T13, T17 und T18 bauen die **echte Programmdatei** und starten sie als eigenen Prozess.
 - Browser-Tests: `npm exec -- playwright test`, **49 Tests bestanden** (1,5 Minuten), echter Chromium gegen den echten Server und die echte Datenbank.
 - Gesamtlauf: `make check` (Format, Vet, Go-Tests, Web-Tests, Browser-Tests, Adressregel samt Client-Build, Abhängigkeiten, erzeugte Dokumentation, Handbuch).
 - Die Wirksamkeit der Tests ist durch **Gegenproben** belegt: Wo „Mutation" steht, wurde der Code absichtlich verändert und der Test scheiterte, danach wurde die Änderung zurückgenommen.
@@ -160,13 +160,13 @@ Plan: Dieselbe Nachricht (gleiche `txn_id`) fünfmal gesendet erzeugt genau ein 
 
 Plan: „Datenbankwiederherstellung aus Sicherung auf frischer Instanz liefert denselben Verlauf; Neustart aller Dienste ohne Datenverlust." Dazu Plan 8.6: Tests T10 und T13 „am VPS".
 
-- `TestT13_SicherungUndWiederherstellung` (`cmd/shipitd/backup_test.go`): echte Programmdatei, echte Datenbank, echtes Skript. Wiederherstellung auf einer frischen, leeren Instanz: gleiche Anmeldung, Verlauf Zeile für Zeile gleich, Anhang Byte für Byte, `identity.json` gleich; Neustart des Servers verliert nichts.
+- `TestT13_SicherungUndWiederherstellung` (`cmd/speakeasyd/backup_test.go`): echte Programmdatei, echte Datenbank, echtes Skript. Wiederherstellung auf einer frischen, leeren Instanz: gleiche Anmeldung, Verlauf Zeile für Zeile gleich, Anhang Byte für Byte, `identity.json` gleich; Neustart des Servers verliert nichts.
 - `TestT13_WiederherstellungSchuetztVorUeberschreiben`, `TestT13_AufbewahrungUndFehlendeEinstellung`, `TestT13_GleichzeitigeSicherungenKommenSichNichtInDieQuere`.
 - Mutationen am Skript (zwölf Stück: Verzeichnis nicht gesichert, Prüfsummen nicht geprüft, Schutz vor nicht leerem Ziel, halbe Sicherung, Sperre, Passwort in der Adresse, Prüfung nur im Standardschema, Aufbewahrung löscht Fremdes, Rest nach hartem Abbruch, `SIGTERM` ohne Abbruch, Vergleichsstand ohne Prüfsumme, `tar` ohne Wiederholung) lassen jeweils den zuständigen Test scheitern.
 - **Nachgebessert nach dem unabhängigen Code-Review (Befunde 1 bis 5, 7 bis 9):** Passwort steht nicht mehr in den Argumenten von `pg_dump`/`psql`; Wiederherstellung prüft alle Schemata und läuft in einer Transaktion; Aufbewahrung rührt nur eigene Sicherungen an; Reste nach hartem Abbruch räumt der nächste Lauf weg; `SIGTERM` beendet das Skript; Vergleichsstand steht in den Prüfsummen und wird beim Wiederherstellen verglichen; `tar` wiederholt bei geänderter Datei; die Sperre hat ein Zeitlimit.
 - **Vorher falsch im Handbuch und im Skriptkommentar:** „Passwörter erscheinen so nicht in der Prozessliste", „überschreibt nie etwas" und „behält die neuesten KEEP Sicherungen". Alle drei Aussagen stimmten nicht und sind korrigiert.
 - **Nicht belegt:** Wiederherstellung auf einem **anderen Rechner** oder mit **anderer PostgreSQL-Hauptversion**; große Datenmengen; Schreiben während der Sicherung; ein echter nächtlicher Lauf unter systemd (`systemd-analyze` akzeptiert die Dateien, mehr nicht). Details: `docs/manual/server/betrieb.md`.
-- **„Neustart aller Dienste":** Es gibt nur **einen** Dienst (`shipitd`), PostgreSQL gehört dem Betreiber. Getestet ist der Neustart von `shipitd`. Ein Neustart der Datenbank wurde nicht getestet.
+- **„Neustart aller Dienste":** Es gibt nur **einen** Dienst (`speakeasyd`), PostgreSQL gehört dem Betreiber. Getestet ist der Neustart von `speakeasyd`. Ein Neustart der Datenbank wurde nicht getestet.
 - **Compose:** Der Plan nennt Betrieb mit „Compose (oder Systemd-Dateien)". Gebaut sind **systemd-Dateien** (Alternative im Plan). Eine Compose-Datei gibt es nicht; Docker ist auf dem Entwicklungsrechner nicht verfügbar. Bei Bedarf eigener Auftrag.
 
 ### T14 Hinweis
@@ -195,8 +195,8 @@ Plan: „Datenbankwiederherstellung aus Sicherung auf frischer Instanz liefert d
 
 Plan: Start ohne `server_name` oder `public_base_url` bricht ab; Änderung von `server_name` wird verweigert; der Client-Build enthält keine Serveradresse.
 
-- `TestT18_Pflichtwerte`: ohne `SHIPIT_SERVER_NAME`, `SHIPIT_DATA_DIR` oder `SHIPIT_DATABASE_URL` Exit-Code 2 mit dem Namen in der Meldung; Tippfehler in einem Namen wird gemeldet; zweiter Start mit anderem Servernamen wird mit Code 2 verweigert.
-- **Abweichung, vom Auftraggeber entschieden (ADR 0007):** `SHIPIT_PUBLIC_BASE_URL` ist **kein Pflichtwert** mehr. Ohne ihn läuft der Server im Host-Modus. Ein gesetzter, aber falscher Wert bricht weiter ab. Der Plantext verlangt noch „oder `public_base_url`".
+- `TestT18_Pflichtwerte`: ohne `SPEAKEASY_SERVER_NAME`, `SPEAKEASY_DATA_DIR` oder `SPEAKEASY_DATABASE_URL` Exit-Code 2 mit dem Namen in der Meldung; Tippfehler in einem Namen wird gemeldet; zweiter Start mit anderem Servernamen wird mit Code 2 verweigert.
+- **Abweichung, vom Auftraggeber entschieden (ADR 0007):** `SPEAKEASY_PUBLIC_BASE_URL` ist **kein Pflichtwert** mehr. Ohne ihn läuft der Server im Host-Modus. Ein gesetzter, aber falscher Wert bricht weiter ab. Der Plantext verlangt noch „oder `public_base_url`".
 - Client-Build ohne Serveradresse: durch T16 und T17 belegt (siehe dort).
 
 ## Offene Punkte vor der Abnahme
@@ -205,7 +205,7 @@ Plan: Start ohne `server_name` oder `public_base_url` bricht ab; Änderung von `
 |---|---|---|
 | 0 | **Review in Teilen:** Sicherheitsprüfung Teil 1 (Konten, Sitzungen, Rechte) und Code-Review Teil 1 (Sicherung, `check-addresses`) sind durch, ihre Befunde behoben oder entschieden. **Es fehlen** Sicherheit Teil 2 (Anhänge, Medienserver, Signalisierung, Eingaben) und Code-Review für den Rest. | Agent beauftragt |
 | 0b | **Sicherheitsprüfung Teil 2 (Anhänge, Eingaben, WebSocket) ist durch.** Behoben: A1 (Grenze für ungesendete Uploads bei Parallelität), A3 (unfertige Dateien nach hartem Abbruch), A4 (Lese-Frist für Anfragerümpfe), W1 (abgemeldete Sitzung bekommt Ereignisse bis zum Takt). **Nicht geändert, Entscheidung offen:** A2 (Kontingent je Konto, Höhe und Zeitraum). **Nicht belegt:** Prüfpunkt 4 (Abhängigkeiten auf bekannte Lücken): `govulncheck` und `npm audit` sind nicht installiert, es gibt kein Netz. Ein Lauf in der CI oder auf einem Rechner mit Netz steht aus. | Auftraggeber (A2), CI (Abhängigkeiten) |
-| 0a | **B3 (Aussperren über die Sperre je Name)** aus der Sicherheitsprüfung ist **nicht geändert**, Entwurfsfrage. **B4 (gefälschte Proxy-Kopfzeile) ist behoben** (Entscheidung des Auftraggebers): Kopfzeilen gelten nur von vertrauenswürdigen Proxys, Standard Loopback, `SHIPIT_TRUSTED_PROXIES` | Auftraggeber (B3) |
+| 0a | **B3 (Aussperren über die Sperre je Name)** aus der Sicherheitsprüfung ist **nicht geändert**, Entwurfsfrage. **B4 (gefälschte Proxy-Kopfzeile) ist behoben** (Entscheidung des Auftraggebers): Kopfzeilen gelten nur von vertrauenswürdigen Proxys, Standard Loopback, `SPEAKEASY_TRUSTED_PROXIES` | Auftraggeber (B3) |
 | 1 | **T10 aus zwei getrennten Netzen** (Schritte 1 bis 6, Laufzeit, Log, UDP gesperrt, Netzwechsel) fehlt | Auftraggeber (zweites Netz) gemeinsam mit dem Agenten |
 | 2 | **T13 am VPS** und mit anderem Rechner oder anderer Datenbankversion fehlt | Auftraggeber, sobald ein VPS freigegeben ist |
 | 3 | **Unabhängiger Review vollständig** (siehe Zeile 0) | Agent beauftragt Prüfer |
