@@ -153,6 +153,58 @@ die eigene Domain (eine fremde löst keinen Kontakt zur Stelle aus), Speicherort
 Prüfanfragen auf dem `http`-Port gehen an die ACME-Logik, alles andere bekommt `308`. **Nicht geprüft:** eine echte
 Ausstellung. Dafür braucht es eine öffentlich erreichbare Domain; das kann erst auf dem VPS geschehen.
 
+## Mit dem Linux-Archiv
+
+> **Stand:** Das Archiv ist **noch nicht veröffentlicht**. Die Skripte darunter (`deploy/archiv/`) sind
+> gebaut und **lokal mit dem System-PostgreSQL als Ersatz** geprüft (siehe unten, was genau). Das
+> eigentliche, aus den Quellen übersetzte, übertragbare PostgreSQL entsteht erst in der
+> Build-Umgebung (GitHub Actions) und ist **dort noch nicht geprüft** ([ADR 0011](../../adr/0011-installation.md), Scheibe 4).
+
+Das Linux-Archiv (`openspeakeasy-<version>-linux-amd64.tar.gz`) bringt alles mit, was ein fremder Betreiber
+sonst einzeln besorgen müsste: das Programm (mit eingebettetem Web-Client), ein eigenes PostgreSQL
+(`pgsql/bin`, `pgsql/lib`, `pgsql/share`) und die Installationsskripte.
+
+- **Aufbau des Archivs:** `speakeasyd`, `pgsql/`, `speakeasy-backup.sh`, `install.sh`, `uninstall.sh`,
+  die systemd-Einheiten (`speakeasyd.service`, `speakeasy-backup.service`, `speakeasy-backup.timer`),
+  `LICENSE`, `THIRD_PARTY.md`, `LICENSES/` (inklusive `LICENSES/PostgreSQL.txt`), `LIESMICH.txt` und
+  `SHA256SUMS`. Gebaut wird es reproduzierbar (feste Dateireihenfolge, feste Rechte/Eigentümer,
+  `mtime` aus `SOURCE_DATE_EPOCH`) mit `deploy/archiv/pack.sh <speakeasyd> <pgsql-dir> <ausgabe.tar.gz> <version>`.
+- **Installieren:** Archiv entpacken, darin als root `./install.sh` ausführen. Richtet einen
+  Systembenutzer ein (Standard `speakeasy`), kopiert die Dateien nach `/opt/openspeakeasy` (`--prefix`),
+  legt das Datenverzeichnis an (Standard `/var/lib/speakeasy`, `--data`, Rechte `0700`), schreibt die
+  systemd-Einheiten mit den gewählten Pfaden nach `/etc/systemd/system` und startet den Dienst
+  (`systemctl enable --now speakeasyd`). Ein zweiter Lauf ist ein **Update**: Programmdateien werden
+  ersetzt, der Dienst neu gestartet, das Datenverzeichnis bleibt unverändert.
+- **Einrichtungscode finden:** Ohne vorhandene Konfiguration startet `speakeasyd` im Einrichtungsmodus
+  wie gewohnt. `install.sh` nennt am Ende den Befehl, mit dem man ihn im Protokoll findet
+  (`journalctl -u speakeasyd -f`), und erinnert an den SSH-Tunnel auf einem entfernten Server.
+- **Entfernen:** `./uninstall.sh` (aus dem Archiv oder einer Kopie) stoppt den Dienst und entfernt
+  Programmordner und Einheiten. Das Datenverzeichnis bleibt **erhalten**, außer mit `--purge` (fragt
+  vorher nach, außer mit `--yes`).
+- **Rückfall auf die Paketverwaltung** ([ADR 0011](../../adr/0011-installation.md), Antwort B): Lässt
+  sich das mitgebrachte `pgsql/bin/postgres` auf dem Zielsystem nicht ausführen (fehlende
+  Systembibliothek, andere Architektur), bricht `install.sh` klar ab und erklärt die Abhilfe: PostgreSQL
+  über die Paketverwaltung der Verteilung installieren (`apt install postgresql` oder
+  `dnf install postgresql-server` - **das muss der Betreiber selbst ausführen**, `install.sh` installiert
+  keine Pakete) und danach erneut mit `--pg-from-system` aufrufen. Dann setzt `install.sh`
+  `SPEAKEASY_PGBIN` auf die gefundene System-Installation, statt `pgsql/` aus dem Archiv zu verwenden.
+  Vor einem Hauptversionswechsel gegenüber einer schon vorhandenen Datenbank bricht `install.sh` ebenfalls
+  ab (ein solcher Wechsel ist kein automatischer Vorgang, siehe oben, Abschnitt „Ohne eigene Datenbank“).
+- **Für Tests ohne root:** `install.sh --no-systemd --root <ordner>` (und ebenso bei `uninstall.sh`)
+  siedelt alle Zielpfade unter einem Testordner an und ruft weder `systemctl` noch `useradd` auf.
+
+**Lokal geprüft** (`deploy/archiv/pack.sh`/`install.sh`/`uninstall.sh`, System-PostgreSQL 18 als Ersatz
+für das noch fehlende, in der CI übersetzte Archiv-PostgreSQL): Ein Archiv bauen, mit `install.sh
+--no-systemd --root` in einen Testordner einrichten, daraus `speakeasyd` mit einer verwalteten Datenbank
+und einem kurzen Datenverzeichnis unter `/tmp` starten, `/healthz` erfolgreich abfragen, sauber beenden
+(kein PostgreSQL-Rest). Ein zweiter `install.sh`-Lauf lässt eine vorhandene Konfigurationsdatei unverändert
+(Prüfsumme gleich). Gegenproben: ein nicht ausführbares `pgsql/bin/postgres` bricht `install.sh` mit einer
+klaren Meldung ab (statt zu raten); `--pg-from-system` greift dafür als Rückfall; eine nach dem Bauen
+veränderte Datei im Archiv lässt `sha256sum -c SHA256SUMS` scheitern, nach Wiederherstellung wieder
+erfolgreich. **Nicht geprüft:** das eigentliche, aus den Quellen übersetzte, übertragbare PostgreSQL (nur
+in der CI möglich), ein echter Lauf von `install.sh` mit echtem `systemd`/`root` (kein `root` in der
+Prüfumgebung verfügbar), ein echter Hauptversionswechsel, andere Linux-Verteilungen und -Architekturen.
+
 ## Was noch fehlt
 
 | Baustein | Stand |
@@ -163,7 +215,7 @@ Ausstellung. Dafür braucht es eine öffentlich erreichbare Domain; das kann ers
 | Datensicherung (Datenbank, `identity.json` und Anhänge) | **gebaut und geprüft** (Skript und tägliche systemd-Einheit, siehe [Sicherung und Wiederherstellung](betrieb.md#sicherung-und-wiederherstellung)); ein echter nächtlicher Lauf unter systemd ist nicht geprüft; die Einheit bricht eine hängende Sicherung nach vier Stunden ab, meldet einen Fehlschlag aber nicht von selbst (Benachrichtigung selbst einrichten) |
 | Medienserver für Sprachgespräche | **gebaut** (eigener Code, kein LiveKit, [ADR 0010](../../adr/0010-medienserver.md)); auf einem Rechner geprüft, **nicht aus getrennten Netzen** |
 | Relay für Netze, die nur Port 443 erlauben (TURN) | **nicht gebaut, Entscheidung offen** (der Plan sah es über LiveKit vor) |
-| Fertige Pakete (Binärdateien je Plattform) | geplant |
+| Fertige Pakete (Binärdateien je Plattform) | **Linux-Archiv mit Installer: Skripte gebaut und lokal mit System-PostgreSQL als Ersatz geprüft** ([ADR 0011](../../adr/0011-installation.md), Scheibe 4, Teil A; siehe oben, „Mit dem Linux-Archiv“); **nicht veröffentlicht**, in der CI übersetztes PostgreSQL noch nicht geprüft |
 | Einrichtungsassistent (Browser, `#/einrichtung`) | **Server-Teil gebaut**: Schnittstelle, Oberfläche, Go-Tests mit Gegenprobe, Playwright-Lauf ohne systemd ([ADR 0011](../../adr/0011-installation.md), Scheibe 2). Die systemd-Unit-Datei wurde an den Assistenten angepasst (Umgebungsvariablen, Kommentar), aber **nicht unter einem echten systemd ausgeführt** (kein `root`/`sudo` in der Prüfumgebung verfügbar) |
 
 Eine Anleitung für etwas, das es nicht gibt, schreiben wir nicht: Diese Seite wächst mit den Bausteinen.
