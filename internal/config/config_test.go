@@ -288,6 +288,19 @@ func TestSetupNeeded(t *testing.T) {
 			t.Error("eine gefundene Konfigurationsdatei darf den Einrichtungsmodus nicht auslösen")
 		}
 	})
+	// SPEAKEASY_CONFIG_FILE zeigt auf eine noch nicht vorhandene Datei (erster Start eines Dienstes) und ein
+	// Pflichtwert fehlt: Einrichtungsmodus, der Assistent schreibt die Datei genau dorthin.
+	withSearch(t, []string{fehlend}, func() {
+		m := valid()
+		delete(m, "SPEAKEASY_SERVER_NAME")
+		m["SPEAKEASY_CONFIG_FILE"] = filepath.Join(dir, "kommt-noch.env")
+		if !SetupNeeded(env(m)) {
+			t.Error("gesetzte, aber noch fehlende Konfigurationsdatei muss den Einrichtungsmodus auslösen")
+		}
+		if _, err := Load(env(m)); err == nil {
+			t.Error("Load muss eine ausdrücklich genannte, fehlende Datei weiter als Fehler melden")
+		}
+	})
 	// SPEAKEASY_SETUP=1 erzwingt den Modus, auch bei vollständiger Konfiguration.
 	withSearch(t, []string{fehlend}, func() {
 		m := valid()

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -46,7 +47,22 @@ func run() int {
 		return 0
 	}
 
-	cfg, err := config.Load(os.Environ())
+	environ := os.Environ()
+	// Einrichtungsmodus (ADR 0011, Scheibe 2): Fehlt die Einrichtung (oder ist SPEAKEASY_SETUP=1 gesetzt), startet der
+	// Assistent nur lokal. Nach erfolgreicher Einrichtung geht es mit der geschriebenen Konfigurationsdatei im selben
+	// Prozess weiter. Unterbefehle (invite, …) und -check-config gehen nie in den Einrichtungsmodus.
+	isCmdArg := len(os.Args) > 1 && os.Args[1] != "" && os.Args[1][0] != '-'
+	if !*check && !isCmdArg && config.SetupNeeded(environ) {
+		sctx, sstop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		path, code := runSetupMode(sctx, environ)
+		sstop()
+		if path == "" {
+			return code
+		}
+		environ = withConfigFile(environ, path)
+	}
+
+	cfg, err := config.Load(environ)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Konfiguration ungültig:")
 		fmt.Fprintln(os.Stderr, err)
@@ -202,4 +218,17 @@ func cleanupLoop(ctx context.Context, log *slog.Logger, rms *rooms.Service) {
 		case <-t.C:
 		}
 	}
+}
+
+// withConfigFile setzt SPEAKEASY_CONFIG_FILE auf path (ersetzt einen vorhandenen Eintrag) und entfernt
+// SPEAKEASY_SETUP, damit der Normalbetrieb die vom Assistenten geschriebene Datei liest.
+func withConfigFile(environ []string, path string) []string {
+	out := make([]string, 0, len(environ)+1)
+	for _, kv := range environ {
+		if strings.HasPrefix(kv, config.ConfigFileEnv+"=") || strings.HasPrefix(kv, "SPEAKEASY_SETUP=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, config.ConfigFileEnv+"="+path)
 }

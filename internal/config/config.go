@@ -71,6 +71,11 @@ var DefaultConfigFileSearch = []string{"/etc/speakeasy/speakeasy.env", "./speake
 // vorhandene Datei aus DefaultConfigFileSearch. found ist false, wenn keine Datei zum Lesen bestimmt ist.
 func findConfigFile(getenv func(string) string) (path string, found bool) {
 	if p := getenv(ConfigFileEnv); p != "" {
+		// Gesetzt heißt nicht vorhanden: Zeigt SPEAKEASY_CONFIG_FILE auf eine Datei, die es noch nicht gibt (typisch
+		// beim ersten Start des Dienstes), gilt die Einrichtung als offen, und der Assistent schreibt genau dorthin.
+		if _, err := os.Stat(p); err != nil {
+			return p, false
+		}
 		return p, true
 	}
 	for _, p := range DefaultConfigFileSearch {
@@ -110,6 +115,28 @@ func SetupNeeded(environ []string) bool {
 	return false
 }
 
+// SetupListenAddr liest SPEAKEASY_SETUP_LISTEN (Umgebung hat Vorrang vor der Konfigurationsdatei),
+// OHNE die übrigen Prüfungen von Load: Der Einrichtungsmodus startet gerade deshalb, weil eine
+// vollständige Load() noch nicht gelingen könnte (fehlende Pflichtwerte).
+func SetupListenAddr(environ []string) string {
+	envMap := map[string]string{}
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			envMap[k] = v
+		}
+	}
+	if v := envMap["SPEAKEASY_SETUP_LISTEN"]; v != "" {
+		return v
+	}
+	getenv := func(k string) string { return envMap[k] }
+	if path, found := findConfigFile(getenv); found {
+		if fv, err := readEnvFile(path); err == nil && fv["SPEAKEASY_SETUP_LISTEN"] != "" {
+			return fv["SPEAKEASY_SETUP_LISTEN"]
+		}
+	}
+	return DefaultSetupListen
+}
+
 // Load liest zuerst die optionale Konfigurationsdatei (Zeilen `SCHLÜSSEL=Wert`), dann die
 // Umgebungsvariablen. Umgebungsvariablen haben Vorrang. environ hat das Format von os.Environ()
 // ("NAME=Wert") und ist für Tests austauschbar. Unbekannte SPEAKEASY_*-Namen (Tippfehler) werden gemeldet.
@@ -124,7 +151,14 @@ func Load(environ []string) (*Config, error) {
 	}
 	getenv := func(k string) string { return envMap[k] }
 	values := map[string]string{}
-	if path, found := findConfigFile(getenv); found {
+	// Eine ausdrücklich genannte Datei (SPEAKEASY_CONFIG_FILE) muss lesbar sein, sonst gilt das als Fehler (wie
+	// bisher). findConfigFile meldet sie zwar als „nicht gefunden“, damit SetupNeeded den Assistenten startet; hier
+	// soll ein Tippfehler im Pfad aber nicht still übergangen werden.
+	path, found := findConfigFile(getenv)
+	if !found && getenv(ConfigFileEnv) != "" {
+		found = true
+	}
+	if found {
 		fileVals, err := readEnvFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("Konfigurationsdatei %s: %w", path, err)
@@ -312,7 +346,7 @@ func Load(environ []string) (*Config, error) {
 		problems = append(problems, fmt.Sprintf("SPEAKEASY_SERVER_NAME %q: %v", c.ServerName, err))
 	}
 	if c.PublicBaseURL != "" {
-		if u, err := normalizeBaseURL(c.PublicBaseURL, c.AllowInsecureHTTP); err != nil {
+		if u, err := NormalizeBaseURL(c.PublicBaseURL, c.AllowInsecureHTTP); err != nil {
 			problems = append(problems, fmt.Sprintf("SPEAKEASY_PUBLIC_BASE_URL %q: %v", c.PublicBaseURL, err))
 		} else {
 			c.PublicBaseURL = u
@@ -334,7 +368,10 @@ func Load(environ []string) (*Config, error) {
 	return c, nil
 }
 
-func normalizeBaseURL(raw string, allowHTTP bool) (string, error) {
+// NormalizeBaseURL prüft und normalisiert eine öffentliche Basisadresse (Schema, Host, optional
+// Port; kein Pfad, keine Anfrage, keine Benutzerangabe). https ist Pflicht, außer allowHTTP ist
+// gesetzt. Auch vom Einrichtungsassistenten genutzt (internal/setup), damit dieselbe Prüfung gilt.
+func NormalizeBaseURL(raw string, allowHTTP bool) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", err

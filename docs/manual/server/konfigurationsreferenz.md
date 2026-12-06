@@ -268,7 +268,7 @@ Vor jedem Upload prüft der Server den freien Speicher im Anhangs-Verzeichnis (`
 
 **`SPEAKEASY_SETUP`** – Erzwingt den Einrichtungsmodus, auch wenn sonst alle Pflichtwerte gesetzt wären.
 
-Ohne diese Einstellung startet `speakeasyd` normalerweise genau dann im Einrichtungsmodus, wenn ein Pflichtwert fehlt und keine Konfigurationsdatei gefunden wurde (weder `SPEAKEASY_CONFIG_FILE` noch `/etc/speakeasy/speakeasy.env` noch `./speakeasy.env`) — der übliche Fall bei einer frischen Installation. `true` zwingt den Einrichtungsmodus unabhängig davon, zum Beispiel um die Einrichtung erneut zu durchlaufen. Im Einrichtungsmodus lauscht der Server NUR auf `SPEAKEASY_SETUP_LISTEN` (Loopback-Pflicht) und liefert ausschließlich die Einrichtungsschnittstelle und den Web-Client aus, keine der sonstigen Routen.
+Ohne diese Einstellung startet `speakeasyd` normalerweise genau dann im Einrichtungsmodus, wenn ein Pflichtwert fehlt und keine Konfigurationsdatei gefunden wurde (weder `SPEAKEASY_CONFIG_FILE` noch `/etc/speakeasy/speakeasy.env` noch `./speakeasy.env`) — der übliche Fall bei einer frischen Installation. Zeigt `SPEAKEASY_CONFIG_FILE` auf eine Datei, die es noch nicht gibt, zählt das als „nicht gefunden“; der Assistent schreibt die Datei dann genau dorthin. (Außerhalb des Einrichtungsmodus bleibt eine genannte, fehlende Datei ein Fehler.) `true` zwingt den Einrichtungsmodus unabhängig davon, zum Beispiel um die Einrichtung erneut zu durchlaufen. Im Einrichtungsmodus lauscht der Server NUR auf `SPEAKEASY_SETUP_LISTEN` (Loopback-Pflicht) und liefert ausschließlich die Einrichtungsschnittstelle und den Web-Client aus, keine der sonstigen Routen.
 
 - Standard: `false`
 - Beispiel: `SPEAKEASY_SETUP=false`

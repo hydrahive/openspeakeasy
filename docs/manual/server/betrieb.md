@@ -48,6 +48,43 @@ Pflichtwert SPEAKEASY_DATA_DIR fehlt (kein Standardwert; siehe Konfigurationsref
 
 `-check-config` prüft nur die Einstellungen. Es baut **keine** Verbindung zur Datenbank auf; ob sie erreichbar ist, zeigt erst der Start.
 
+## Einrichtungsmodus (erster Start ohne Konfiguration)
+
+Fehlt die Einrichtung, startet `speakeasyd` nicht mit einer Fehlerliste, sondern im **Einrichtungsmodus** (ADR 0011):
+
+- **Wann:** wenn ein Pflichtwert fehlt **und** keine Konfigurationsdatei vorhanden ist. Zeigt `SPEAKEASY_CONFIG_FILE`
+  auf eine Datei, die es noch nicht gibt, zählt das als „nicht vorhanden“: Der Assistent schreibt die Datei dann genau
+  dorthin. `SPEAKEASY_SETUP=1` erzwingt den Modus. `-check-config` und die Befehle (`invite`, …) gehen nie in den
+  Einrichtungsmodus.
+- **Nur lokal:** Der Modus lauscht auf `SPEAKEASY_SETUP_LISTEN` (Standard `127.0.0.1:8080`) und startet nur auf einer
+  Loopback-Adresse (`127.0.0.0/8`, `::1`, `localhost`). Andere Adressen lehnt er mit Code `2` ab. Auf einem entfernten
+  Server öffnest du vorher einen SSH-Tunnel, den Befehl nennt das Protokoll.
+- **Einrichtungscode:** Beim Start steht im Protokoll ein einmaliger Code (12 Zeichen). Er gilt nur für diesen Lauf.
+  Nach fünf falschen Eingaben sperrt der Server die Eingabe eine Minute lang. Anfragen von einer fremden `Origin`
+  lehnt er ab.
+
+  ```text
+    OpenSpeakeasy ist noch nicht eingerichtet.
+    Öffne im Browser:  http://127.0.0.1:8080/#/einrichtung
+    Einrichtungscode:  <12 Zeichen>
+    Auf einem entfernten Server zuerst einen Tunnel öffnen:  ssh -L 8080:127.0.0.1:8080 benutzer@server
+  ```
+
+- **Abschluss:** Der Assistent schreibt die Konfigurationsdatei (Rechte `0600`) nach `SPEAKEASY_CONFIG_FILE`, sonst nach
+  `/etc/speakeasy/speakeasy.env`. Ist das Verzeichnis nicht beschreibbar, landet sie in `<Datenverzeichnis>/speakeasy.env`.
+  Danach legt er die Tabellen an, schreibt den Servernamen fest und erstellt den ersten Besitzer mit Passwort. Eine
+  Einladung braucht es dafür nicht. Dann wechselt `speakeasyd` **im selben Prozess** in den Normalbetrieb. Bei eigener
+  Datenbank (ohne `SPEAKEASY_DATABASE_URL`) beendet der Assistent die dafür gestartete Instanz, und der Normalbetrieb
+  startet sie neu.
+- **Danach** gibt es den Modus nicht mehr: Die Datei ist vorhanden, jeder weitere Start ist ein normaler Start.
+
+> **Stand:** Die Schnittstelle (`/api/v1/setup/…`) ist gebaut und geprüft. Die Seite `#/einrichtung` im Web-Client
+> fehlt noch (ADR 0011, Scheibe 2, Paket 2). Bis dahin zeigt der Browser dort die normale Oberfläche. Geprüft auf dem
+> Entwicklungsrechner: Start ohne Konfiguration, falscher und richtiger Code, fremde `Origin`, Abschluss mit eigener
+> Datenbank, Wechsel in den Normalbetrieb, Anmeldung des neuen Besitzers, Neustart mit der geschriebenen Datei (kein
+> Einrichtungsmodus mehr), Ablehnung einer Adresse außerhalb von Loopback, kein PostgreSQL-Prozess nach dem Beenden.
+> **Nicht geprüft:** Betrieb als systemd-Dienst und das Schreiben nach `/etc/speakeasy`.
+
 ## Konten und Einladungen verwalten
 
 Die Befehle `invite`, `reset-password`, `unlock`, `disable`, `enable`, `invites` und `revoke-invite` brauchen **dieselbe Konfiguration wie der Server** (Umgebungsvariablen oder `.env`), vor allem `SPEAKEASY_DATABASE_URL`. Sie laufen auf dem Server-Rechner und können neben dem laufenden Server benutzt werden.

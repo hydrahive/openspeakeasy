@@ -260,6 +260,9 @@ var Fields = []Field{
 		Details: "Ohne diese Einstellung startet `speakeasyd` normalerweise genau dann im Einrichtungsmodus, wenn ein " +
 			"Pflichtwert fehlt und keine Konfigurationsdatei gefunden wurde (weder `SPEAKEASY_CONFIG_FILE` noch " +
 			"`/etc/speakeasy/speakeasy.env` noch `./speakeasy.env`) — der übliche Fall bei einer frischen Installation. " +
+			"Zeigt `SPEAKEASY_CONFIG_FILE` auf eine Datei, die es noch nicht gibt, zählt das als „nicht gefunden“; der " +
+			"Assistent schreibt die Datei dann genau dorthin. (Außerhalb des Einrichtungsmodus bleibt eine genannte, " +
+			"fehlende Datei ein Fehler.) " +
 			"`true` zwingt den Einrichtungsmodus unabhängig davon, zum Beispiel um die Einrichtung erneut zu durchlaufen. " +
 			"Im Einrichtungsmodus lauscht der Server NUR auf `SPEAKEASY_SETUP_LISTEN` (Loopback-Pflicht) und liefert " +
 			"ausschließlich die Einrichtungsschnittstelle und den Web-Client aus, keine der sonstigen Routen.",
@@ -267,8 +270,8 @@ var Fields = []Field{
 	},
 	{
 		Env:     "SPEAKEASY_SETUP_LISTEN",
-		Default: "127.0.0.1:8080",
-		Example: "127.0.0.1:8080",
+		Default: DefaultSetupListen,
+		Example: DefaultSetupListen,
 		Summary: "Adresse, auf der der Einrichtungsmodus lauscht (muss Loopback sein).",
 		Details: "Eine nicht-loopback Adresse lässt `speakeasyd` mit einem Fehler abbrechen (Exit-Code 2): Der " +
 			"Einrichtungsassistent legt den ersten Besitzer mit Klartext-Passwort an und ist nur für den Zugriff " +
@@ -289,3 +292,8 @@ var Fields = []Field{
 		Since: "ADR 0011, Scheibe 2",
 	},
 }
+
+// DefaultSetupListen ist der Standard für SPEAKEASY_SETUP_LISTEN, wenn nichts gesetzt ist. Er steht hier (und nicht
+// in config.go), weil er zugleich Standard und Beispiel des Feldes ist; die Ausnahme von der Adressregel gilt nur für
+// diese Datei (tools/check-addresses/ausnahmen.txt): eine Sicherheitsgrenze (nur Loopback), keine Betreiberadresse.
+const DefaultSetupListen = "127.0.0.1:8080"
