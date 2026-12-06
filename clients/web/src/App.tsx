@@ -6,7 +6,7 @@ import { Invites } from "./pages/Invites";
 import { Login } from "./pages/Login";
 import { PasswordPage } from "./pages/Password";
 import { Register } from "./pages/Register";
-import { RoomList, RoomView } from "./pages/Rooms";
+import { RoomList, RoomView, Sidebar } from "./pages/Rooms";
 import { Realtime, type ConnState } from "./realtime";
 import { titleFor, totals, useUnread } from "./unread";
 import { useOnline } from "./presence";
@@ -138,29 +138,50 @@ export function App() {
       {user && callsEnabled && (
         <CallEndedNotice reason={callSession.view.endedReason} micError={callSession.micError} onDismissReason={callSession.dismissEndedReason} onDismissMicError={callSession.dismissMicError} />
       )}
-      <main>
-        {!user && route.name === "invite" && <Register token={route.token} serverName={serverName} onDone={signedIn} />}
-        {!user && route.name !== "invite" && <Login serverName={serverName} onDone={signedIn} />}
-        {user && route.name === "devices" && <Devices onEndedCurrent={signedOut} />}
-        {user && route.name === "invites" && (user.role === "owner" ? <Invites /> : <Forbidden />)}
-        {user && route.name === "password" && <PasswordPage />}
-        {user && (route.name === "home" || route.name === "login" || route.name === "invite") && (
-          <RoomList user={user} unread={unread} online={online} onCall={callsEnabled ? callSession.startCall : undefined} callBusy={callSession.view.call !== null} />
-        )}
-        {user && rt && route.name === "room" && (
-          <RoomView
-            key={route.id}
-            roomId={route.id}
-            user={user}
-            rt={rt}
-            conn={conn}
-            unread={unread}
-            online={online}
-            onCall={callsEnabled ? callSession.startCall : undefined}
-            callBusy={callSession.view.call !== null}
-          />
-        )}
-      </main>
+      {!user && (
+        <main className="standalone">{route.name === "invite" ? <Register token={route.token} serverName={serverName} onDone={signedIn} /> : <Login serverName={serverName} onDone={signedIn} />}</main>
+      )}
+      {user && route.name === "devices" && (
+        <main className="standalone">
+          <Devices onEndedCurrent={signedOut} />
+        </main>
+      )}
+      {user && route.name === "invites" && (
+        <main className="standalone wide">{user.role === "owner" ? <Invites /> : <Forbidden />}</main>
+      )}
+      {user && route.name === "password" && (
+        <main className="standalone">
+          <PasswordPage />
+        </main>
+      )}
+      {user && (route.name === "home" || route.name === "login" || route.name === "invite" || route.name === "room") && (
+        <div className="app-shell with-members">
+          <nav className="servers" aria-label="Server">
+            <span className="srv" title={serverName}>
+              {(serverName || "SC").slice(0, 2).toUpperCase()}
+            </span>
+          </nav>
+          <Sidebar user={user} unread={unread} online={online} activeRoomId={route.name === "room" ? route.id : null} serverName={serverName} />
+          <main className="room-main">
+            {(route.name === "home" || route.name === "login" || route.name === "invite") && (
+              <RoomList user={user} unread={unread} onCall={callsEnabled ? callSession.startCall : undefined} callBusy={callSession.view.call !== null} />
+            )}
+            {route.name === "room" && rt && (
+              <RoomView
+                key={route.id}
+                roomId={route.id}
+                user={user}
+                rt={rt}
+                conn={conn}
+                unread={unread}
+                online={online}
+                onCall={callsEnabled ? callSession.startCall : undefined}
+                callBusy={callSession.view.call !== null}
+              />
+            )}
+          </main>
+        </div>
+      )}
       <footer>
         <span>Serverversion {cfg?.server_version}</span>
         <span>Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann Inhalte technisch lesen.</span>

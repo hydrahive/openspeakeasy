@@ -2,7 +2,7 @@
 titel: Web-Client (Desktopbrowser)
 zielgruppe: Nutzer
 stand: aktuell
-geprüft: 2026-12-05
+geprüft: 2026-12-06
 seit: M1
 vorlage: client
 ---
@@ -46,11 +46,24 @@ Nach **10 Fehlversuchen innerhalb von 10 Minuten** (je Benutzername und je Adres
 
 ## Bedienung
 
-Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für Besitzer, **Einladungen**. Die Startseite zeigt die **Räume**, die du sehen darfst.
+Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für Besitzer, **Einladungen**.
+
+### Aufbau der Seite
+
+Angemeldet zeigt der Client vier Bereiche nebeneinander (an Discord und TeamSpeak angelehnt, Entwurf abgenommen):
+
+- **Server-Leiste** (ganz links, schmal): zeigt den Namen deines Servers als Kürzel. Es gibt heute nur den eigenen Server; mehrere Serverkonten in einem Client sind geplant (M7).
+- **Kanalliste** (links daneben): deine **Räume** und **Direktnachrichten** in zwei Kategorien, mit Zähler-Abzeichen für Ungelesenes und Erwähnungen, dem gerade offenen Raum hervorgehoben. Unten steht eine **Nutzerleiste** mit deinem Namen.
+- **Hauptbereich** (Mitte): Verlauf und Eingabefeld des gerade offenen Raums, oder — ohne offenen Raum — die Begrüßung mit der Suche nach Direktnachrichten und (als Besitzer) dem Formular zum Anlegen eines Raums.
+- **Mitgliederliste** (rechts, nur bei Räumen, nicht bei Direktnachrichten): wer den Raum lesen darf, getrennt nach **Online** und **Offline**, mit Avatar (Initialen auf farbigem Grund) und Anwesenheitspunkt.
+
+In einem schmalen Fenster (Smartphone-Breite) wird die Mitgliederliste ausgeblendet, damit Verlauf und Eingabe nutzbar bleiben; die übrige Bedienung ändert sich nicht.
+
+Anmeldung, Registrierung, Geräte, Einladungen und Passwort stehen in eigenen, einfachen Karten ohne diese vier Bereiche.
 
 ### Räume und Nachrichten
 
-**Räume** sind entweder *offen* (jedes Konto auf diesem Server darf lesen und schreiben) oder *privat* (nur eingetragene Mitglieder). Die Startseite listet alle offenen Räume und deine privaten. Ein Klick öffnet den Raum.
+**Räume** sind entweder *offen* (jedes Konto auf diesem Server darf lesen und schreiben) oder *privat* (nur eingetragene Mitglieder). Sie stehen in der Kanalliste links. Ein Klick öffnet den Raum.
 
 - **Schreiben:** Text ins Feld „Nachricht“ eingeben. **Enter** sendet, **Umschalt+Enter** macht eine neue Zeile. Zeilenumbrüche und Einrückungen bleiben erhalten. Eine Nachricht darf höchstens 16 384 Bytes lang sein und nicht leer sein.
 - **Lesen:** Neue Nachrichten erscheinen in allen offenen Fenstern sofort, ohne dass du neu laden musst. Beim Öffnen siehst du die jüngsten 50 Nachrichten; **Ältere Nachrichten laden** holt die davor, bis zum Anfang des Raums.
@@ -63,12 +76,12 @@ Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für B
 - **Fäden (Antworten):** Unter jeder Nachricht steht **Antworten** (oder „1 Antwort“, „N Antworten“). Ein Klick öffnet rechts den **Faden** mit der Ursprungsnachricht, den Antworten und einem eigenen Feld „Antwort“. Antworten erscheinen **nicht im Hauptverlauf**; am Ursprung steht der Zähler, und er zählt gelöschte Antworten nicht mit. Auf eine Antwort lässt sich nicht antworten (keine Fäden in Fäden). Wird die Ursprungsnachricht gelöscht, bleiben die Antworten sichtbar, neue sind nicht mehr möglich. Der Faden lässt sich mit **Faden schließen** schließen.
 - **Codeblöcke:** Text zwischen zwei Zeilen mit je drei Gravis-Zeichen (```) ist ein Codeblock; hinter dem öffnenden Zaun steht optional die Sprache (zum Beispiel ```go). Die Darstellung hat feste Schrift, **Hervorhebung** (Schlüsselwörter, Zeichenketten, Zahlen, Kommentare) für Go, JavaScript/TypeScript, Python, Shell, JSON, SQL und Rust und eine Schaltfläche **Kopieren**. Kopieren liefert **genau den Quelltext** (Zeilenumbrüche, Tabs und Leerzeichen am Zeilenende bleiben, im Browser-Test geprüft). Unbekannte Sprachen werden ohne Färbung gezeigt. Fehlt der schließende Zaun, reicht der Block bis zum Ende der Nachricht. Code im Text steht zwischen einzelnen Gravis-Zeichen (`so`). Die Hervorhebung ist **einfach** und kein Ersatz für die Farben eines Editors; bei Sonderfällen kann sie falsch färben, der Text selbst bleibt unverändert.
 - **Diff:** Ein Block mit der Sprache `diff` oder `patch` färbt hinzugefügte Zeilen (`+`), entfernte (`-`), Kopfzeilen und Abschnittsmarken. Der Text bleibt unverändert und lässt sich kopieren.
-- **Direktnachrichten:** Auf der Startseite suchst du unter **Direktnachrichten** mit **Suchen** ein Konto (Anfang des Benutzernamens oder Teil des Anzeigenamens; leer lassen zeigt die ersten Konten). **Direktnachricht** neben einem Treffer öffnet die Unterhaltung; es gibt für zwei Konten **genau eine**, auch wenn beide sie gleichzeitig beginnen. Der andere sieht sie sofort in seiner Liste, ohne Neuladen. In der Liste steht der Name des Gegenübers. **Niemand sonst kann sie lesen, auch kein Besitzer.** Sie lässt sich nicht löschen und die Teilnehmer lassen sich nicht ändern. Nachrichten darin lassen sich wie anderswo bearbeiten, löschen und in Fäden beantworten.
+- **Direktnachrichten:** Ohne offenen Raum (Begrüßungsseite) suchst du unter **Direktnachricht beginnen** mit **Suchen** ein Konto (Anfang des Benutzernamens oder Teil des Anzeigenamens; leer lassen zeigt die ersten Konten). **Direktnachricht** neben einem Treffer öffnet die Unterhaltung; es gibt für zwei Konten **genau eine**, auch wenn beide sie gleichzeitig beginnen. Der andere sieht sie sofort in seiner Kanalliste, ohne Neuladen. Dort steht der Name des Gegenübers mit Anwesenheitspunkt. **Niemand sonst kann sie lesen, auch kein Besitzer.** Sie lässt sich nicht löschen und die Teilnehmer lassen sich nicht ändern. Nachrichten darin lassen sich wie anderswo bearbeiten, löschen und in Fäden beantworten.
 - **Ungelesen:** Neben jedem Raum und jeder Direktnachricht steht die **Zahl der ungelesenen Nachrichten** anderer, bei Erwähnungen von dir zusätzlich eine rote **@-Zahl**. Der Titel des Browser-Tabs zeigt die Summe: „(3) shipit-connect“ (ab 100: „99+“). Öffnest du einen Raum, gilt er als gelesen, **auf allen deinen Geräten und Tabs gleichzeitig**. Ein Raum, der in einem **verdeckten Tab** offen ist, gilt **nicht** als gelesen; erst wenn der Tab wieder sichtbar ist. Gelöschte Nachrichten, Bearbeitungen und deine eigenen Nachrichten zählen nicht. Ein neues Konto beginnt nicht mit den alten Nachrichten als „ungelesen“; bei einem privaten Raum zählt, was nach deiner Aufnahme geschrieben wurde.
 - **Erwähnen:** Tippst du in einem Eingabefeld **@**, erscheint eine Auswahl der Personen, die **diesen Raum lesen dürfen** (nicht du selbst). Mit **Pfeil auf/ab** wählst du, **Enter** oder **Tab** übernimmt (Enter sendet dabei nicht), **Escape** schließt die Auswahl. Die erwähnte Person bekommt eine @-Zahl, ihr Name ist in der Nachricht hervorgehoben, bei ihr selbst stärker. Ein von Hand getippter Name wirkt ebenso, wenn es das Konto gibt; ein unbekannter Name bleibt gewöhnlicher Text. In einem **privaten Raum** lassen sich nur Mitglieder erwähnen. Höchstens 20 Personen je Nachricht. Eine **Bearbeitung** kann niemanden nachträglich erwähnen.
 - **Dateien anhängen:** Neben dem Eingabefeld steht **+** („Datei anhängen“). Du kannst auch Dateien in das Feld **hineinziehen** oder ein Bild aus der Zwischenablage **einfügen**. Jede Datei wird sofort hochgeladen (Fortschrittsbalken), steht dann mit **bereit** unter dem Feld und geht mit der nächsten Nachricht hinaus. **Entfernen** nimmt eine Datei wieder weg. Eine Nachricht darf **nur aus Dateien** bestehen. Höchstens **25 MB** je Datei (26 214 400 Bytes) und **10 Dateien** je Nachricht; eine zu große oder leere Datei wird abgelehnt, **bevor** etwas hochgeladen wird, mit einer verständlichen Meldung. Solange eine Datei noch hochgeladen wird, lässt sich nicht senden. Dateien gibt es nur im Hauptfeld, nicht in Antworten im Faden.
 - **Dateien ansehen:** Bilder (PNG, JPEG, GIF, WebP) erscheinen unter der Nachricht als Vorschau; ein Klick öffnet sie in voller Größe in einem neuen Tab. Alle anderen Dateien erscheinen mit Name und Größe und **Herunterladen**. **HTML- und SVG-Dateien werden nie angezeigt, sondern nur heruntergeladen**, weil sie Skripte enthalten können (Browser-Test mit einer HTML-Datei und einem Dateinamen voller HTML). Der Dateiname wird immer als Text gezeigt. Löscht der Verfasser die Nachricht, ist die Datei auf dem Server weg: Ein schon geholter Link liefert nichts mehr (Browser-Test: 404). Bei den anderen im Raum ersetzt „Diese Nachricht wurde gelöscht.“ die Nachricht samt Bild sofort (Browser-Test). Wer die Datei schon heruntergeladen hat, behält sie.
-- **Anwesenheit:** Bei jeder **Direktnachricht** (in der Liste und über dem Raum) steht ein Punkt: gefüllt grün heißt **online**, ein leerer Ring **offline**; Bildschirmleser lesen „online“ oder „offline“. Online ist, wer mindestens einen Tab oder ein Gerät offen hat. Schließt jemand den Tab hart, steht er bei dir nach wenigen Sekunden auf offline (im Browser-Test **3,3 Sekunden**; der Plan erlaubt höchstens 15). Hat jemand zwei Tabs offen, bleibt er online, bis der letzte zu ist. **Du kannst dich nicht unsichtbar machen.** Eine Mitgliederliste mit Anwesenheit gibt es noch nicht.
+- **Anwesenheit:** Bei jeder **Direktnachricht** (in der Kanalliste und über dem Raum) und in der **Mitgliederliste** eines Raums steht ein Punkt: gefüllt grün heißt **online**, ein leerer Ring **offline**; Bildschirmleser lesen „online“ oder „offline“. Die Mitgliederliste rechts neben einem Raum gruppiert die Konten, die ihn lesen dürfen, nach **Online** und **Offline**. Online ist, wer mindestens einen Tab oder ein Gerät offen hat. Schließt jemand den Tab hart, steht er bei dir nach wenigen Sekunden auf offline (im Browser-Test **3,3 Sekunden**; der Plan erlaubt höchstens 15). Hat jemand zwei Tabs offen, bleibt er online, bis der letzte zu ist. **Du kannst dich nicht unsichtbar machen.**
 - **Hinweis:** Über jedem Raum steht, dass die Nachrichten **nicht Ende-zu-Ende verschlüsselt** sind und der Betreiber sie technisch lesen kann.
 
 ### Ein Sprachgespräch führen
@@ -87,7 +100,7 @@ Ruft dich jemand an, während du selbst gerade bei ihm anklingelst, gilt das als
 
 ### Räume anlegen und Mitglieder verwalten (nur Besitzer)
 
-Auf der Startseite legst du mit **Raum anlegen** einen Raum an (Name 1 bis 64 Zeichen, offen oder privat). Wer einen privaten Raum anlegt, ist dessen Mitglied. In einem privaten Raum steht **Mitglieder verwalten**: Benutzername eingeben und **Hinzufügen** oder **Entfernen**. Das wirkt sofort: Ein entfernter Nutzer verliert in seinem offenen Fenster den Zugriff und bekommt nichts Neues mehr. **Ein Besitzer ist nicht automatisch Mitglied privater Räume**, die er nicht selbst angelegt hat; er muss sich eintragen, um dort zu lesen.
+Ohne offenen Raum (Begrüßungsseite) legst du mit **Raum anlegen** einen Raum an (Name 1 bis 64 Zeichen, offen oder privat). Wer einen privaten Raum anlegt, ist dessen Mitglied. In einem privaten Raum steht **Mitglieder verwalten**: Benutzername eingeben und **Hinzufügen** oder **Entfernen**. Das wirkt sofort: Ein entfernter Nutzer verliert in seinem offenen Fenster den Zugriff und bekommt nichts Neues mehr. **Ein Besitzer ist nicht automatisch Mitglied privater Räume**, die er nicht selbst angelegt hat; er muss sich eintragen, um dort zu lesen.
 
 ### Geräte ansehen und abmelden
 

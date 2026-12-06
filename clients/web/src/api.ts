@@ -57,6 +57,14 @@ export interface Peer {
   display_name: string;
 }
 
+/** Ein Eintrag der Mitgliederliste eines Raums (schon im Server vorhanden, GET /rooms/{room}/members). */
+export interface Member {
+  id: string;
+  username: string;
+  display_name: string;
+  owner: boolean;
+}
+
 export interface RoomInfo {
   room_id: string;
   name: string;
@@ -214,6 +222,8 @@ export const api = {
   attachmentLink: (id: string) => request<{ url: string; expires_at: number }>("GET", `/api/v1/attachments/${encodeURIComponent(id)}/link`),
   /** Nimmt eine hochgeladene, noch nicht gesendete Datei wieder weg. */
   deleteAttachment: (id: string) => request<void>("DELETE", `/api/v1/attachments/${encodeURIComponent(id)}`),
+  /** Konten, die diesen Raum lesen dürfen (rechte Mitgliederliste); Besitzer zuerst. */
+  members: (room: string) => request<{ members: Member[] }>("GET", `/api/v1/rooms/${encodeURIComponent(room)}/members`),
   addMember: (room: string, username: string) => request<void>("PUT", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
   removeMember: (room: string, username: string) => request<void>("DELETE", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
 };

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, uploadFile, type Peer, type RoomInfo, type User, type WireEvent } from "../api";
-import { Button, ErrorBox, errorText, Field, Form } from "../components/ui";
+import { api, ApiError, uploadFile, type Member, type Peer, type RoomInfo, type User, type WireEvent } from "../api";
+import { Avatar, Button, ErrorBox, errorText, Field, Form } from "../components/ui";
 import { navigate } from "../route";
 import type { ConnState, Realtime } from "../realtime";
 import { RealtimeError } from "../realtime";
@@ -11,6 +11,30 @@ import { derive, type Message } from "../timeline";
 import { activeToken, applyPick, resolveMentions, type Token } from "../mentions";
 import { countFor, formatCount, nextMark, type UnreadApi } from "../unread";
 import { isOnline, presenceLabel, type Online } from "../presence";
+
+/** Zustand der Raumliste (Scheibe 1): lädt einmal und holt sich neu, wenn ein neuer Raum über die
+ * Zähler sichtbar wird (z. B. eine Direktnachricht, die jemand mit dir beginnt). Von der Kanalliste
+ * (Sidebar, immer sichtbar) und der Startseite gemeinsam genutzt. */
+export function useRoomsState(unread: UnreadApi): { rooms: RoomInfo[] | null; error: string | null; reload: () => Promise<void> } {
+  const [rooms, setRooms] = useState<RoomInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      setRooms((await api.rooms()).rooms);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const known = rooms?.length ?? -1;
+  const live = unread.map.size;
+  useEffect(() => {
+    if (known >= 0 && live > known) void load();
+  }, [known, live, load]);
+  return { rooms, error, reload: load };
+}
 
 const PAGE = 50;
 
@@ -71,46 +95,35 @@ function Counts({ unread, mentions }: { unread: number; mentions: number }) {
   );
 }
 
-/** Punkt mit Text für Bildschirmleser: Farbe allein sagt nichts. */
-function Dot({ online }: { online: boolean }) {
+/** Punkt mit Text für Bildschirmleser: Farbe allein sagt nichts. `asIcon` legt ihn wie in der
+ * Vorschau unten rechts über einen Avatar statt daneben zu stehen. */
+function Dot({ online, asIcon }: { online: boolean; asIcon?: boolean }) {
   return (
-    <span className={"presence " + (online ? "on" : "off")} role="img" aria-label={presenceLabel(online)} title={presenceLabel(online)} />
+    <span
+      className={(asIcon ? "dot " : "presence ") + (online ? "on" : "off")}
+      role="img"
+      aria-label={presenceLabel(online)}
+      title={presenceLabel(online)}
+    />
   );
 }
 
-export function RoomList({ user, unread, online, onCall, callBusy }: { user: User; unread: UnreadApi; online: Online; onCall?: StartCall; callBusy: boolean }) {
-  const [rooms, setRooms] = useState<RoomInfo[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function RoomList({ user, unread, onCall, callBusy }: { user: User; unread: UnreadApi; onCall?: StartCall; callBusy: boolean }) {
+  const { rooms, error } = useRoomsState(unread);
   const [name, setName] = useState("");
   const [vis, setVis] = useState<"community" | "private">("community");
   const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      setRooms((await api.rooms()).rooms);
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
-  // Neue Räume (zum Beispiel eine Direktnachricht, die jemand mit dir beginnt) melden sich über die Zähler.
-  const known = rooms?.length ?? -1;
-  const live = unread.map.size;
-  useEffect(() => {
-    if (known >= 0 && live > known) void load();
-  }, [known, live, load]);
+  const [createErr, setCreateErr] = useState<string | null>(null);
 
   async function create() {
     setBusy(true);
-    setError(null);
+    setCreateErr(null);
     try {
       const { room } = await api.createRoom(name, vis);
       setName("");
       navigate("/raum/" + encodeURIComponent(room.room_id));
     } catch (e) {
-      setError(errorText(e));
+      setCreateErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -122,54 +135,18 @@ export function RoomList({ user, unread, online, onCall, callBusy }: { user: Use
       <p className="lead">
         Du bist angemeldet als <code>{user.id}</code>.
       </p>
-      <h2>Räume</h2>
+      {/* Die Listen der Räume und Direktnachrichten selbst stehen dauerhaft in der Kanalliste links
+          (Sidebar, Discord/TeamSpeak-Stil); hier nur der leere Zustand, die Suche und das Anlegen. */}
       <ErrorBox error={error} />
       {rooms === null ? (
         <p>Lade …</p>
-      ) : rooms.filter((r) => r.kind !== "dm").length === 0 ? (
-        <p className="hint">{user.role === "owner" ? "Noch kein Raum. Lege unten den ersten an." : "Es gibt noch keinen Raum, den du sehen kannst."}</p>
       ) : (
-        <ul className="list" aria-label="Räume">
-          {rooms
-            .filter((r) => r.kind !== "dm")
-            .map((r) => {
-              const c = countFor(r, unread.map);
-              return (
-                <li key={r.room_id} className={c.unread > 0 ? "unread" : undefined}>
-                  <a href={"#/raum/" + encodeURIComponent(r.room_id)}>{r.name}</a>
-                  <span className="row-end">
-                    <Counts {...c} />
-                    <span className="badge">{r.visibility === "private" ? "privat" : "offen"}</span>
-                  </span>
-                </li>
-              );
-            })}
-        </ul>
-      )}
-      <h2>Direktnachrichten</h2>
-      {rooms !== null && rooms.filter((r) => r.kind === "dm").length === 0 ? (
-        <p className="hint">Noch keine Direktnachricht. Suche unten ein Konto.</p>
-      ) : (
-        <ul className="list" aria-label="Direktnachrichten">
-          {(rooms ?? [])
-            .filter((r) => r.kind === "dm")
-            .map((r) => {
-              const c = countFor(r, unread.map);
-              return (
-                <li key={r.room_id} className={c.unread > 0 ? "unread" : undefined}>
-                  <span>
-                    <Dot online={isOnline(online, r.peer?.username)} />{" "}
-                    <a href={"#/raum/" + encodeURIComponent(r.room_id)}>{r.peer?.display_name || r.peer?.username || "Unbekannt"}</a>
-                  </span>
-                  <span className="row-end">
-                    <Counts {...c} />
-                    {r.peer && <CallButton username={r.peer.username} displayName={r.peer.display_name || r.peer.username} me={user.username} onCall={onCall} busy={callBusy} />}
-                    <code>{r.peer?.id}</code>
-                  </span>
-                </li>
-              );
-            })}
-        </ul>
+        <>
+          {rooms.filter((r) => r.kind !== "dm").length === 0 && (
+            <p className="hint">{user.role === "owner" ? "Noch kein Raum. Lege unten den ersten an." : "Es gibt noch keinen Raum, den du sehen kannst."}</p>
+          )}
+          {rooms.filter((r) => r.kind === "dm").length === 0 && <p className="hint">Noch keine Direktnachricht. Suche unten ein Konto.</p>}
+        </>
       )}
       <DirectSearch me={user.username} onCall={onCall} callBusy={callBusy} />
       {user.role === "owner" && (
@@ -183,12 +160,79 @@ export function RoomList({ user, unread, online, onCall, callBusy }: { user: Use
               <option value="private">Privat: nur eingetragene Mitglieder</option>
             </select>
           </div>
+          <ErrorBox error={createErr} />
           <Button type="submit" kind="primary" busy={busy}>
             Raum anlegen
           </Button>
         </Form>
       )}
     </section>
+  );
+}
+
+/** Schmale Kanalliste links (Discord/TeamSpeak-Stil der abgenommenen Vorschau): Räume und
+ * Direktnachrichten in eigenen Kategorien, mit Zähler-Abzeichen; die aktuell offene Seite ist markiert.
+ * Zeigt dieselben Daten wie RoomList, nur als dauerhaft sichtbare Leiste statt als eigene Seite. */
+export function Sidebar({ user, unread, online, activeRoomId, serverName }: { user: User; unread: UnreadApi; online: Online; activeRoomId: string | null; serverName: string }) {
+  const { rooms } = useRoomsState(unread);
+  const roomsOnly = (rooms ?? []).filter((r) => r.kind !== "dm");
+  const dms = (rooms ?? []).filter((r) => r.kind === "dm");
+  return (
+    <nav className="side" aria-label="Kanäle">
+      <h2>{serverName || "Server"}</h2>
+      <div className="scroll">
+        <div className="cat">Räume</div>
+        <ul className="ch-list" aria-label="Räume">
+          {roomsOnly.map((r) => {
+            const c = countFor(r, unread.map);
+            return (
+              // Das Abzeichen bleibt bewusst AUSSERHALB des Links: Ein Link, dessen zugänglicher Name den
+              // Zähler mit einschließt, wäre für Bildschirmleser und genaue Namensvergleiche unbrauchbar
+              // ("allgemein 3 ungelesen" statt "allgemein"). Das Markup folgt hier dem alten RoomList.
+              <li key={r.room_id} className="ch-item">
+                <a className={"ch" + (activeRoomId === r.room_id ? " act" : "")} href={"#/raum/" + encodeURIComponent(r.room_id)}>
+                  <span className="ic" aria-hidden="true">
+                    {r.visibility === "private" ? "🔒" : "#"}
+                  </span>
+                  <span className="label">{r.name}</span>
+                </a>
+                <span className="n">
+                  <Counts {...c} />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="cat">Direktnachrichten</div>
+        <ul className="ch-list" aria-label="Direktnachrichten">
+          {dms.map((r) => {
+            const c = countFor(r, unread.map);
+            const dispName = r.peer?.display_name || r.peer?.username || "Unbekannt";
+            return (
+              <li key={r.room_id} className="ch-item">
+                <span className="av-wrap ic">
+                  <Avatar name={dispName} size={20} />
+                  <Dot online={isOnline(online, r.peer?.username)} asIcon />
+                </span>
+                <a className={"ch" + (activeRoomId === r.room_id ? " act" : "")} href={"#/raum/" + encodeURIComponent(r.room_id)}>
+                  <span className="label">{dispName}</span>
+                </a>
+                <span className="n">
+                  <Counts {...c} />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <div className="me-bar">
+        <Avatar name={user.display_name} size={32} />
+        <div>
+          <div className="lead-name">{user.display_name}</div>
+          <p className="hint">online</p>
+        </div>
+      </div>
+    </nav>
   );
 }
 
@@ -579,6 +623,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
             )}
           </aside>
         )}
+        {room.kind !== "dm" && <MemberPanel roomId={roomId} online={online} />}
       </div>
     </section>
   );
@@ -961,5 +1006,53 @@ function Members({ roomId }: { roomId: string }) {
         )}
       </Form>
     </details>
+  );
+}
+
+/** Rechte Mitgliederliste im Stil der Vorschau: Online zuerst, dann Offline, mit Avatar und Punkt.
+ * Nutzt die schon vorhandene Schnittstelle GET /rooms/{room}/members; lädt beim Raumwechsel neu. */
+export function MemberPanel({ roomId, online }: { roomId: string; online: Online }) {
+  const [members, setMembers] = useState<Member[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setMembers(null);
+    api
+      .members(roomId)
+      .then((r) => alive && setMembers(r.members))
+      .catch(() => alive && setMembers([]));
+    return () => {
+      alive = false;
+    };
+  }, [roomId]);
+  if (members === null) return <aside className="member-list" aria-label="Mitglieder" />;
+  const on = members.filter((m) => isOnline(online, m.username));
+  const off = members.filter((m) => !isOnline(online, m.username));
+  return (
+    <aside className="member-list" aria-label="Mitglieder">
+      {on.length > 0 && <div className="cat">Online — {on.length}</div>}
+      {on.map((m) => (
+        <MemberRow key={m.id} m={m} online />
+      ))}
+      {off.length > 0 && <div className="cat">Offline — {off.length}</div>}
+      {off.map((m) => (
+        <MemberRow key={m.id} m={m} online={false} />
+      ))}
+    </aside>
+  );
+}
+
+function MemberRow({ m, online }: { m: Member; online: boolean }) {
+  return (
+    <div className="mem">
+      <span className="av-wrap">
+        <Avatar name={m.display_name || m.username} size={28} />
+        <Dot online={online} asIcon />
+      </span>
+      <div>
+        <b>{m.display_name || m.username}</b>
+        {m.owner && <br />}
+        {m.owner && <small>Besitzer</small>}
+      </div>
+    </div>
   );
 }

@@ -1,5 +1,16 @@
 import { type FormEvent, type ReactNode, useId } from "react";
 import { ApiError } from "../api";
+import { colorFor, initials } from "../avatar";
+
+/** Avatar: Initialen auf farbigem Grund, wie in der abgenommenen Vorschau. `online` zeigt zusätzlich den
+ * Anwesenheitspunkt (für Bildschirmleser bleibt er ein eigenes, benanntes Element, s. Dot in Rooms.tsx). */
+export function Avatar({ name, size = 32 }: { name: string; size?: number }) {
+  return (
+    <span className="av" style={{ background: colorFor(name), width: size, height: size, fontSize: Math.max(10, size * 0.4) }} aria-hidden="true">
+      {initials(name)}
+    </span>
+  );
+}
 
 export function Field(props: {
   label: string;
