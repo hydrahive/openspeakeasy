@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, guessDeviceName } from "./api";
+import { api, ApiError, guessDeviceName, setupApi } from "./api";
 
 function mockFetch(status: number, body: unknown, headers: Record<string, string> = {}) {
   const f = vi.fn().mockResolvedValue(new Response(status === 204 ? null : JSON.stringify(body), { status, headers }));
@@ -41,6 +41,55 @@ describe("api", () => {
   it("erkennt 204 ohne Rumpf", async () => {
     mockFetch(204, null);
     await expect(api.logout()).resolves.toBeUndefined();
+  });
+});
+
+describe("setupApi", () => {
+  it("check-code trägt den Code im Rumpf, nicht im Kopf (den gibt es noch nicht zu prüfen)", async () => {
+    const f = mockFetch(200, { ok: true });
+    await setupApi.checkCode("ABCD1234");
+    const [url, init] = f.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/v1/setup/check-code");
+    expect(String(init.body)).toContain("ABCD1234");
+    expect((init.headers as Record<string, string> | undefined)?.["X-Setup-Code"]).toBeUndefined();
+  });
+  it("check-servername, test-database und finish tragen den geprüften Code im Kopf X-Setup-Code", async () => {
+    const f = mockFetch(200, { ok: true });
+    await setupApi.checkServername("ABCD1234", "chat.example.org");
+    let [, init] = f.mock.calls[0] as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["X-Setup-Code"]).toBe("ABCD1234");
+
+    await setupApi.testDatabase("ABCD1234", "postgres://db.example.org/y");
+    [, init] = f.mock.calls[1] as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["X-Setup-Code"]).toBe("ABCD1234");
+
+    await setupApi.finish("ABCD1234", {
+      server_name: "chat.example.org",
+      public_base_url: "",
+      tls: "off",
+      data_dir: "/var/lib/x",
+      managed_db: true,
+      database_url: "",
+      owner_username: "anna",
+      owner_display_name: "Anna",
+      owner_password: "korrektes pferd batterie",
+    });
+    [, init] = f.mock.calls[2] as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["X-Setup-Code"]).toBe("ABCD1234");
+    expect(String(init.body)).toContain("chat.example.org");
+  });
+  it("wrong_code und throttled kommen als ApiError mit stabilem Code durch", async () => {
+    mockFetch(403, { error: { code: "wrong_code", message: "Der Einrichtungscode ist falsch." } });
+    await expect(setupApi.checkCode("falsch")).rejects.toMatchObject({ status: 403, code: "wrong_code" });
+
+    mockFetch(429, { error: { code: "throttled", message: "Zu viele falsche Codes. Bitte kurz warten." } }, { "Retry-After": "60" });
+    const e = await setupApi.checkCode("falsch").catch((x: unknown) => x);
+    expect(e).toMatchObject({ status: 429, code: "throttled", retryAfter: 60 });
+  });
+  it("check-servername mit ok:false liefert eine normale 200-Antwort, keinen ApiError", async () => {
+    mockFetch(200, { ok: false, error: "muss mindestens einen Punkt enthalten" });
+    const r = await setupApi.checkServername("ABCD1234", "nur-ein-teil");
+    expect(r).toEqual({ ok: false, error: "muss mindestens einen Punkt enthalten" });
   });
 });
 

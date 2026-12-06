@@ -310,3 +310,20 @@ button:has(svg.icon), .btn:has(svg.icon), .linklike:has(svg.icon) { display: inl
 .empty h3 { margin: 0; color: var(--tx); font-size: 15px; }
 .empty p { margin: 0; font-size: 13px; max-width: 280px; }
 .welcome-content .hint svg.icon { vertical-align: -3px; margin-right: 2px; }
+
+/* ---------- Einrichtungsassistent (ADR 0011, Scheibe 2) ---------- */
+.setup-card { width: 100%; max-width: 34rem; }
+.setup-progress { margin-bottom: 1.25rem; overflow-x: auto; }
+.setup-progress ol { display: flex; gap: .4rem; list-style: none; padding: 0; margin: 0; font-size: 11.5px; color: var(--mu); white-space: nowrap; }
+.setup-progress li { padding: .2rem .55rem; border-radius: 9px; border: 1px solid var(--line); }
+.setup-progress li.done { color: var(--tx); border-color: var(--ac); }
+.setup-progress li[aria-current="step"] { background: var(--ac); color: #fff; border-color: var(--ac); font-weight: 600; }
+.tls-choice, .db-choice { border: 1px solid var(--line); border-radius: 8px; padding: .75rem .9rem; margin: 0 0 1rem; display: flex; flex-direction: column; gap: .5rem; }
+.tls-choice legend, .db-choice legend { font-weight: 600; padding: 0 .3rem; }
+.tls-option, .db-option { display: flex; align-items: flex-start; gap: .5rem; font-weight: 400; cursor: pointer; }
+.tls-option input, .db-option input { margin-top: .2rem; flex: none; width: auto; }
+.tls-option.coming-later { color: var(--mu); cursor: not-allowed; }
+.tls-option .badge.plan { margin-left: auto; flex: none; }
+.setup-summary { display: grid; grid-template-columns: 11rem 1fr; gap: .35rem 1rem; margin: 0 0 1rem; }
+.setup-summary dt { color: var(--mu); font-size: 12.5px; }
+.setup-summary dd { margin: 0; overflow-wrap: anywhere; }

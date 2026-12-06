@@ -23,6 +23,31 @@ Der Web-Client läuft im Browser und wird vom Server selbst ausgeliefert. Es gib
 
 Keine Installation: Öffne die Adresse des Servers im Browser.
 
+## Einrichtung
+
+Ein Server, der noch keine Konfiguration hat, startet automatisch einen **Einrichtungsassistenten** (ADR 0011, Scheibe 2) und lauscht dabei nur auf einer Loopback-Adresse (`127.0.0.1`, Standard `127.0.0.1:8080`). Im Server-Protokoll (stderr) erscheinen eine Adresse und ein **Einrichtungscode**, zum Beispiel:
+
+```
+OpenSpeakeasy ist noch nicht eingerichtet.
+Öffne im Browser:  http://127.0.0.1:8080/#/einrichtung
+Einrichtungscode:  ABCD1234EFGH
+```
+
+Auf einem entfernten Server zuerst einen SSH-Tunnel öffnen (die Protokollzeile nennt den genauen Befehl), dann die Adresse im eigenen Browser aufrufen. Ruft der Browser eine beliebige Seite des unkonfigurierten Servers auf, leitet der Client automatisch zu `#/einrichtung` weiter (jede andere Anfrage liefert `503 setup_required`).
+
+Der Assistent führt durch sechs Schritte, jeweils als Karte:
+
+1. **Code eingeben** — der Code aus dem Protokoll. Fünf falsche Versuche sperren die Einrichtung für eine Minute.
+2. **Servername** — steckt später in jeder Kennung (`@name:servername`) und lässt sich danach **nicht mehr ändern**.
+3. **Erreichbarkeit** — öffentliche Adresse (optional; leer = Heimnetz/Host-Modus) und TLS-Wahl. **Wählbar sind nur „kein TLS“ und „TLS endet an einem Proxy“.** Ein selbst erzeugtes Zertifikat und die automatische Einrichtung über eine Domain sind ausgegraut mit dem Schild „kommt mit Scheibe 3“: HTTPS im Server selbst ist noch nicht gebaut.
+4. **Datenverzeichnis und Datenbank** — ein Pfad für Dateien des Servers, und die Wahl zwischen einer **eigenen, vom Server selbst betriebenen Datenbank** (Voreinstellung) oder einem **vorhandenen PostgreSQL** mit eigener Adresse und einem Knopf „Verbindung testen“.
+5. **Erster Besitzer** — Benutzername, Anzeigename, Passwort und Wiederholung; dieselben Regeln wie beim [Konto anlegen](#konto-anlegen).
+6. **Zusammenfassung** — alle Angaben noch einmal zum Prüfen, dann „Einrichtung abschließen“.
+
+Nach dem Abschluss zeigt eine letzte Karte den Pfad der geschriebenen Konfigurationsdatei und wartet (mit `/healthz`), bis der Server in den Normalbetrieb gewechselt ist — das kann einige Sekunden dauern, weil der Server dabei die Datenbank migriert und den ersten Besitzer anlegt. Danach führt ein Knopf zur Anmeldeseite. Ist keine öffentliche Adresse eingetragen, verweist die Seite nur allgemein auf „diese Adresse“; **die Anmeldung braucht eine sichere Verbindung (`https`)**, zum Beispiel über einen vorgeschalteten Proxy, außer der Server wurde ausdrücklich für unsichere Verbindungen freigegeben (`SPEAKEASY_ALLOW_INSECURE_HTTP`) — das weiß die Seite selbst nicht sicher und formuliert es als Hinweis, nicht als Zusage.
+
+Geprüft (automatischer Browser-Test, siehe [Server betreiben](../server/betrieb.md)): der volle Ablauf mit eigener Datenbank, von einem frisch gestarteten, unkonfigurierten Server bis zur Anmeldung als der neu angelegte Besitzer. **Nicht geprüft:** ein vorhandenes PostgreSQL als Ziel, ein abgebrochener und neu gestarteter Assistent, und der Rückfallpfad der Konfigurationsdatei, wenn `/etc/speakeasy/` nicht beschreibbar ist (die Seite selbst verhält sich in jedem Fall gleich, geprüft ist nur der eine Pfad).
+
 ## Erste Schritte
 
 ### Konto anlegen

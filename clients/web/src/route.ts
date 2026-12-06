@@ -9,12 +9,15 @@ export type Route =
   | { name: "devices" }
   | { name: "invites" }
   | { name: "password" }
-  | { name: "room"; id: string };
+  | { name: "room"; id: string }
+  | { name: "setup" };
 
 export function parseRoute(hash: string): Route {
   const h = hash.replace(/^#\/?/, "");
   const [first = "", ...rest] = h.split("/");
   switch (first) {
+    case "einrichtung":
+      return { name: "setup" };
     case "anmelden":
       return { name: "login" };
     case "einladung": {

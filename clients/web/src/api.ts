@@ -120,13 +120,13 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
       method,
       credentials: "same-origin",
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers: { ...(body === undefined ? undefined : { "Content-Type": "application/json" }), ...extraHeaders },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -189,6 +189,40 @@ export function uploadFile(room: string, file: File, onProgress: (fraction: numb
     xhr.send(file);
   });
 }
+
+// ---- Einrichtungsassistent (ADR 0011, Scheibe 2): eigener kleiner Namensraum, weil diese Aufrufe nur im
+// Einrichtungsmodus angesprochen werden können (sonst 404) und ein eigenes Kopffeld statt des Cookies
+// tragen (der Server hat zu diesem Zeitpunkt noch keine Konten, also auch keine Anmeldesitzung). ----
+
+/** Eingaben für den letzten Schritt (finish); leere öffentliche Adresse = Host-Modus, leere
+ * Datenbankadresse bei managed_db=true (eigene PostgreSQL-Instanz). */
+export interface SetupFinishInput {
+  server_name: string;
+  public_base_url: string;
+  tls: "off" | "proxy" | "self" | "acme";
+  data_dir: string;
+  managed_db: boolean;
+  database_url: string;
+  owner_username: string;
+  owner_display_name: string;
+  owner_password: string;
+}
+
+/** Kopfzeile, in der alle Setup-Aufrufe außer check-code den geprüften Code tragen (setup.HeaderCode). */
+const SETUP_CODE_HEADER = "X-Setup-Code";
+
+export const setupApi = {
+  /** Prüft NUR den Code aus dem Server-Protokoll; dieser Aufruf trägt den Code im Rumpf, nicht im Kopf
+   * (den gibt es ja noch nicht zu prüfen). */
+  checkCode: (code: string) => request<{ ok: true }>("POST", "/api/v1/setup/check-code", { code }),
+  /** Ab hier tragen alle Aufrufe den geprüften Code im Kopf `X-Setup-Code` (setup.HeaderCode im Server). */
+  checkServername: (code: string, server_name: string) =>
+    request<{ ok: boolean; error?: string }>("POST", "/api/v1/setup/check-servername", { server_name }, { [SETUP_CODE_HEADER]: code }),
+  testDatabase: (code: string, database_url: string) =>
+    request<{ ok: boolean; error?: string }>("POST", "/api/v1/setup/test-database", { database_url }, { [SETUP_CODE_HEADER]: code }),
+  finish: (code: string, input: SetupFinishInput) =>
+    request<{ ok: true; config_path: string }>("POST", "/api/v1/setup/finish", input, { [SETUP_CODE_HEADER]: code }),
+};
 
 export const api = {
   config: () => request<ServerConfig>("GET", "/config"),

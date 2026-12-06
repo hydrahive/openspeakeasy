@@ -6,6 +6,7 @@ import { Invites } from "./pages/Invites";
 import { Login } from "./pages/Login";
 import { PasswordPage } from "./pages/Password";
 import { Register } from "./pages/Register";
+import { Setup } from "./pages/Setup";
 import { MembersColumn, RoomList, RoomView, Sidebar } from "./pages/Rooms";
 import { Realtime, type ConnState } from "./realtime";
 import { titleFor, totals, useUnread } from "./unread";
@@ -38,6 +39,15 @@ export function App() {
       setCfg(c);
       setAuth(me ? { state: "user", user: me } : { state: "anonymous" });
     } catch (e) {
+      // Server noch nicht eingerichtet (ADR 0011, Scheibe 2): jede /api/v1/*-Anfrage außer den
+      // Setup-Routen liefert 503 setup_required. Statt eine Fehlerseite zu zeigen, direkt zur
+      // Einrichtung wechseln — das gilt auch für den Aufruf von "/" (Route "home").
+      if (e instanceof ApiError && e.status === 503 && e.code === "setup_required") {
+        // Aktuellen Ort direkt lesen statt route.name: refresh soll nicht bei jedem Seitenwechsel neu laufen.
+        if (!window.location.hash.startsWith("#/einrichtung")) replace("/einrichtung");
+        setAuth({ state: "anonymous" }); // zeigt währenddessen nichts Falsches an; Setup-Route übernimmt sofort
+        return;
+      }
       setAuth({ state: "error", message: e instanceof ApiError ? e.message : "Der Server antwortet nicht." });
     }
   }, []);
@@ -100,6 +110,11 @@ export function App() {
     setAuth({ state: "anonymous" });
     navigate("/anmelden");
   };
+
+  // Die Einrichtungsseite zeigt sich unabhängig vom Anmeldestatus: Ein frisch installierter Server hat
+  // noch gar keine Konten, "loading"/"error" wären hier nur verwirrend (siehe refresh oben, das bei
+  // setup_required auf diese Route wechselt, ohne eine Fehlerseite zu zeigen).
+  if (route.name === "setup") return <AuthScreen><Setup /></AuthScreen>;
 
   if (auth.state === "loading") return <main className="center"><p>Lade …</p></main>;
   if (auth.state === "error")

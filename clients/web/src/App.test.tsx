@@ -117,6 +117,25 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeTruthy();
   });
 
+  // ADR 0011, Scheibe 2: Solange der Server noch nicht eingerichtet ist, liefert jede /api/v1/*-Anfrage
+  // außer den Setup-Routen 503 setup_required; die App soll dann automatisch zur Einrichtung wechseln,
+  // auch wenn der Aufruf "/" (Route "home") war.
+  describe("Einrichtungsmodus", () => {
+    it("wechselt bei setup_required automatisch zu #/einrichtung, auch vom Aufruf der Startseite aus", async () => {
+      stub((url) => (url === "/config" ? json(503, { error: { code: "setup_required", message: "noch nicht eingerichtet" } }) : json(503, { error: { code: "setup_required", message: "noch nicht eingerichtet" } })));
+      render(<App />);
+      await waitFor(() => expect(window.location.hash).toBe("#/einrichtung"));
+      expect(await screen.findByRole("heading", { name: "Server einrichten" })).toBeTruthy();
+    });
+
+    it("zeigt die Einrichtungsseite direkt unter #/einrichtung, ohne vorherigen Anmeldeversuch abzuwarten", async () => {
+      window.location.hash = "#/einrichtung";
+      stub((url) => (url === "/config" ? json(503, { error: { code: "setup_required", message: "x" } }) : json(503, { error: { code: "setup_required", message: "x" } })));
+      render(<App />);
+      expect(await screen.findByRole("heading", { name: "Server einrichten" })).toBeTruthy();
+    });
+  });
+
   // Punkt 9 (Entscheidung des Auftraggebers, siehe _work/ui-umbau2/ergaenzung-geplante-funktionen.md):
   // Geplante Einträge sind sichtbar (Voreinstellung an), aber nicht navigierbar, und der Schalter im
   // Zahnrad-Menü blendet sie aus.

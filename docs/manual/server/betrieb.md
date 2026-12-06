@@ -78,12 +78,19 @@ Fehlt die Einrichtung, startet `speakeasyd` nicht mit einer Fehlerliste, sondern
   startet sie neu.
 - **Danach** gibt es den Modus nicht mehr: Die Datei ist vorhanden, jeder weitere Start ist ein normaler Start.
 
-> **Stand:** Die Schnittstelle (`/api/v1/setup/…`) ist gebaut und geprüft. Die Seite `#/einrichtung` im Web-Client
-> fehlt noch (ADR 0011, Scheibe 2, Paket 2). Bis dahin zeigt der Browser dort die normale Oberfläche. Geprüft auf dem
-> Entwicklungsrechner: Start ohne Konfiguration, falscher und richtiger Code, fremde `Origin`, Abschluss mit eigener
-> Datenbank, Wechsel in den Normalbetrieb, Anmeldung des neuen Besitzers, Neustart mit der geschriebenen Datei (kein
-> Einrichtungsmodus mehr), Ablehnung einer Adresse außerhalb von Loopback, kein PostgreSQL-Prozess nach dem Beenden.
-> **Nicht geprüft:** Betrieb als systemd-Dienst und das Schreiben nach `/etc/speakeasy`.
+> **Stand:** Die Schnittstelle (`/api/v1/setup/…`) und die Seite `#/einrichtung` im Web-Client sind beide gebaut
+> (ADR 0011, Scheibe 2, Pakete 1 und 2). Ruft der Browser eine beliebige Seite eines unkonfigurierten Servers auf,
+> leitet der Client automatisch zur Einrichtung weiter. Geprüft (automatischer Browser-Test, Playwright, echte
+> Programmdatei): kompletter Ablauf von `speakeasyd` ohne jede Konfiguration bis zur Anmeldung als neu angelegter
+> Besitzer, über alle sechs Schritte der Seite, mit eigener (vom Server selbst betriebener) Datenbank; dabei auch
+> falscher Code (Fehlertext), die ausgegrauten TLS-Optionen „self“ und „acme“ mit Schild „kommt mit Scheibe 3“, und
+> kein verbleibender PostgreSQL-Prozess nach dem Testlauf. Go-Tests im Paket `internal/setup`: falscher und
+> richtiger Code, Sperre nach Fehlversuchen, fremde `Origin`, Abschluss mit fremder und mit eigener Datenbank (die
+> eigene Instanz ist danach gestoppt). Von Hand am Entwicklungsrechner geprüft: Neustart mit der geschriebenen Datei
+> (kein Einrichtungsmodus mehr) und Ablehnung einer Adresse außerhalb von Loopback.
+> **Nicht geprüft:** ein vorhandenes (nicht vom Server verwaltetes) PostgreSQL als Ziel der Einrichtung, Betrieb als
+> systemd-Dienst, das Schreiben nach `/etc/speakeasy` und sein Rückfallpfad, ein abgebrochener und neu gestarteter
+> Assistent.
 
 ## Konten und Einladungen verwalten
 
