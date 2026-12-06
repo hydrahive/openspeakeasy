@@ -482,7 +482,11 @@ func TestT13_PasswortStehtNichtInDenArgumenten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.User = url.UserPassword(u.User.Username(), geheim)
+	// Eigene Rolle mit genau diesem Passwort: Prüft der Datenbankserver Passwörter (CI-Dienst mit md5/scram), muss das
+	// entkodierte Passwort stimmen. Bisher setzte der Test ein erfundenes Passwort für den vorhandenen Benutzer; das
+	// fiel nur auf Servern ohne Passwortprüfung (lokale devdb mit trust) nicht auf, in der CI scheiterte es.
+	rolle := pwRolle(t, db, geheim)
+	u.User = url.UserPassword(rolle, geheim)
 	mitPasswort := u.String()
 	if strings.Contains(mitPasswort, geheim) {
 		t.Fatal("Testaufbau: das Passwort muss in der Adresse kodiert stehen")
@@ -499,8 +503,10 @@ func TestT13_PasswortStehtNichtInDenArgumenten(t *testing.T) {
 		t.Fatalf("erwartet eine Sicherung: %v", s)
 	}
 	// Wiederherstellen in eine frische Datenbank, ebenfalls mit Passwort in der Adresse
-	u2, _ := url.Parse(neueDatenbank(t))
-	u2.User = url.UserPassword(u2.User.Username(), geheim)
+	ziel2 := neueDatenbank(t)
+	u2, _ := url.Parse(ziel2)
+	gebeRolleDatenbank(t, ziel2, rolle)
+	u2.User = url.UserPassword(rolle, geheim)
 	cmd = exec.Command("sh", skriptPfad(t), "zurueck", filepath.Join(ziel, s[0]))
 	cmd.Env = append(umgebung(), "SPEAKEASY_DATABASE_URL="+u2.String(), "SPEAKEASY_DATA_DIR="+filepath.Join(t.TempDir(), "neu"), "PGBIN="+hue)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -756,5 +762,64 @@ func TestT13_TarWiederholtBeiGeaenderterDatei(t *testing.T) {
 	}
 	if s := sicherungen(t, ziel); len(s) != 1 {
 		t.Errorf("erwartet eine Sicherung: %v", s)
+	}
+}
+
+// pwRolle legt eine Anmelde-Rolle mit dem Passwort pw an, die die Datenbank db besitzt (sichern braucht Lesezugriff
+// auf alle Tabellen), und räumt sie am Testende wieder ab.
+func pwRolle(t *testing.T, db, pw string) string {
+	t.Helper()
+	rolle := fmt.Sprintf("bkpw_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000_000)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	admin, err := pgxpool.New(ctx, dbtest.BaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	esc := strings.ReplaceAll(pw, "'", "''")
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+rolle+" LOGIN PASSWORD '"+esc+"'"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if a, err := pgxpool.New(ctx, dbtest.BaseURL(t)); err == nil {
+			_, _ = a.Exec(ctx, "DROP OWNED BY "+rolle)
+			_, _ = a.Exec(ctx, "DROP ROLE IF EXISTS "+rolle)
+			a.Close()
+		}
+	})
+	gebeRolleDatenbank(t, db, rolle)
+	return rolle
+}
+
+// gebeRolleDatenbank macht rolle zur Besitzerin der Datenbank db und aller Tabellen darin.
+func gebeRolleDatenbank(t *testing.T, db, rolle string) {
+	t.Helper()
+	u, err := url.Parse(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.TrimPrefix(u.Path, "/")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	admin, err := pgxpool.New(ctx, dbtest.BaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	if _, err := admin.Exec(ctx, "ALTER DATABASE "+name+" OWNER TO "+rolle); err != nil {
+		t.Fatal(err)
+	}
+	p, err := pgxpool.New(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	for _, q := range []string{"ALTER SCHEMA public OWNER TO " + rolle, "REASSIGN OWNED BY CURRENT_USER TO " + rolle} {
+		if _, err := p.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
 	}
 }
