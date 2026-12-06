@@ -379,3 +379,154 @@ func TestFinishManagedDBStopsInstance(t *testing.T) {
 		t.Fatalf("finish mit eigener Instanz: %d %v", code, m)
 	}
 }
+
+// ---- Nachbesserung (systemd-Tauglichkeit): kein Rückfallpfad mehr, Vorab-Prüfung der
+// Beschreibbarkeit, Konfigurationsdatei erst nach erfolgreicher Einrichtung ----
+
+// Nicht beschreibbares Zielverzeichnis, SPEAKEASY_CONFIG_FILE NICHT gesetzt (newTestService lässt
+// hier absichtlich ConfigPath leer, damit DefaultConfigPath greift, s. u.): finish muss mit 500
+// abbrechen, BEVOR Datenbank oder Besitzer angelegt werden. Es darf keine Datei irgendwo entstehen
+// und kein Besitzer in der Datenbank landen (der frühere Rückfall auf <data_dir>/speakeasy.env ist
+// genau der Fehler, den dieser Test ausschließt).
+func TestFinishFailsClearlyWhenDefaultConfigPathNotWritable(t *testing.T) {
+	dbURL := dbtest.NewSchema(t)
+	dataDir := t.TempDir()
+	// DefaultConfigPath auf ein Verzeichnis zeigen lassen, das es nicht gibt (os.Stat scheitert,
+	// wie bei einem durch ProtectSystem=strict unsichtbaren /etc/speakeasy): kein echtes /etc nötig.
+	nichtVorhanden := filepath.Join(t.TempDir(), "nicht-vorhanden", "speakeasy.env")
+	oldDefault := DefaultConfigPath
+	DefaultConfigPath = nichtVorhanden
+	defer func() { DefaultConfigPath = oldDefault }()
+
+	s := newTestService(t, func(o *Options) { o.DataDir = dataDir; o.ConfigPath = "" }) // "" => DefaultConfigPath
+	in := map[string]any{
+		"server_name": "chat.example.org", "tls": "off", "data_dir": dataDir,
+		"managed_db": false, "database_url": dbURL,
+		"owner_username": "anna", "owner_display_name": "Anna", "owner_password": "korrektes pferd batterie",
+	}
+	code, m := doJSON(t, s.Handler(), "POST", "/api/v1/setup/finish", in, map[string]string{HeaderCode: s.Code()})
+	if code != http.StatusInternalServerError || errCode(m) != "internal" {
+		t.Fatalf("nicht beschreibbares Standardziel: %d %v", code, m)
+	}
+	// Keine Datei im Datenverzeichnis (der frühere Rückfallpfad).
+	if _, err := os.Stat(filepath.Join(dataDir, "speakeasy.env")); err == nil {
+		t.Error("es darf keine Konfigurationsdatei im Datenverzeichnis entstehen (Rückfallpfad entfernt)")
+	}
+	// Auch am (nicht existierenden) Standardziel selbst ist nichts entstanden.
+	if _, err := os.Stat(nichtVorhanden); err == nil {
+		t.Error("am Standardziel darf nichts geschrieben worden sein")
+	}
+	// Kein Besitzer in der Datenbank: Die Prüfung muss vor dem Öffnen der Datenbank abbrechen.
+	d, err := db.Open(context.Background(), dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	if err := d.Pool.QueryRow(context.Background(), "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("die Datenbank darf noch keine Tabellen haben (Migration darf nicht gelaufen sein): %d Tabellen", n)
+	}
+	if s.Done() {
+		t.Error("Done() darf nach einem Fehlschlag nicht wahr sein")
+	}
+}
+
+// Dieselbe Prüfung, wenn SPEAKEASY_CONFIG_FILE EXPLIZIT gesetzt war (configPathExplicit): ebenso ein
+// klarer Fehler, kein stiller Rückfall, nur eine andere Fehlermeldung (nennt SPEAKEASY_CONFIG_FILE
+// als das, was der Betreiber ändern muss, statt "setze SPEAKEASY_CONFIG_FILE").
+func TestFinishFailsClearlyWhenExplicitConfigFileNotWritable(t *testing.T) {
+	dbURL := dbtest.NewSchema(t)
+	dataDir := t.TempDir()
+	nichtVorhanden := filepath.Join(t.TempDir(), "nicht-vorhanden", "speakeasy.env")
+	s := newTestService(t, func(o *Options) { o.DataDir = dataDir; o.ConfigPath = nichtVorhanden })
+	in := map[string]any{
+		"server_name": "chat.example.org", "tls": "off", "data_dir": dataDir,
+		"managed_db": false, "database_url": dbURL,
+		"owner_username": "anna", "owner_display_name": "Anna", "owner_password": "korrektes pferd batterie",
+	}
+	code, m := doJSON(t, s.Handler(), "POST", "/api/v1/setup/finish", in, map[string]string{HeaderCode: s.Code()})
+	if code != http.StatusInternalServerError || errCode(m) != "internal" {
+		t.Fatalf("nicht beschreibbares, explizites Ziel: %d %v", code, m)
+	}
+	msg, _ := m["error"].(map[string]any)["message"].(string)
+	if !strings.Contains(msg, "SPEAKEASY_CONFIG_FILE") {
+		t.Errorf("Fehlermeldung muss SPEAKEASY_CONFIG_FILE nennen (explizit gesetzter Pfad): %q", msg)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "speakeasy.env")); err == nil {
+		t.Error("es darf keine Konfigurationsdatei im Datenverzeichnis entstehen")
+	}
+}
+
+// Datenbankfehler NACH erfolgreicher Prüfung (hier: Datenbank-URL zeigt ins Leere): Es bleibt KEINE
+// Konfigurationsdatei zurück, weil finish sie jetzt erst nach erfolgreicher Einrichtung schreibt.
+func TestFinishLeavesNoConfigFileWhenDatabaseFails(t *testing.T) {
+	dataDir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "speakeasy.env")
+	s := newTestService(t, func(o *Options) { o.DataDir = dataDir; o.ConfigPath = cfgPath })
+	in := map[string]any{
+		"server_name": "chat.example.org", "tls": "off", "data_dir": dataDir,
+		"managed_db": false, "database_url": "postgres://nobody@127.0.0.1:1/nope",
+		"owner_username": "anna", "owner_display_name": "Anna", "owner_password": "korrektes pferd batterie",
+	}
+	code, m := doJSON(t, s.Handler(), "POST", "/api/v1/setup/finish", in, map[string]string{HeaderCode: s.Code()})
+	if code != http.StatusInternalServerError || errCode(m) != "internal" {
+		t.Fatalf("nicht erreichbare Datenbank: %d %v", code, m)
+	}
+	if _, err := os.Stat(cfgPath); err == nil {
+		t.Error("nach einem Datenbankfehler darf keine Konfigurationsdatei zurückbleiben")
+	}
+	if s.Done() {
+		t.Error("Done() darf nach einem Datenbankfehler nicht wahr sein")
+	}
+	// Ein zweiter Versuch mit einer erreichbaren Datenbank muss weiterhin möglich sein (finishing
+	// wurde korrekt zurückgesetzt).
+	dbURL := dbtest.NewSchema(t)
+	in["database_url"] = dbURL
+	code, m = doJSON(t, s.Handler(), "POST", "/api/v1/setup/finish", in, map[string]string{HeaderCode: s.Code()})
+	if code != http.StatusOK || m["ok"] != true {
+		t.Fatalf("zweiter Versuch nach behobenem Fehler: %d %v", code, m)
+	}
+}
+
+// Wie unter systemd mit ProtectSystem=strict: Das Zielverzeichnis EXISTIERT, ist aber nicht beschreibbar.
+// Ein bloßes os.Stat sähe das nicht; finish muss trotzdem vor jeder Datenbankänderung abbrechen.
+func TestFinishFailsWhenConfigDirExistsButReadOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("als root greifen Dateirechte nicht")
+	}
+	dbURL := dbtest.NewSchema(t)
+	dataDir := t.TempDir()
+	roDir := filepath.Join(t.TempDir(), "etc-speakeasy")
+	if err := os.Mkdir(roDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+	s := newTestService(t, func(o *Options) { o.DataDir = dataDir; o.ConfigPath = filepath.Join(roDir, "speakeasy.env") })
+	in := map[string]any{
+		"server_name": "chat.example.org", "tls": "off", "data_dir": dataDir,
+		"managed_db": false, "database_url": dbURL,
+		"owner_username": "anna", "owner_display_name": "Anna", "owner_password": "korrektes pferd batterie",
+	}
+	code, m := doJSON(t, s.Handler(), "POST", "/api/v1/setup/finish", in, map[string]string{HeaderCode: s.Code()})
+	if code != http.StatusInternalServerError {
+		t.Fatalf("schreibgeschütztes Zielverzeichnis: %d %v", code, m)
+	}
+	d, err := db.Open(context.Background(), dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	if err := d.Pool.QueryRow(context.Background(), "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("Migration darf nicht gelaufen sein: %d Tabellen", n)
+	}
+	if entries, _ := os.ReadDir(dataDir); len(entries) != 0 {
+		t.Errorf("im Datenverzeichnis darf nichts entstehen: %v", entries)
+	}
+}

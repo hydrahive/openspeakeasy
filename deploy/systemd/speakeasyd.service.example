@@ -1,15 +1,37 @@
 # systemd-Einheit für speakeasyd. Anleitung: docs/manual/server/installation.md
 # Benutzer anlegen:  useradd --system --home /var/lib/speakeasy --create-home --shell /usr/sbin/nologin speakeasy
-# Einstellungen in /etc/speakeasy/speakeasy.env (Rechte 640, Besitzer root:speakeasy), Namen siehe Konfigurationsreferenz.
+#
+# Erster Start ohne Konfiguration: speakeasyd startet dann im Einrichtungsmodus (nur auf
+# SPEAKEASY_SETUP_LISTEN, Loopback) und schreibt am Ende selbst eine Konfigurationsdatei nach
+# SPEAKEASY_CONFIG_FILE (hier: /var/lib/speakeasy/speakeasy.env, das einzige Verzeichnis, das diese
+# Einheit beschreiben darf, siehe ReadWritePaths unten). Code, Adresse und den passenden
+# SSH-Tunnel-Befehl nennt das Protokoll:  journalctl -u speakeasyd -f
+#
+# Wer stattdessen von Hand konfigurieren will (ohne den Assistenten durchzulaufen), legt
+# /etc/speakeasy/speakeasy.env an (Rechte 640, Besitzer root:speakeasy, siehe
+# deploy/systemd/speakeasy.env.example) — EnvironmentFile unten liest sie optional (führendes "-":
+# fehlt die Datei, startet der Dienst trotzdem, dann eben im Einrichtungsmodus). Enthält sie
+# SPEAKEASY_SERVER_NAME und die übrigen Pflichtwerte, überspringt speakeasyd den Assistenten.
 [Unit]
 Description=OpenSpeakeasy Server
-After=network-online.target postgresql.service
+# PostgreSQL ist seit der verwalteten Datenbank (ADR 0011) keine Pflicht mehr: Ohne
+# SPEAKEASY_DATABASE_URL richtet speakeasyd sein eigenes PostgreSQL im Datenverzeichnis ein und
+# startet es selbst. postgresql.service bleibt hier als Kommentar: Wer eine selbst betriebene
+# Datenbank verwendet (SPEAKEASY_DATABASE_URL gesetzt), sollte die Zeile wieder einkommentieren,
+# damit systemd die Reihenfolge beim Boot einhält.
+After=network-online.target
+# After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 User=speakeasy
 Group=speakeasy
-EnvironmentFile=/etc/speakeasy/speakeasy.env
+# Wohin der Einrichtungsassistent schreibt und woher jeder spätere Start liest. Muss beschreibbar sein:
+# /etc ist für diesen Dienst schreibgeschützt (ProtectSystem=strict).
+Environment=SPEAKEASY_CONFIG_FILE=/var/lib/speakeasy/speakeasy.env
+# Anderer Port für den Einrichtungsmodus (Standard: siehe Konfigurationsreferenz, SPEAKEASY_SETUP_LISTEN):
+#Environment=SPEAKEASY_SETUP_LISTEN=<Loopback-Adresse>:<Port>
+EnvironmentFile=-/etc/speakeasy/speakeasy.env
 ExecStart=/usr/local/bin/speakeasyd
 Restart=on-failure
 NoNewPrivileges=true

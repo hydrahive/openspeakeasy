@@ -67,8 +67,9 @@ const ConfigFileEnv = "SPEAKEASY_CONFIG_FILE"
 var DefaultConfigFileSearch = []string{"/etc/speakeasy/speakeasy.env", "./speakeasy.env"}
 
 // findConfigFile liefert den Pfad der zu verwendenden Konfigurationsdatei: SPEAKEASY_CONFIG_FILE, falls
-// gesetzt (auch wenn die Datei nicht existiert — das meldet Load als Fehler), sonst die erste
-// vorhandene Datei aus DefaultConfigFileSearch. found ist false, wenn keine Datei zum Lesen bestimmt ist.
+// gesetzt, sonst die erste vorhandene Datei aus DefaultConfigFileSearch. found ist false, wenn keine
+// vorhandene Datei bestimmt ist, auch wenn SPEAKEASY_CONFIG_FILE auf eine noch fehlende Datei zeigt
+// (dann gilt die Einrichtung als offen, siehe SetupNeeded; Load meldet diesen Fall weiter als Fehler).
 func findConfigFile(getenv func(string) string) (path string, found bool) {
 	if p := getenv(ConfigFileEnv); p != "" {
 		// Gesetzt heißt nicht vorhanden: Zeigt SPEAKEASY_CONFIG_FILE auf eine Datei, die es noch nicht gibt (typisch

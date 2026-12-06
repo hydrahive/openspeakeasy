@@ -51,34 +51,36 @@ type Result struct {
 // Service ist der Einrichtungsassistent. Eine Instanz gilt für genau einen Lauf des
 // Einrichtungsmodus; nach Done() liefert jede Route 404.
 type Service struct {
-	code       string
-	listen     string // SPEAKEASY_SETUP_LISTEN (für die Origin-Prüfung)
-	dataDir    string // Rückfallort der Konfigurationsdatei, falls /etc nicht beschreibbar ist
-	configPath string // Ziel: SPEAKEASY_CONFIG_FILE, falls gesetzt, sonst /etc/speakeasy/speakeasy.env
-	log        *slog.Logger
-	now        func() time.Time
-	th         *throttle
-	done       atomic.Bool
-	mu         sync.Mutex // schützt result/finishing gegen gleichzeitige finish-Aufrufe
-	finishing  bool
-	result     *Result
-	onFinished func(Result) // cmd/speakeasyd hängt hier den Wechsel in den Normalbetrieb ein
+	code               string
+	listen             string // SPEAKEASY_SETUP_LISTEN (für die Origin-Prüfung)
+	dataDir            string
+	configPath         string // Ziel: SPEAKEASY_CONFIG_FILE, falls gesetzt, sonst DefaultConfigPath
+	configPathExplicit bool   // true: SPEAKEASY_CONFIG_FILE war in der Umgebung gesetzt (andere Fehlermeldung)
+	log                *slog.Logger
+	now                func() time.Time
+	th                 *throttle
+	done               atomic.Bool
+	mu                 sync.Mutex // schützt result/finishing gegen gleichzeitige finish-Aufrufe
+	finishing          bool
+	result             *Result
+	onFinished         func(Result) // cmd/speakeasyd hängt hier den Wechsel in den Normalbetrieb ein
 }
 
 // Options steuert den Dienst.
 type Options struct {
 	Code       string // leer: wird erzeugt (siehe GenerateCode)
 	Listen     string // SPEAKEASY_SETUP_LISTEN, für die Origin-Prüfung
-	DataDir    string // Rückfallort der Konfigurationsdatei
-	ConfigPath string // SPEAKEASY_CONFIG_FILE, falls gesetzt; sonst Standardziel /etc/speakeasy/speakeasy.env
+	DataDir    string
+	ConfigPath string // SPEAKEASY_CONFIG_FILE, falls gesetzt; leer = Standardziel DefaultConfigPath
 	Log        *slog.Logger
 	Now        func() time.Time // für Tests; nil = time.Now
 	OnFinished func(Result)     // wird nach erfolgreichem finish aufgerufen (Server-Wechsel)
 }
 
 // DefaultConfigPath ist das Standardziel der Konfigurationsdatei, wenn SPEAKEASY_CONFIG_FILE nicht
-// gesetzt ist.
-const DefaultConfigPath = "/etc/speakeasy/speakeasy.env"
+// gesetzt ist. Variable (nicht Konstante), damit Tests sie überschreiben können, ohne echte Dateien
+// unter /etc anzulegen (wie config.DefaultConfigFileSearch).
+var DefaultConfigPath = "/etc/speakeasy/speakeasy.env"
 
 // New erzeugt den Dienst. Ist o.Code leer, wird ein neuer Code erzeugt (Normalfall); der tatsächlich
 // gültige Code steht danach in Service.Code().
@@ -96,18 +98,20 @@ func New(o Options) (*Service, error) {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	cfgPath := o.ConfigPath
-	if cfgPath == "" {
+	explicit := cfgPath != ""
+	if !explicit {
 		cfgPath = DefaultConfigPath
 	}
 	return &Service{
-		code:       code,
-		listen:     o.Listen,
-		dataDir:    o.DataDir,
-		configPath: cfgPath,
-		log:        log,
-		now:        o.Now,
-		th:         newThrottle(o.Now),
-		onFinished: o.OnFinished,
+		code:               code,
+		listen:             o.Listen,
+		dataDir:            o.DataDir,
+		configPath:         cfgPath,
+		configPathExplicit: explicit,
+		log:                log,
+		now:                o.Now,
+		th:                 newThrottle(o.Now),
+		onFinished:         o.OnFinished,
 	}, nil
 }
 
@@ -356,11 +360,21 @@ func (s *Service) handleFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ---- Konfigurationsdatei schreiben ----
-	writtenPath, err := s.writeConfigFile(in)
-	if err != nil {
-		s.log.Error("Konfigurationsdatei schreiben", "fehler", err)
-		writeErr(w, http.StatusInternalServerError, "internal", "Konfigurationsdatei konnte nicht geschrieben werden: "+err.Error())
+	// ---- Beschreibbarkeit der Konfigurationsdatei VORAB prüfen, bevor Datenbank oder Besitzer
+	// angelegt werden. Es gibt keinen Rückfallpfad mehr (früher <data_dir>/speakeasy.env): Ein
+	// Rückfall, den SPEAKEASY_CONFIG_FILE nicht nennt, landet bei Suchpfad-Ermittlung des nächsten
+	// Starts (config.DefaultConfigFileSearch: nur /etc/speakeasy/speakeasy.env und ./speakeasy.env)
+	// nie wieder — der Server ginge dann erneut in den Einrichtungsmodus, obwohl schon ein Besitzer
+	// existiert. Lieber hier klar abbrechen und nichts anlegen.
+	if err := checkWritable(s.configPath); err != nil {
+		s.log.Error("Konfigurationsdatei: Zielverzeichnis nicht beschreibbar", "pfad", s.configPath, "fehler", err)
+		if s.configPathExplicit {
+			writeErr(w, http.StatusInternalServerError, "internal",
+				fmt.Sprintf("Die Konfigurationsdatei kann nicht nach %s geschrieben werden (%s). SPEAKEASY_CONFIG_FILE muss auf einen Pfad zeigen, dessen Verzeichnis dieser Prozess beschreiben darf.", s.configPath, err))
+		} else {
+			writeErr(w, http.StatusInternalServerError, "internal",
+				fmt.Sprintf("Die Konfigurationsdatei kann nicht nach %s geschrieben werden (%s). Setze SPEAKEASY_CONFIG_FILE auf einen beschreibbaren Pfad (zum Beispiel im Datenverzeichnis) und starte den Dienst neu.", s.configPath, err))
+		}
 		return
 	}
 
@@ -430,11 +444,26 @@ func (s *Service) handleFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Close() // cmd/speakeasyd öffnet die Datenbank beim Wechsel in den Normalbetrieb neu (eigener Pool)
 
+	// ---- Konfigurationsdatei ERST JETZT schreiben (nicht vorher!): Die Datei ist das Signal für den
+	// nächsten Start, dass die Einrichtung abgeschlossen ist. Schriebe finish sie schon vor der
+	// Datenbank und schlüge danach ein Datenbankschritt fehl, bliebe eine Konfigurationsdatei
+	// zurück, die den nächsten Start in einen halb eingerichteten Normalbetrieb schickt (Besitzer
+	// fehlt oder Migration ist nicht vollständig) — das war der ursprüngliche Fehler. Die
+	// Schreibbarkeit wurde oben schon geprüft (checkWritable), ein Scheitern HIER ist nur noch ein
+	// seltener Wettlauf (Verzeichnis wurde zwischen Prüfung und Schreiben entfernt); dieser Fall wird
+	// unten als eigener, klar benannter Sonderfall behandelt (Besitzer existiert dann schon).
+	if err := tryWriteAtomic(s.configPath, renderConfigFile(in)); err != nil {
+		s.log.Error("Konfigurationsdatei schreiben (nach erfolgreicher Einrichtung)", "pfad", s.configPath, "fehler", err)
+		writeErr(w, http.StatusInternalServerError, "internal",
+			fmt.Sprintf("Datenbank und Besitzer wurden angelegt, aber die Konfigurationsdatei %s konnte danach nicht mehr geschrieben werden (%s). Setze SPEAKEASY_CONFIG_FILE auf einen beschreibbaren Pfad und starte den Dienst erneut; der schon angelegte Besitzer bleibt bestehen.", s.configPath, err))
+		return
+	}
+
 	s.done.Store(true)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config_path": writtenPath})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config_path": s.configPath})
 
 	if s.onFinished != nil {
-		s.onFinished(Result{ConfigPath: writtenPath})
+		s.onFinished(Result{ConfigPath: s.configPath})
 	}
 }
 
@@ -448,26 +477,22 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// writeConfigFile schreibt die Konfigurationsdatei atomar (temp + rename) mit Rechten 0600. Ziel ist
-// s.configPath (SPEAKEASY_CONFIG_FILE bzw. /etc/speakeasy/speakeasy.env); ist das Verzeichnis nicht
-// beschreibbar, weicht die Funktion auf <in.DataDir>/speakeasy.env aus und liefert DIESEN Pfad.
-func (s *Service) writeConfigFile(in finishInput) (string, error) {
-	body := renderConfigFile(in)
-	path := s.configPath
-	if err := tryWriteAtomic(path, body); err == nil {
-		return path, nil
-	} else if !errors.Is(err, os.ErrPermission) && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+// checkWritable prüft VORAB, ob path tatsächlich geschrieben werden könnte: Eine leere Testdatei
+// anlegen und sofort wieder löschen (nicht nur os.Stat auf das Verzeichnis — das sagt nichts über
+// Schreibrechte, z. B. systemd ProtectSystem=strict macht ein Verzeichnis für den Prozess lesbar,
+// aber nicht beschreibbar, ein reines Stat sieht das nicht). KEIN Rückfall auf einen anderen Pfad
+// mehr (ADR 0011, Scheibe 2, Nachbesserung): Ein Rückfall, den SPEAKEASY_CONFIG_FILE nicht nennt,
+// findet der nächste Start nicht wieder (config.DefaultConfigFileSearch kennt ihn nicht).
+func checkWritable(path string) error {
+	dir := filepath.Dir(path)
+	if _, err := os.Stat(dir); err != nil {
+		return err
 	}
-	fallback := filepath.Join(in.DataDir, "speakeasy.env")
-	if err := os.MkdirAll(in.DataDir, 0o700); err != nil {
-		return "", err
+	probe := path + ".write-check"
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		return err
 	}
-	if err := tryWriteAtomic(fallback, body); err != nil {
-		return "", err
-	}
-	s.log.Warn("Konfigurationsdatei: Standardziel nicht beschreibbar, Rückfall ins Datenverzeichnis", "versucht", path, "verwendet", fallback)
-	return fallback, nil
+	return os.Remove(probe)
 }
 
 // tryWriteAtomic schreibt body atomar (temp im selben Verzeichnis + rename) mit Rechten 0600. Das
