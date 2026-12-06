@@ -1,0 +1,207 @@
+import { useEffect, useRef, useState } from "react";
+import { api, type Peer } from "../../api";
+import { Button } from "../../components/ui";
+import { canSend as canSendNow, formatSize, type Pending } from "../../attachments";
+import { activeToken, applyPick, type Token } from "../../mentions";
+import { IconClip, IconSend } from "../../icons/Icons";
+
+export function Composer(props: {
+  label: string;
+  boxId: string;
+  boxLabel: string;
+  value: string;
+  onChange: (v: string) => void;
+  onSend: () => void;
+  /** Raum, dessen Leser vorgeschlagen werden */
+  roomId: string;
+  onPick: (p: Peer) => void;
+  /** Nur im Hauptfeld: Dateien, die bereitliegen, und die Funktionen dazu. Ohne sie gibt es keine Dateiauswahl. */
+  files?: readonly Pending[];
+  onFiles?: (list: File[]) => void;
+  onDropFile?: (lid: string) => void;
+}) {
+  const [over, setOver] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const [caret, setCaret] = useState(0);
+  const [hits, setHits] = useState<Peer[]>([]);
+  const [sel, setSel] = useState(0);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const token: Token | null = activeToken(props.value, caret);
+  const query = token?.query ?? null;
+  const listId = props.boxId + "-suggest";
+
+  useEffect(() => {
+    if (query === null) {
+      setHits([]);
+      return;
+    }
+    let alive = true;
+    const t = setTimeout(() => {
+      api
+        .users(query, props.roomId)
+        .then((r) => alive && (setHits(r.users), setSel(0)))
+        .catch(() => alive && setHits([]));
+    }, 120);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [query, props.roomId]);
+
+  function pick(p: Peer) {
+    if (!token) return;
+    const r = applyPick(props.value, caret, token, p.username);
+    props.onChange(r.text);
+    props.onPick(p);
+    setHits([]);
+    setCaret(r.caret);
+    requestAnimationFrame(() => {
+      area.current?.focus();
+      area.current?.setSelectionRange(r.caret, r.caret);
+    });
+  }
+
+  const open = token !== null && hits.length > 0;
+  return (
+    <form
+      aria-label={props.label}
+      className={"composer" + (over ? " dragover" : "")}
+      onSubmit={(event) => {
+        event.preventDefault();
+        props.onSend();
+      }}
+      onDragOver={(event) => {
+        if (props.onFiles && event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          setOver(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(event) => {
+        setOver(false);
+        if (props.onFiles && event.dataTransfer.files.length > 0) {
+          event.preventDefault();
+          props.onFiles(Array.from(event.dataTransfer.files));
+        }
+      }}
+    >
+      {props.files && props.files.length > 0 && (
+        <ul className="pending" aria-label="Dateien für diese Nachricht">
+          {props.files.map((f) => (
+            <li key={f.localId} className={f.state}>
+              <span className="file-name">{f.name}</span> <span className="sub">{formatSize(f.size)}</span>{" "}
+              {f.state === "uploading" && <progress max={1} value={f.progress} aria-label={`${f.name} wird hochgeladen`} />}
+              {f.state === "ready" && <span className="sub">bereit</span>}
+              {f.state === "failed" && (
+                <span className="field-error" role="alert">
+                  {f.error}
+                </span>
+              )}{" "}
+              <button type="button" className="linklike" onClick={() => props.onDropFile?.(f.localId)} aria-label={`${f.name} entfernen`}>
+                Entfernen
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {props.onFiles && (
+        <>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            aria-label="Dateien auswählen"
+            onChange={(event) => {
+              if (event.target.files) props.onFiles?.(Array.from(event.target.files));
+              event.target.value = ""; // dieselbe Datei lässt sich danach noch einmal wählen
+            }}
+          />
+          <button type="button" className="icon-btn" onClick={() => picker.current?.click()} aria-label="Datei anhängen" title="Datei anhängen (oder hineinziehen, oder einfügen)">
+            <IconClip aria-hidden="true" />
+          </button>
+        </>
+      )}
+      <label htmlFor={props.boxId} className="sr-only">
+        {props.boxLabel}
+      </label>
+      <div className="composer-wrap" style={{ flex: 1, display: "flex" }}>
+        {open && (
+          <ul className="suggest" id={listId} role="listbox" aria-label="Personen erwähnen">
+            {hits.map((p, i) => (
+              <li
+                key={p.id}
+                role="option"
+                aria-selected={i === sel}
+                onMouseDown={(ev) => {
+                  ev.preventDefault(); // das Eingabefeld behält den Fokus
+                  pick(p);
+                }}
+              >
+                <strong>@{p.username}</strong>
+                <span className="sub">{p.display_name}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <textarea
+          id={props.boxId}
+          ref={area}
+          value={props.value}
+          rows={2}
+          maxLength={16000}
+          placeholder={props.boxLabel + " schreiben (Enter sendet, Umschalt+Enter macht eine neue Zeile, @ erwähnt jemanden)"}
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-autocomplete="list"
+          onChange={(event) => {
+            props.onChange(event.target.value);
+            setCaret(event.target.selectionStart ?? event.target.value.length);
+          }}
+          onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+          onPaste={(event) => {
+            const fs = Array.from(event.clipboardData.files);
+            if (props.onFiles && fs.length > 0) {
+              event.preventDefault(); // eingefügte Bilder und Dateien werden Anhänge
+              props.onFiles(fs);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (open) {
+              if (event.code === "ArrowDown") {
+                event.preventDefault();
+                setSel((sel + 1) % hits.length);
+                return;
+              }
+              if (event.code === "ArrowUp") {
+                event.preventDefault();
+                setSel((sel - 1 + hits.length) % hits.length);
+                return;
+              }
+              if (event.code === "Enter" || event.code === "Tab") {
+                event.preventDefault();
+                pick(hits[sel]!);
+                return;
+              }
+              if (event.code === "Escape") {
+                event.preventDefault();
+                setHits([]);
+                return;
+              }
+            }
+            if (event.code === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              props.onSend();
+            }
+          }}
+        />
+      </div>
+      <Button type="submit" kind="primary" className="send-btn" aria-label="Senden" disabled={props.files ? !canSendNow(props.value, props.files) : !props.value.trim()}>
+        <IconSend aria-hidden="true" />
+      </Button>
+    </form>
+  );
+}

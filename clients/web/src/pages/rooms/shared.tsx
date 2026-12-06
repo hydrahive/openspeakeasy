@@ -1,0 +1,130 @@
+import { useCallback, useEffect, useState, type ComponentType } from "react";
+import { api, type RoomInfo } from "../../api";
+import { errorText } from "../../components/ui";
+import { formatCount, type UnreadApi } from "../../unread";
+import { presenceLabel } from "../../presence";
+import { IconDirectMessage, IconPhone, IconRoom, IconSend, type IconProps } from "../../icons/Icons";
+
+/** Zustand der Raumliste (Scheibe 1): lädt einmal und holt sich neu, wenn ein neuer Raum über die
+ * Zähler sichtbar wird (z. B. eine Direktnachricht, die jemand mit dir beginnt). Von der Kanalliste
+ * (Sidebar, immer sichtbar) und der Startseite gemeinsam genutzt. */
+export function useRoomsState(unread: UnreadApi): { rooms: RoomInfo[] | null; error: string | null; reload: () => Promise<void> } {
+  const [rooms, setRooms] = useState<RoomInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      setRooms((await api.rooms()).rooms);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const known = rooms?.length ?? -1;
+  const live = unread.map.size;
+  useEffect(() => {
+    if (known >= 0 && live > known) void load();
+  }, [known, live, load]);
+  return { rooms, error, reload: load };
+}
+
+/** Startet einen Anruf; zeigt den Fehler als Text, bis der Nutzer ihn bestätigt (einfachstes Muster: window.alert
+ * wäre unpassend, darum ein kurzlebiger Zustand direkt an der Schaltfläche). */
+export type StartCall = (username: string, displayName?: string) => Promise<void>;
+
+export function CallButton({ username, displayName, me, onCall, busy }: { username: string; displayName: string; me: string; onCall?: StartCall; busy: boolean }) {
+  const [error, setError] = useState<string | null>(null);
+  if (!onCall || username === me) return null;
+  const call = onCall;
+  async function go() {
+    setError(null);
+    try {
+      await call(username, displayName);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Anruf konnte nicht gestartet werden.");
+    }
+  }
+  return (
+    <span className="call-btn-wrap">
+      <button type="button" className="linklike" onClick={() => void go()} disabled={busy} aria-label={`${displayName} anrufen`}>
+        <IconPhone aria-hidden="true" /> Anrufen
+      </button>
+      {error && (
+        <span className="error-box" role="alert">
+          {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function shortName(id: string): string {
+  const i = id.indexOf(":");
+  return i > 0 ? id.slice(0, i) : id;
+}
+
+export function timeOf(ts: number): string {
+  return new Date(ts).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+}
+
+export function Counts({ unread, mentions }: { unread: number; mentions: number }) {
+  if (unread === 0 && mentions === 0) return null;
+  return (
+    <>
+      {mentions > 0 && (
+        <span className="count mention-count" title="Erwähnungen von dir" aria-label={`${mentions} Erwähnungen`}>
+          @{formatCount(mentions)}
+        </span>
+      )}
+      {unread > 0 && (
+        <span className="count" title="Ungelesene Nachrichten" aria-label={`${unread} ungelesen`}>
+          {formatCount(unread)}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Leerzustand mit kleiner Illustration (freigegebener Grafik-Entwurf, Punkt 4): ein Kreis mit dem
+ * passenden Symbol in der Mitte, darunter Überschrift und kurzer Text. Rein dekorativ (aria-hidden); der
+ * Inhalt für Bildschirmleser ist die Überschrift (h3) und der Text (p). */
+const EMPTY_ICONS: Record<"room" | "send" | "dm", ComponentType<IconProps>> = {
+  room: IconRoom,
+  send: IconSend,
+  dm: IconDirectMessage,
+};
+export function EmptyState({ icon, title, text }: { icon: "room" | "send" | "dm"; title: string; text: string }) {
+  const Icon = EMPTY_ICONS[icon];
+  return (
+    <div className="empty">
+      <span className="empty-ring" aria-hidden="true">
+        <svg viewBox="0 0 96 96" width="96" height="96">
+          <circle cx="48" cy="48" r="40" fill="none" stroke="var(--line)" strokeWidth="1.6" />
+        </svg>
+        <Icon size={36} className="empty-icon" />
+      </span>
+      <h3>{title}</h3>
+      <p>{text}</p>
+    </div>
+  );
+}
+
+/** Punkt mit Text für Bildschirmleser: Farbe allein sagt nichts. `asIcon` legt ihn wie in der
+ * Vorschau unten rechts über einen Avatar statt daneben zu stehen. */
+export function Dot({ online, asIcon }: { online: boolean; asIcon?: boolean }) {
+  return (
+    <span
+      className={(asIcon ? "dot " : "presence ") + (online ? "on" : "off")}
+      role="img"
+      aria-label={presenceLabel(online)}
+      title={presenceLabel(online)}
+    />
+  );
+}
+
+export function newTxn(): string {
+  const b = new Uint8Array(12);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
