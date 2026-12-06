@@ -16,6 +16,12 @@ import (
 // hostRE lässt nur zu, was in einem Host stehen darf (Name, IPv4, IPv6 in Klammern, optional Port).
 var hostRE = regexp.MustCompile(`^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(:[0-9]{1,5})?$`)
 
+// ValidHost sagt, ob s als Host-Kopfzeile zulässig wäre (dieselbe Regel wie transportOK). Exportiert für
+// internal/tlsself (SPEAKEASY_TLS=self, ADR 0011 Scheibe 3 Teil A): Ein ausgestelltes Zertifikat soll nur
+// für einen Namen gelten, den der Server als Host auch tatsächlich annehmen würde - dieselbe Regel an
+// beiden Stellen statt einer zweiten, womöglich abweichenden Kopie.
+func ValidHost(s string) bool { return hostRE.MatchString(s) }
+
 // hostMode ist wahr, wenn keine feste Adresse konfiguriert ist.
 func (s *Server) hostMode() bool { return s.cfg.PublicBaseURL == "" }
 

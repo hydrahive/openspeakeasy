@@ -39,6 +39,13 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/speakeasy
+# Mit SPEAKEASY_TLS=self oder SPEAKEASY_LISTEN auf dem Standard-https-Port: Dieser Dienst läuft als
+# unprivilegierter Benutzer (User=speakeasy oben) und darf normalerweise keinen Port unterhalb von 1024
+# öffnen. AmbientCapabilities=CAP_NET_BIND_SERVICE erlaubt genau das, ohne den Prozess als root laufen zu
+# lassen (keine sonstigen Admin-Rechte). Nötig für SPEAKEASY_LISTEN und SPEAKEASY_HTTP_LISTEN auf den
+# Standardports für https und http; mit einem Reverse-Proxy (SPEAKEASY_TLS=off/proxy) auf einem höheren
+# Port bleibt die Zeile auskommentiert.
+#AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target

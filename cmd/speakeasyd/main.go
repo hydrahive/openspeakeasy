@@ -172,13 +172,23 @@ func run() int {
 	defer msrv.Close()
 	mediaDep := &mediaAdapter{srv: msrv, secret: msecret}
 	log.Info("Medienserver bereit", "port", msrv.Port())
-	log.Info("Start", "version", buildinfo.Version, "commit", buildinfo.Commit, "konfiguration", cfg.Redacted())
+
+	// TLS (ADR 0011, Scheibe 3, Teil A): off/proxy liefern nil (unverändertes Verhalten, http.Server ohne
+	// eigenes TLS); self liefert eine *tls.Config mit der eigenen lokalen Stelle. acme bricht schon in
+	// config.Load ab (Exit-Code 2), buildTLSConfig ist hier nur ein zusätzlicher Schutz.
+	tset, err := buildTLSConfig(cfg)
+	if err != nil {
+		log.Error("TLS", "fehler", err)
+		return 2
+	}
+	log.Info("Start", append([]any{"version", buildinfo.Version, "commit", buildinfo.Commit, "konfiguration", cfg.Redacted()}, tset.logArgs...)...)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           httpapi.NewServer(httpapi.Deps{Config: cfg, Accounts: acc, Rooms: rms, Log: log, UI: webui.FS(), Media: mediaDep}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		TLSConfig:         tset.config,
 	}
 	go cleanupLoop(ctx, log, rms)
 	go func() {
@@ -187,9 +197,38 @@ func run() int {
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Error("Server beendet", "fehler", err)
-		return 1
+
+	// http->https-Weiterleitung (SPEAKEASY_HTTP_LISTEN, Vorgabe 3): nur mit aktivem TLS sinnvoll (sonst
+	// gäbe es kein https, auf das umgeleitet werden könnte).
+	var redirectErrc <-chan error
+	if cfg.HTTPListen != "" && tset.config != nil {
+		redirectErrc = runHTTPRedirect(ctx, log, cfg.HTTPListen, listenPortOf(cfg.Listen))
+	}
+
+	serveErrc := make(chan error, 1)
+	go func() {
+		if tset.config != nil {
+			serveErrc <- srv.ListenAndServeTLS("", "")
+		} else {
+			serveErrc <- srv.ListenAndServe()
+		}
+	}()
+	select {
+	case err := <-serveErrc:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("Server beendet", "fehler", err)
+			return 1
+		}
+	case err := <-redirectErrc:
+		if err != nil {
+			log.Error("http-Weiterleitung beendet", "fehler", err)
+			return 1
+		}
+		// Die Weiterleitung ist sauber beendet (Shutdown durch ctx); auf den Hauptserver weiter warten.
+		if err := <-serveErrc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("Server beendet", "fehler", err)
+			return 1
+		}
 	}
 	log.Info("Server sauber beendet")
 	return 0

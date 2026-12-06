@@ -350,3 +350,45 @@ func TestSetupFieldsLoadedWithDefaults(t *testing.T) {
 		t.Error("unbekannter TLS-Wert muss abgelehnt werden")
 	}
 }
+
+// SPEAKEASY_TLS=acme ist noch nicht gebaut (Teil B folgt): Load muss klar abbrechen, nicht leise
+// übernehmen (Vorgabe 5, ADR 0011 Scheibe 3 Teil A).
+func TestTLSAcmeNichtGebaut(t *testing.T) {
+	m := valid()
+	m["SPEAKEASY_TLS"] = "acme"
+	_, err := Load(env(m))
+	if err == nil || !strings.Contains(err.Error(), "SPEAKEASY_TLS=acme") || !strings.Contains(err.Error(), "noch nicht gebaut") {
+		t.Fatalf("SPEAKEASY_TLS=acme muss mit klarer Meldung abbrechen, war: %v", err)
+	}
+}
+
+// GEGENPROBE: self und off bleiben erlaubt (nicht etwa der ganze TLS-Mechanismus blockiert).
+func TestGegenprobeTLSSelfUndOffBleibenErlaubt(t *testing.T) {
+	for _, v := range []string{"self", "off", "proxy"} {
+		m := valid()
+		m["SPEAKEASY_TLS"] = v
+		if _, err := Load(env(m)); err != nil {
+			t.Errorf("SPEAKEASY_TLS=%s sollte erlaubt sein: %v", v, err)
+		}
+	}
+}
+
+// SPEAKEASY_HTTP_LISTEN: leer per Standard, übernommen wenn gesetzt.
+func TestHTTPListen(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HTTPListen != "" {
+		t.Errorf("HTTPListen Standard sollte leer sein, war %q", c.HTTPListen)
+	}
+	m := valid()
+	m["SPEAKEASY_HTTP_LISTEN"] = ":80"
+	c, err = Load(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HTTPListen != ":80" {
+		t.Errorf("HTTPListen nicht übernommen: %q", c.HTTPListen)
+	}
+}

@@ -56,6 +56,7 @@ type Config struct {
 	Setup       bool
 	SetupListen string
 	TLS         string // off|proxy|self|acme
+	HTTPListen  string // SPEAKEASY_HTTP_LISTEN: leer = aus; nur mit TLS self/acme wirksam (ADR 0011, Scheibe 3 Teil A)
 }
 
 // ConfigFileEnv nennt die Umgebungsvariable, die auf eine optionale Konfigurationsdatei zeigt.
@@ -335,6 +336,8 @@ func Load(environ []string) (*Config, error) {
 			default:
 				problems = append(problems, fmt.Sprintf("%s: erwartet off, proxy, self oder acme, war %q", f.Env, v))
 			}
+		case "SPEAKEASY_HTTP_LISTEN":
+			c.HTTPListen = v
 		}
 	}
 	// Leer ist erlaubt: Dann richtet speakeasyd eine eigene PostgreSQL-Instanz ein (ADR 0011, Scheibe 1).
@@ -345,6 +348,12 @@ func Load(environ []string) (*Config, error) {
 	}
 	if err := servername.Validate(c.ServerName); err != nil {
 		problems = append(problems, fmt.Sprintf("SPEAKEASY_SERVER_NAME %q: %v", c.ServerName, err))
+	}
+	// SPEAKEASY_TLS=acme ist noch nicht gebaut (ADR 0011, Scheibe 3, Teil B folgt als eigener Auftrag):
+	// klar abbrechen statt unbemerkt auf unverschlüsseltem http weiterzulaufen (Vorgabe 5).
+	if c.TLS == "acme" {
+		problems = append(problems, "SPEAKEASY_TLS=acme: noch nicht gebaut (ADR 0011, Scheibe 3, Teil B). Verwende vorerst "+
+			"SPEAKEASY_TLS=self (eigene lokale Stelle) oder SPEAKEASY_TLS=proxy mit einem Reverse-Proxy, der ACME selbst übernimmt.")
 	}
 	if c.PublicBaseURL != "" {
 		if u, err := NormalizeBaseURL(c.PublicBaseURL, c.AllowInsecureHTTP); err != nil {
@@ -443,6 +452,7 @@ func (c *Config) Redacted() map[string]string {
 		"setup":              strconv.FormatBool(c.Setup),
 		"setup_listen":       c.SetupListen,
 		"tls":                c.TLS,
+		"http_listen":        c.HTTPListen,
 	}
 }
 

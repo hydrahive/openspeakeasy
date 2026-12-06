@@ -138,6 +138,11 @@ sichern)
   # wird der Ordner pg/ (Rohdateien des PostgreSQL-Clusters) AUSGESCHLOSSEN: Diese Dateien sind an die
   # genaue PostgreSQL-Version gebunden und werden schon vollständig und portabel über pg_dump gesichert;
   # eine Wiederherstellung baut bei einer verwalteten Datenbank immer eine FRISCHE eigene Instanz auf.
+  # Der Ordner tls/ (eigene Zertifizierungsstelle, SPEAKEASY_TLS=self, ADR 0011 Scheibe 3 Teil A) wird
+  # dagegen NICHT ausgeschlossen und landet darum mit in diesem tar: ca.key ist ebenso ein Geheimnis wie
+  # der private Signaturschlüssel in der Datenbank (siehe Dateikopf) und muss mitgesichert werden, sonst
+  # verlangt jeder Browser nach einer Wiederherstellung die Vertrauens-Warnung erneut (neue Stelle, neuer
+  # Fingerabdruck).
   tar_ausschluss=""
   [ "$verwaltet" = "1" ] && tar_ausschluss="--exclude=./pg"
   # GNU tar endet mit 1, wenn sich eine Datei während des Lesens geändert hat (zum Beispiel ein Upload). Dann

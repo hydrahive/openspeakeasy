@@ -283,13 +283,30 @@ var Fields = []Field{
 		Env:     "SPEAKEASY_TLS",
 		Default: "off",
 		Example: "off",
-		Summary: "Wie der Server zu `https` kommt: `off`, `proxy`, `self` oder `acme` (nur gespeichert, Auswertung folgt).",
-		Details: "Wird vom Einrichtungsassistenten gesetzt und in die Konfigurationsdatei geschrieben, aber von " +
-			"dieser Scheibe noch nicht ausgewertet (kommt mit dem TLS-Teil des Einrichtungsassistenten). `off`: kein " +
-			"TLS durch speakeasyd selbst (Normalfall hinter einem Reverse-Proxy wie Caddy, der eigenes TLS mitbringt). " +
-			"`proxy`: wie `off`, nur als bewusste Angabe des Betreibers. `self`: selbstsigniertes Zertifikat. " +
-			"`acme`: automatisches Zertifikat von einer ACME-Stelle (z. B. Let's Encrypt).",
-		Since: "ADR 0011, Scheibe 2",
+		Summary: "Wie der Server zu `https` kommt: `off`, `proxy`, `self` oder `acme`.",
+		Details: "`off`: kein TLS im Server, `SPEAKEASY_LISTEN` spricht `http` (Normalfall hinter einem Reverse-Proxy). " +
+			"`proxy`: wirkt wie `off`, als bewusste Angabe. `self`: Der Server legt beim ersten Start eine eigene " +
+			"Zertifizierungsstelle an (`<SPEAKEASY_DATA_DIR>/tls/ca.crt` und `ca.key`) und stellt sich damit Zertifikate " +
+			"für den aufgerufenen Namen oder die IP aus; `SPEAKEASY_LISTEN` spricht dann `https`. Gedacht fürs Heimnetz " +
+			"ohne Domain. Der Browser kennt die Stelle nicht: Warnung einmal bestätigen oder `ca.crt` importieren " +
+			"(Fingerabdruck im Startprotokoll). `acme`: öffentliches Zertifikat für eine eigene Domain, **noch nicht " +
+			"gebaut**; bis dahin bricht der Start mit `acme` ab (Exit-Code 2).",
+		Since: "ADR 0011, Scheibe 2 (`self`: Scheibe 3 Teil A)",
+	},
+	{
+		Env:     "SPEAKEASY_HTTP_LISTEN",
+		Default: "",
+		Example: ":80",
+		Summary: "Zusätzliche Adresse für eine reine `http`-Weiterleitung auf `https` (optional, nur mit aktivem TLS).",
+		Details: "Leer (Standard): aus, kein zweiter Listener. Gesetzt und `SPEAKEASY_TLS` ungleich `off`/`proxy`: Ein " +
+			"kleiner zusätzlicher Server lauscht auf dieser Adresse und beantwortet JEDE Anfrage mit `308 Permanent " +
+			"Redirect` auf dieselbe Adresse unter `https` (Host aus der Anfrage, Port aus `SPEAKEASY_LISTEN`, wenn " +
+			"dieser nicht `443` ist); `/healthz` antwortet dort direkt, ohne Weiterleitung, damit eine Überwachung " +
+			"ohne TLS-Vertrauen prüfen kann, ob der Prozess läuft. Gedacht für Port 80, damit Besucher, die `http://` " +
+			"eintippen, nicht auf eine Fehlerseite laufen. Mit `SPEAKEASY_TLS=off` oder `proxy` wird diese Einstellung " +
+			"ignoriert (kein `https`, auf das umgeleitet werden könnte) - setze sie dann im Reverse-Proxy. Denselben " +
+			"Listener wird Teil B dieser Scheibe für die ACME-HTTP-01-Challenge mitnutzen.",
+		Since: "ADR 0011, Scheibe 3, Teil A",
 	},
 }
 

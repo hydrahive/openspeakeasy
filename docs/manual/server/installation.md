@@ -98,6 +98,36 @@ Am Testserver geprüft (Ubuntu 26.04, Caddy 2.6.2, Chromium 153): derselbe Serve
 
 Kontrolle: `https://<deine-adresse>/healthz` antwortet mit `{"status":"ok"}`, und `/.well-known/openspeakeasy/server` nennt deinen Servernamen. Was der Testlauf hinter dem Proxy ergeben hat, steht unter [Hinter einem Reverse-Proxy](betrieb.md#hinter-einem-reverse-proxy).
 
+## HTTPS ohne Reverse-Proxy im Heimnetz (`SPEAKEASY_TLS=self`)
+
+Mit `SPEAKEASY_TLS=self` spricht der Server auf `SPEAKEASY_LISTEN` selbst `https`, ohne Caddy und ohne Domain:
+
+- Beim ersten Start legt er eine eigene Zertifizierungsstelle an: `<SPEAKEASY_DATA_DIR>/tls/ca.crt` und `ca.key`
+  (Ordner `0700`, Dateien `0600`). Spätere Starts verwenden dieselbe Stelle.
+- Für jeden aufgerufenen Namen (oder die IP, wenn der Browser keinen Namen schickt) stellt er sich ein Zertifikat aus,
+  90 Tage gültig, rechtzeitig erneuert. Namen mit Unterstrich, Platzhalter (`*`) und ähnliche lehnt er ab.
+- Im Startprotokoll stehen der Pfad von `ca.crt` und ihr SHA-256-Fingerabdruck (`tls_ca_fingerprint_sha256`). Damit
+  prüfst du, ob die Warnung im Browser wirklich zu deinem Server gehört.
+- **Browser:** Die Stelle ist ihm unbekannt. Entweder die Warnung einmal bestätigen oder `ca.crt` als Wurzelzertifikat
+  importieren. Nach der Bestätigung gilt die Seite als sicher, und das Mikrofon funktioniert (Probe mit Chromium 153,
+  siehe ADR 0011).
+- **Optional `SPEAKEASY_HTTP_LISTEN`:** Ein zweiter Listener leitet jede `http`-Anfrage mit `308` auf `https` um;
+  `/healthz` antwortet dort direkt.
+- **Ports unter 1024** (die Standardports für `https` und `http`) darf der unprivilegierte Dienst nur mit
+  `AmbientCapabilities=CAP_NET_BIND_SERVICE` öffnen. Die Zeile steht auskommentiert in der systemd-Vorlage.
+- Die Sicherung (`speakeasy-backup.sh`) nimmt den Ordner `tls/` mit. `ca.key` ist ein Geheimnis wie der
+  Signaturschlüssel. Geht er verloren, entsteht eine neue Stelle und jeder Browser warnt erneut.
+
+Geprüft (Go-Tests mit echter Programmdatei, `cmd/speakeasyd/tls_e2e_test.go`, und von Hand): Handshake per Name und
+per IP mit Prüfung gegen `ca.crt`, Ablehnung ohne `ca.crt`, gleiche Stelle beim zweiten Start, Ablehnung unzulässiger
+Namen, Rechte, Weiterleitung `308`, Anmeldung über `https` ohne `SPEAKEASY_ALLOW_INSECURE_HTTP` (Cookie `Secure`),
+keine Anmeldung über den `http`-Weiterleiter. **Nicht geprüft:** ein echter Browser gegen diesen Server (nur die Probe
+aus ADR 0011 mit einem kleinen Testserver), der Import von `ca.crt` in Browser und Betriebssysteme, systemd mit
+`CAP_NET_BIND_SERVICE`.
+
+`SPEAKEASY_TLS=acme` (öffentliches Zertifikat für eine eigene Domain) ist **noch nicht gebaut**. Der Start bricht damit
+ab. Bis dahin: Reverse-Proxy mit eigenem Zertifikat (siehe oben) und `SPEAKEASY_TLS=proxy`.
+
 ## Was noch fehlt
 
 | Baustein | Stand |
