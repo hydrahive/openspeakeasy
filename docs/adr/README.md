@@ -22,5 +22,6 @@ Jede wichtige Entscheidung bekommt eine kurze Seite mit Datum, Begründung und F
 | [0008](0008-anwesenheit.md) | Anwesenheit (online / offline) | 2026-12-05 |
 | [0009](0009-anhaenge.md) | Anhänge | 2026-12-05 |
 | [0010](0010-medienserver.md) | Eigener Medienserver (SFU) auf Pion, Anrufverwaltung, Fähigkeits-Token | 2026-12-05 |
+| [0011](0011-installation.md) | Installation durch Fremde: Plattform, mitgebrachte Datenbank, HTTPS (Entwurf, zwei Fragen offen) | 2026-12-06 |
 
 Neue Entscheidung: Datei `NNNN-kurztitel.md` anlegen und hier eintragen.
