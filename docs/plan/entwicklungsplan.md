@@ -737,7 +737,7 @@ Nur diese sechs Schnittstellen müssen vor M1 festgelegt werden. Alles andere da
 | N1 | **Kennungen** | Benutzer `@name:domain`, Raum `!zufall:domain`, Gerät `device_id`, Ereignis `event_id = Hash`. Die Domain ist der **konfigurierte `server_name`** des Servers, nie ein eingebauter Wert (5.8). **Auch in M1 verwenden**: Der Servername unterscheidet im Client gleichnamige Konten verschiedener Server (`@anna:a` ≠ `@anna:b`), auch ohne Föderation (ADR 0013). |
 | N2 | **Ereignis-Hülle** | Felder: `event_id`, `room_id`, `seq`, `sender`, `device_id`, `type`, `content`, `enc` (Klartext oder verschlüsselt), `ts`, `prev_hash`, `sig`. Typ und Inhalt sind **versioniert** (`type: "chat.message.v1"`). Der Server **interpretiert `content` nicht**, wenn `enc` gesetzt ist. Das macht M2 möglich. |
 | N3 | **Rechte-Schnittstelle** | Eine einzige Funktion `can(benutzer, aktion, ressource)` im Server. Aktionen wie `room.read`, `room.send`, `voice.connect`, `voice.speak`, `assist.view`. Alle anderen Komponenten (Medien, Editor, Webhook) fragen **dort**. Die Antwort wird dem Client fertig geliefert (4.4). |
-| N4 | **Echtzeit-Kanal** | Ein WebSocket mit Nachrichtentypen, Versionsnummer, **Fortsetzungsposition** (wie `since` im Matrix-Client, 4.3) und Bestätigungen. Die gleiche Schnittstelle für Browser, Desktop, Bots und später Föderation. |
+| N4 | **Echtzeit-Kanal** | Ein WebSocket mit Nachrichtentypen, Versionsnummer, **Fortsetzungsposition** (wie `since` im Matrix-Client, 4.3) und Bestätigungen. Die gleiche Schnittstelle für Browser, Desktop und Bots/Agenten. |
 | N5 | **Fähigkeits-Token** | Kurzlebige, signierte Token für genau eine Aufgabe: `media.join(room_id, rechte)`, `editor.join(doc_id, rechte)`, `assist.signal(session_id)`. Server der Aufgabe prüft nur das Token und kennt keine Konten (so wie LiveKit, 4.6). |
 | N6 | **Medien-Sitzung** | Eine Sitzung hat `session_id`, gehört zu einem Raum oder Thread und hat Teilnehmer. Anruf, Konferenz, Sprachkanal und Thread-Sprachraum sind **derselbe Typ** mit unterschiedlichen Regeln. |
 
@@ -1132,19 +1132,19 @@ Nur Fragen, deren Antwort den Plan ändert. Jede mit Voreinstellung und Grund.
 | Nr. | Frage | Voreinstellung | Was sich bei anderer Antwort ändert |
 |---|---|---|---|
 | O1 | **VPS-Leistung und Traffic:** Wie viele vCPU, RAM, Bandbreite, Trafficgrenze? | 4 vCPU / 8 GB / 1 Gbit/s / 10 TB (A1) | Unter 1 TB Traffic: Video und Konferenz einschränken (5.3). Unter 2 vCPU: LiveKit auf eigenen Server. |
-| O2 | **Erwartete Nutzerzahl und Videoanteil** | 50–200 Nutzer, 15 gleichzeitig im Sprachraum | Über 500 Nutzer: früher Replikation und mehrere Medienserver; ändert die Reihenfolge M3 vs. M8. |
+| O2 | **Erwartete Nutzerzahl und Videoanteil** | 50–200 Nutzer, 15 gleichzeitig im Sprachraum | Über 500 Nutzer: früher mehrere Medienserver und ein größerer Server (Datenbank-Replikation für den eigenen Server, keine Server-zu-Server-Replikation); ändert die Reihenfolge M3 vs. M8. |
 | O3 | **Server-Sprache** | Go | Rust: länger bis M1, dafür ein Werkzeug für Server und Helfer. TypeScript: schnellerer Start, dafür zwei Sprachwelten für Helfer. |
 | O4 | **Lizenz des eigenen Codes** | AGPL-3.0-or-later (Server, Apps), Apache-2.0 (Schemata, Bot-SDK) | MIT/Apache für alles: erlaubt geschlossene Forks, erleichtert Unternehmen. Eine AGPL-Abhängigkeit (z. B. Matrix-Dart-SDK) wäre dann ausgeschlossen. |
 | O5 | **Standard für Gruppenverschlüsselung** | MLS (RFC 9420) über gepflegte Bibliothek | Megolm-artig über Matrix-Crypto-Bibliothek: schneller fertig, aber an Matrix-Formate gebunden. Entscheidung nach dem Machbarkeitstest vor M2. |
 | O6 | **Fernhilfe: eigener Helfer oder bestehender Dienst (RustDesk)** | eigener schlanker Helfer (4.8) | RustDesk-Anbindung: weniger Aufwand in M6, aber Rechte und Zustimmung pro Sitzung nicht durch uns steuerbar. |
-| O7 | **Kontoumzug:** portable Identität? | Zurückgestellt auf M9; Kennung `@name:domain` mit eigenem Schlüsselpaar des Nutzers vorbereiten | Soll Umzug früh gehen: Identität an Schlüssel statt Domain binden (verändert N1 vor M1). |
+| O7 | **Eigene Daten exportieren:** welches Format? | Zurückgestellt auf M9; Export als Datei (eigene Nachrichten, Konto- und Profildaten), Voreinstellung: kein automatisches Übernehmen durch einen neuen Server | Format früh festlegen: ändert N2 (Ereignis-Hülle) nicht, nur das Exportwerkzeug. |
 | O8 | **Aufzeichnung** | Nur im Transportmodus, sichtbar und mit Zustimmung aller; nach M4 | Mit Ende-zu-Ende: Aufzeichnungs-Bot als sichtbarer Teilnehmer (zusätzlicher Aufwand). |
 | O9 | **Gäste ohne Konto** | Nur für einzelne Threads, mit Ablauf 24 h, ab M4 | Wenn Support für Fremde zentral: schon in M1 (verändert das Konto-Modell). |
 | O10 | **Desktop-Hülle Electron oder Tauri** | Electron | Tauri: kleinere Programme, aber WebRTC-Verhalten auf Linux vorab testen. |
 | O11 | **Zielgruppe mobil?** | Android nach Linux, iPhone zuletzt | Überwiegend mobil: PWA mit Push früher, Reihenfolge der Clients ändert sich. |
 | O12 | **Projektname** (die Domain entfällt als Projektentscheidung, siehe 5.8) | Arbeitstitel `shipit-connect` | Nur Bezeichner. Jeder Betreiber wählt seine eigene Domain beim Betrieb; sie steht nur in seiner Konfiguration. Wichtig für den Betreiber: Der `server_name` ist nach dem ersten Start fest. |
 | O13 | **Ausnahmen von der Adressregel** (5.8): Reservierte Testnamen und Loopback in Tests, Loopback in der Entwicklungskonfiguration | wie in 5.8 beschrieben | Strenger (auch Tests ohne Loopback): aufwendigere Testumgebung. Lockerer: erhöht das Risiko, dass feste Werte in den Anwendungscode wandern. |
-| O14 | **Auffinden fremder Server** in M8 (Namensauflösung) | Abfrage über den `server_name` per HTTPS-Wohlbekanntes-Dokument, ohne eingebaute Serverliste | Zentrales Verzeichnis: einfacher zu finden, aber ein Sonderserver, der der Vorgabe widerspricht. |
+| O14 | **Serververzeichnis (M8):** welche Variante? | **[OFFEN]**, Vorschlag: abonnierbare Serverlisten wie eMule (Abschnitt 3.8), kein eingebautes Verzeichnis | Server-weitergibt-Server (optional, später) oder ein zentraler Verzeichnisdienst wären Alternativen; Letzteres ein Sonderserver, der der Adressregel widerspricht. |
 
 **Entschieden am 2026-12-05 (Voreinstellungen bestätigt):**
 
