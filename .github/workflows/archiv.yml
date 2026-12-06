@@ -54,17 +54,24 @@ jobs:
       - name: PostgreSQL übersetzen
         if: steps.pgcache.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update && sudo apt-get install -y bison flex zlib1g-dev
+          sudo apt-get update && sudo apt-get install -y bison flex zlib1g-dev patchelf
           cd _pgsrc
           # Ohne ICU, readline, OpenSSL, LDAP, GSSAPI, PAM, systemd, libxml, lz4, zstd: nur Unix-Socket, kleinste
           # Abhängigkeitsliste (ADR 0011). rpath relativ, damit pgsql/ an jedem Ort läuft.
           ./configure --prefix=/pgsql --disable-rpath --without-icu --without-readline --without-openssl \
             --without-ldap --without-gssapi --without-pam --without-systemd --without-libxml --without-lz4 \
-            --without-zstd --with-zlib LDFLAGS='-Wl,-rpath,$$ORIGIN/../lib'
+            --without-zstd --with-zlib
           make -j"$(nproc)" world-bin
           make install-world-bin DESTDIR="$GITHUB_WORKSPACE/_pgout"
           cd "$GITHUB_WORKSPACE/_pgout/pgsql"
           rm -rf include lib/pgxs lib/*.a
+          # Relativer Suchpfad, damit die Programme die mitgelieferten Bibliotheken (libpq, zlib) nehmen und nicht
+          # die des Systems: über LDFLAGS kam $ORIGIN nicht an (Lauf 47715347715 lud die libpq des Runners).
+          for f in bin/* lib/*.so*; do
+            if [ -f "$f" ] && [ ! -L "$f" ] && file "$f" | grep -q ELF; then
+              case "$f" in bin/*) patchelf --set-rpath '$ORIGIN/../lib' "$f" ;; lib/*) patchelf --set-rpath '$ORIGIN' "$f" ;; esac
+            fi
+          done
           # zlib mitliefern (einzige Abhängigkeit außer glibc), damit auch minimale Systeme reichen
           cp -L "$(ldconfig -p | awk '/libz\.so\.1 .*x86-64/{print $NF; exit}')" lib/
           cp "$GITHUB_WORKSPACE/_pgsrc/COPYRIGHT" ./COPYRIGHT
@@ -72,13 +79,20 @@ jobs:
         run: |
           cd _pgout/pgsql
           ./bin/postgres --version
-          # Erlaubt sind nur glibc-Teile und die mitgelieferten Bibliotheken
+          # Jede aufgelöste Bibliothek muss aus pgsql/lib stammen oder zu glibc gehören. Ohne LD_LIBRARY_PATH,
+          # damit nichts aus der Umgebung mitspielt.
+          fehler=0
           for f in bin/* lib/*.so*; do
-            ldd "$f" 2>/dev/null | awk '{print $1}' ; done | sort -u | tee /tmp/deps.txt
-          if grep -vE '^(linux-vdso|/lib64/ld-linux|libc\.so|libm\.so|libz\.so|libpq\.so|libdl\.so|libpthread\.so|librt\.so|statically|not)' /tmp/deps.txt; then
-            echo "Unerwartete Abhängigkeit (siehe oben)"; exit 1
-          fi
-          ! grep -q "not found" <(for f in bin/*; do ldd "$f" 2>&1; done)
+            [ -f "$f" ] && [ ! -L "$f" ] && file "$f" | grep -q ELF || continue
+            while read -r name pfeil pfad rest; do
+              [ "$pfeil" = "=>" ] || continue
+              case "$name" in libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|ld-linux*) continue ;; esac
+              case "$pfad" in "$PWD"/lib/*) continue ;; esac
+              echo "FEHLER: $f lädt $name aus $pfad"; fehler=1
+            done < <(env -u LD_LIBRARY_PATH ldd "$f" 2>&1)
+          done
+          [ "$fehler" = 0 ] || exit 1
+          echo "Abhängigkeiten: nur pgsql/lib und glibc"
       - name: Web-Client und Programm bauen
         run: |
           cd clients/web && npm ci && npm run build && cd ../..
