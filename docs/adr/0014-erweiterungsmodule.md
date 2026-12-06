@@ -70,4 +70,4 @@ Rechtefunktion) wie Agenten, die dort entstehen. **Größe: offen.**
 
 ## Quelle
 
-`_work/ideen/servermodule.md` (Gespräch mit dem Auftraggeber, 2026-12-06).
+Gespräch mit dem Auftraggeber am 2026-12-06 (Entscheidungen 14:38 und 14:52), festgehalten im Entwicklungsplan, Abschnitt 3.9.

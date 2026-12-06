@@ -22,7 +22,7 @@ mehreren Servern, mit je einem eigenen Konto (M7 bleibt). Daraus folgt:
   Core. Eingeordnet nach M4 (Webhooks, Agenten-API), Größe **offen**.
 - Die Idee „virtuelle Welt" ist **nicht** Teil dieses Plans; der Auftraggeber sammelt dafür noch Material.
 
-Grundlage: `_work/plan-entwurf/foederation-entfaellt.md` und die Entscheidungen vom 2026-12-06, 14:38/14:52/14:58.
+Grundlage: die Entscheidungen des Auftraggebers vom 2026-12-06, 03:37, 14:38, 14:52 und 14:58 ([ADR 0013](../adr/0013-keine-foederation.md), [ADR 0014](../adr/0014-erweiterungsmodule.md)).
 Betroffen sind laut Stellenliste rund 25 Stellen in diesem Dokument sowie die ADRs 0003, 0004, 0005, 0012 (neu:
 0013, 0014) und zwei Handbuchstellen (Kennungen, Adressregel).
 
@@ -295,7 +295,7 @@ Servergrenzen. Der Client verbindet sich mit mehreren Servern, auf jedem mit ein
   Registrierungsweg von A; zwischen A und der Liste fließen keine Nutzerdaten.
 - **Größe:** klein bis mittel, genaue Schätzung erst nach Klärung der Variante.
 
-### 3.9 Erweiterungsmodule **[ENTSCHIEDEN: Weg A zuerst, Stufe 3 nie; Details siehe `_work/ideen/servermodule.md`]**
+### 3.9 Erweiterungsmodule **[ENTSCHIEDEN: Weg A zuerst, Stufe 3 nie; Details siehe [ADR 0014](../adr/0014-erweiterungsmodule.md)]**
 
 Communitys bauen eigene Erweiterungen, die ohne Änderungen am Core auskommen. Zum Beispiel bauen Gaming-Communitys
 andere Module als Coder-Communitys, jeweils für den eigenen Server nachinstalliert.
@@ -319,6 +319,7 @@ Stufe 1 und 2 kann, können alle Clients ohne eigene Arbeit.
 
 **Einordnung in die Roadmap:** nach M4 (Webhooks, Agenten-API, ADR 0012), weil Erweiterungsmodule denselben Weg
 (API, Ereignisse, Rechtefunktion) wie Agenten nutzen. **Größe: offen.**
+
 ## 4. Referenzerkenntnisse
 
 **Vorgehen:** Gelesen wurde auf dem Stand des flachen Klons vom 2026-12-05 (Commit = Kopf des Standardzweigs, kein Release-Tag, wo nicht anders genannt). Alle Befunde sind in eigenen Worten formuliert. Es wurde kein Code übernommen. Die Spalte „Lizenz" nennt die Lizenzdatei im Repository.

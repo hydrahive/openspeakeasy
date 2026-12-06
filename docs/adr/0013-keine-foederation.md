@@ -58,5 +58,4 @@ mit einem eigenen Konto auf jedem Server an (M7).
 
 Entwicklungsplan Abschnitte 3.1, 3.8 (neu), 4.2, 4.12, 5.4, 5.5, 5.6 (entfernt), 5.7, 5.8, 6.2, 6.4, 6.5, 7.1, 7.2
 (E4 entfernt), 9 (O2, O7, O14); ADR 0003 (abgelöst), ADR 0004, ADR 0005, ADR 0012, `docs/manual/konzepte/kennungen.md`,
-`docs/entwicklung/adressregel.md`. Einzeln umgesetzt laut `_work/plan-entwurf/foederation-entfaellt.md` und
-`_work/plan-entwurf/treffer-plan.txt`.
+`docs/entwicklung/adressregel.md`.
