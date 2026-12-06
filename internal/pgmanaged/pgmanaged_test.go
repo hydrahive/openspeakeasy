@@ -411,3 +411,31 @@ func TestZweiInstanzenGleichzeitig(t *testing.T) {
 		connect(t, url).Close()
 	}
 }
+
+// merkLog hält Protokollzeilen für Tests fest.
+type merkLog struct{ zeilen []string }
+
+func (m *merkLog) add(msg string, args ...any) {
+	m.zeilen = append(m.zeilen, fmt.Sprint(append([]any{msg}, args...)...))
+}
+func (m *merkLog) Info(msg string, args ...any)  { m.add(msg, args...) }
+func (m *merkLog) Warn(msg string, args ...any)  { m.add(msg, args...) }
+func (m *merkLog) Error(msg string, args ...any) { m.add(msg, args...) }
+
+// Das Startprotokoll nennt den Ordner der benutzten PostgreSQL-Programme. Daran prüft die CI des Linux-Archivs,
+// dass der Server das mitgelieferte PostgreSQL nimmt und nicht eines aus dem System.
+func TestStartprotokollNenntProgrammordner(t *testing.T) {
+	bin := echtesPGBin(t)
+	lg := &merkLog{}
+	_, inst, err := Open(context.Background(), Config{DataDir: kurzDir(t), PGBinSetting: bin, Log: lg})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = inst.Stop(context.Background()) }()
+	for _, z := range lg.zeilen {
+		if strings.HasPrefix(z, "PostgreSQL gestartet") && strings.Contains(z, bin) {
+			return
+		}
+	}
+	t.Fatalf("keine Startzeile mit dem Programmordner %s: %q", bin, lg.zeilen)
+}

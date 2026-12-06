@@ -394,7 +394,7 @@ func (i *Instance) start(ctx context.Context) error {
 		return fmt.Errorf("PostgreSQL-Start fehlgeschlagen: %s\n%s\nProtokoll:\n%s", out, err, logTail)
 	}
 	i.startedHere = true
-	i.log.Info("PostgreSQL gestartet", "datenordner", i.dataDir, "socket", i.sockDir)
+	i.log.Info("PostgreSQL gestartet", "datenordner", i.dataDir, "socket", i.sockDir, "programme", i.bin)
 	return nil
 }
 

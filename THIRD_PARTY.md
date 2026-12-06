@@ -72,6 +72,20 @@ Lizenz laut Feld `license` in der `package.json` des installierten Pakets und vo
 
 Offen: Ob die gebündelte Datei `internal/webui/dist/assets/*.js` die Lizenzhinweise von React enthält, wurde **nicht geprüft**.
 
+## Mitgelieferte Programme (Linux-Archiv)
+
+Das Linux-Archiv (`deploy/archiv/`, ADR 0011 Scheibe 4, Teil A) bringt neben dem eigenen Code ein fertig
+übersetztes Fremdprogramm mit, statt es als Go-Modul oder npm-Paket einzubinden. Die Version hier muss zu
+`deploy/archiv/POSTGRES_VERSION` passen (geprüft von `go run ./tools/check-thirdparty`); weicht eine der
+beiden Angaben ab oder fehlt eine, meldet die Prüfung einen Fehler.
+
+| Programm | Version | Zweck | Lizenz |
+|---|---|---|---|
+| PostgreSQL | 18.7 | Datenbank im Linux-Archiv (mitgebracht, vom Server selbst betrieben, ADR 0011) | PostgreSQL License |
+
+Die PostgreSQL-Lizenz liegt unverändert im Archiv unter `LICENSES/PostgreSQL.txt` (aus dem `COPYRIGHT`
+bzw. `copyright` der übersetzten Installation, siehe `deploy/archiv/pack.sh`).
+
 ## Geplant (noch nicht eingebunden)
 
 LiveKit ist **nicht mehr vorgesehen**: Der Medienserver ist eigener Code auf Pion ([ADR 0010](docs/adr/0010-medienserver.md)).
@@ -82,7 +96,6 @@ Diese Bausteine sind im Plan vorgeschlagen. **Die Lizenz ist vor der Aufnahme zu
 |---|---|---|---|
 | Yjs | Zusammenführung gemeinsamer Texte | MIT (Datei `LICENSE` im Repository gelesen) | ja, 2026-12-05 |
 | `y-protocols` | Cursor und Anwesenheit im Editor | nach Wissen MIT | **nein** |
-| PostgreSQL (Datenbankserver, vom Betreiber installiert, nicht Teil unserer Auslieferung) | Datenbank | PostgreSQL-Lizenz (nach Wissen) | **nein** |
 | MLS-Bibliothek (z. B. OpenMLS) | Gruppenschlüssel (ab M2) | offen | **nein** |
 
 ## Lizenz dieses Projekts

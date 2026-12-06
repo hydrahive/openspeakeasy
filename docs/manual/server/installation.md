@@ -170,40 +170,66 @@ sonst einzeln besorgen müsste: das Programm (mit eingebettetem Web-Client), ein
   `SHA256SUMS`. Gebaut wird es reproduzierbar (feste Dateireihenfolge, feste Rechte/Eigentümer,
   `mtime` aus `SOURCE_DATE_EPOCH`) mit `deploy/archiv/pack.sh <speakeasyd> <pgsql-dir> <ausgabe.tar.gz> <version>`.
 - **Installieren:** Archiv entpacken, darin als root `./install.sh` ausführen. Richtet einen
-  Systembenutzer ein (Standard `speakeasy`), kopiert die Dateien nach `/opt/openspeakeasy` (`--prefix`),
-  legt das Datenverzeichnis an (Standard `/var/lib/speakeasy`, `--data`, Rechte `0700`), schreibt die
-  systemd-Einheiten mit den gewählten Pfaden nach `/etc/systemd/system` und startet den Dienst
-  (`systemctl enable --now speakeasyd`). Ein zweiter Lauf ist ein **Update**: Programmdateien werden
-  ersetzt, der Dienst neu gestartet, das Datenverzeichnis bleibt unverändert.
+  Systembenutzer ein (Standard `speakeasy`), kopiert die Programmdateien nach `/opt/openspeakeasy`
+  (`--prefix`, **gehört root:root** - der Dienstbenutzer darf sein eigenes Programm nicht austauschen
+  können), legt das Datenverzeichnis an (Standard `/var/lib/speakeasy`, `--data`, Rechte `0700`, gehört
+  dem Dienstbenutzer) sowie ein Sicherungsziel (`/var/backups/speakeasy`, ebenfalls `0700`, Dienstbenutzer),
+  schreibt die systemd-Einheiten mit den gewählten Pfaden nach `/etc/systemd/system` und richtet Dienst
+  und tägliche Sicherung ein. Ein zweiter Lauf ist ein **Update**: Programmdateien werden ersetzt; lief
+  `speakeasyd` schon, startet `install.sh` ihn mit `systemctl restart` neu (ein bereits laufender Dienst
+  würde sonst mit der alten Programmdatei weiterlaufen), sonst mit `systemctl enable --now`. Das
+  Datenverzeichnis bleibt in jedem Fall unverändert.
+- **`SPEAKEASY_PGBIN` fest in beiden Einheiten:** `install.sh` trägt `Environment=SPEAKEASY_PGBIN=…` fest
+  sowohl in `speakeasyd.service` als auch in `speakeasy-backup.service` ein (Pfad zu `pgsql/bin` im
+  Archiv, oder bei `--pg-from-system` die gefundene System-Installation) - eindeutig, unabhängig davon,
+  ob `pgmanaged.FindBin` den Pfad auch ohne diese Einstellung fände, und für das Sicherungsskript
+  sichtbar (das dieselbe Variable liest). Es gibt **kein** `/etc/speakeasy` mehr, das `install.sh` anlegt:
+  Die vom Einrichtungsassistenten geschriebene Konfiguration liegt unter `<data>/speakeasy.env`.
+- **Tägliche Sicherung funktioniert ab Installation:** `speakeasy-backup.service` liest die Konfiguration
+  optional aus `<data>/speakeasy.env` (dort legt sie der Einrichtungsassistent ab) und weiterhin optional
+  aus `/etc/speakeasy/speakeasy.env` (wer von Hand konfiguriert), startet nach `speakeasyd.service` (statt
+  nach einem nicht mehr vorhandenen `postgresql.service` - die verwaltete Datenbank lebt im Prozess von
+  `speakeasyd`), und `install.sh` aktiviert `speakeasy-backup.timer` gleich mit (`systemctl enable --now`),
+  damit ein frisch installierter Server von Anfang an gesichert wird.
 - **Einrichtungscode finden:** Ohne vorhandene Konfiguration startet `speakeasyd` im Einrichtungsmodus
-  wie gewohnt. `install.sh` nennt am Ende den Befehl, mit dem man ihn im Protokoll findet
-  (`journalctl -u speakeasyd -f`), und erinnert an den SSH-Tunnel auf einem entfernten Server.
+  wie gewohnt. `install.sh` nennt bei einer Neuinstallation am Ende den Befehl, mit dem man ihn im
+  Protokoll findet (`journalctl -u speakeasyd -f`), und erinnert an den SSH-Tunnel auf einem entfernten
+  Server.
 - **Entfernen:** `./uninstall.sh` (aus dem Archiv oder einer Kopie) stoppt den Dienst und entfernt
-  Programmordner und Einheiten. Das Datenverzeichnis bleibt **erhalten**, außer mit `--purge` (fragt
-  vorher nach, außer mit `--yes`).
+  Programmordner und Einheiten. Datenverzeichnis und Sicherungsziel bleiben **erhalten**, außer mit
+  `--purge` (fragt vorher nach, außer mit `--yes`).
 - **Rückfall auf die Paketverwaltung** ([ADR 0011](../../adr/0011-installation.md), Antwort B): Lässt
   sich das mitgebrachte `pgsql/bin/postgres` auf dem Zielsystem nicht ausführen (fehlende
   Systembibliothek, andere Architektur), bricht `install.sh` klar ab und erklärt die Abhilfe: PostgreSQL
   über die Paketverwaltung der Verteilung installieren (`apt install postgresql` oder
   `dnf install postgresql-server` - **das muss der Betreiber selbst ausführen**, `install.sh` installiert
   keine Pakete) und danach erneut mit `--pg-from-system` aufrufen. Dann setzt `install.sh`
-  `SPEAKEASY_PGBIN` auf die gefundene System-Installation, statt `pgsql/` aus dem Archiv zu verwenden.
-  Vor einem Hauptversionswechsel gegenüber einer schon vorhandenen Datenbank bricht `install.sh` ebenfalls
-  ab (ein solcher Wechsel ist kein automatischer Vorgang, siehe oben, Abschnitt „Ohne eigene Datenbank“).
+  `SPEAKEASY_PGBIN` in beiden Einheiten auf die gefundene System-Installation, statt `pgsql/` aus dem
+  Archiv zu verwenden. Vor einem Hauptversionswechsel gegenüber einer schon vorhandenen Datenbank bricht
+  `install.sh` ebenfalls ab (ein solcher Wechsel ist kein automatischer Vorgang, siehe oben, Abschnitt
+  „Ohne eigene Datenbank“).
 - **Für Tests ohne root:** `install.sh --no-systemd --root <ordner>` (und ebenso bei `uninstall.sh`)
   siedelt alle Zielpfade unter einem Testordner an und ruft weder `systemctl` noch `useradd` auf.
 
-**Lokal geprüft** (`deploy/archiv/pack.sh`/`install.sh`/`uninstall.sh`, System-PostgreSQL 18 als Ersatz
-für das noch fehlende, in der CI übersetzte Archiv-PostgreSQL): Ein Archiv bauen, mit `install.sh
---no-systemd --root` in einen Testordner einrichten, daraus `speakeasyd` mit einer verwalteten Datenbank
-und einem kurzen Datenverzeichnis unter `/tmp` starten, `/healthz` erfolgreich abfragen, sauber beenden
-(kein PostgreSQL-Rest). Ein zweiter `install.sh`-Lauf lässt eine vorhandene Konfigurationsdatei unverändert
-(Prüfsumme gleich). Gegenproben: ein nicht ausführbares `pgsql/bin/postgres` bricht `install.sh` mit einer
-klaren Meldung ab (statt zu raten); `--pg-from-system` greift dafür als Rückfall; eine nach dem Bauen
-veränderte Datei im Archiv lässt `sha256sum -c SHA256SUMS` scheitern, nach Wiederherstellung wieder
-erfolgreich. **Nicht geprüft:** das eigentliche, aus den Quellen übersetzte, übertragbare PostgreSQL (nur
-in der CI möglich), ein echter Lauf von `install.sh` mit echtem `systemd`/`root` (kein `root` in der
-Prüfumgebung verfügbar), ein echter Hauptversionswechsel, andere Linux-Verteilungen und -Architekturen.
+**Lokal geprüft** (`deploy/archiv/tests/archiv.sh`, automatisiert über `make archiv-test`; System-PostgreSQL 18
+als Ersatz für das noch fehlende, in der CI übersetzte Archiv-PostgreSQL; **ohne root**): Ein Archiv
+bauen, `SHA256SUMS` prüfen, mit `install.sh --no-systemd --root` in einen Testordner einrichten, die
+geschriebenen Einheiten auf `SPEAKEASY_PGBIN`, die Sicherungs-Einstellungen und `ExecStart` prüfen, daraus
+`speakeasyd` mit einer verwalteten Datenbank und einem kurzen Datenverzeichnis unter `/tmp` starten,
+`/healthz` erfolgreich abfragen, das Sicherungsskript einmal `sichern` lassen (erzeugt `datenbank.dump`
+und `daten.tar`), sauber beenden (kein PostgreSQL-Rest). Ein zweiter `install.sh`-Lauf lässt eine
+vorhandene Konfigurationsdatei unverändert (Prüfsumme gleich) und gibt sich als „Aktualisierung“ aus.
+`uninstall.sh` ohne und mit `--purge --yes`. Gegenproben (je mit Quelltext zurückgenommen, Testlauf
+scheitert an der erwarteten Stelle, dann wiederhergestellt): `SPEAKEASY_PGBIN` fehlt in den Einheiten,
+die Sicherungs-Einheit zeigt noch auf die alte `/etc/speakeasy`-Vorlage, der Programmordner würde dem
+Dienstbenutzer gehören, die Update-Erkennung (`systemctl is-active` → `restart`) fehlt; außerdem ein
+nicht ausführbares `pgsql/bin/postgres` (bricht `install.sh` mit einer klaren Meldung ab) und eine nach
+dem Bauen veränderte Archivdatei (`sha256sum -c SHA256SUMS` scheitert, nach Wiederherstellung wieder
+erfolgreich). **Nicht geprüft:** das eigentliche, aus den Quellen übersetzte, übertragbare PostgreSQL (nur
+in der CI möglich), ein echter Lauf von `install.sh`/`uninstall.sh` mit echtem `systemd` und `root` (kein
+`root` in der Prüfumgebung verfügbar - die Neustart-Logik bei einem Update ist nur per Quelltext-Prüfung
+belegt, nicht durch einen echten `systemctl restart`), ein echter Hauptversionswechsel, andere
+Linux-Verteilungen und -Architekturen, ein echter täglicher Lauf der Sicherung über den Timer.
 
 ## Was noch fehlt
 

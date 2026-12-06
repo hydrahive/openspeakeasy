@@ -6,8 +6,8 @@
 #
 #   --prefix DIR   wie bei install.sh (Standard /opt/openspeakeasy)
 #   --data DIR      wie bei install.sh (Standard /var/lib/speakeasy)
-#   --purge         auch das Datenverzeichnis löschen (sonst bleibt es erhalten). Ohne --yes wird
-#                   vorher auf der Konsole nachgefragt.
+#   --purge         auch Datenverzeichnis UND Sicherungsziel (/var/backups/speakeasy) löschen (sonst
+#                   bleiben beide erhalten). Ohne --yes wird vorher auf der Konsole nachgefragt.
 #   --yes           Rückfrage für --purge überspringen (z. B. für Skripte)
 #   --no-systemd    systemctl NICHT aufrufen (für Tests ohne root); --root wird dann Pflicht
 #   --root DIR      wie bei install.sh (chroot-ähnliches Präfix)
@@ -18,6 +18,7 @@ hinweis() { echo "uninstall.sh: $*" >&2; }
 
 PREFIX=/opt/openspeakeasy
 DATA=/var/lib/speakeasy
+BACKUPDIR=/var/backups/speakeasy
 PURGE=0
 YES=0
 NO_SYSTEMD=0
@@ -32,7 +33,7 @@ while [ $# -gt 0 ]; do
   --no-systemd) NO_SYSTEMD=1; shift ;;
   --root) ROOTDIR=$2; shift 2 ;;
   -h | --help)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
   *) fehler "unbekannte Option: $1 (siehe --help)" ;;
@@ -45,10 +46,12 @@ fi
 
 ZPREFIX=$PREFIX
 ZDATA=$DATA
+ZBACKUP=$BACKUPDIR
 ZSYSTEMD=/etc/systemd/system
 if [ -n "$ROOTDIR" ]; then
   ZPREFIX="$ROOTDIR$PREFIX"
   ZDATA="$ROOTDIR$DATA"
+  ZBACKUP="$ROOTDIR$BACKUPDIR"
   ZSYSTEMD="$ROOTDIR/etc/systemd/system"
 fi
 
@@ -78,22 +81,22 @@ else
 fi
 
 if [ "$PURGE" = "1" ]; then
-  if [ ! -d "$ZDATA" ]; then
-    hinweis "Datenverzeichnis $DATA war nicht vorhanden"
+  if [ ! -d "$ZDATA" ] && [ ! -d "$ZBACKUP" ]; then
+    hinweis "Datenverzeichnis $DATA und Sicherungsziel $BACKUPDIR waren nicht vorhanden"
   else
     if [ "$YES" != "1" ]; then
-      printf 'uninstall.sh: Datenverzeichnis %s WIRKLICH loeschen (alle Konten, Nachrichten, Anhaenge)? [j/N] ' "$DATA" >&2
+      printf 'uninstall.sh: Datenverzeichnis %s UND Sicherungsziel %s WIRKLICH loeschen (alle Konten, Nachrichten, Anhaenge, Sicherungen)? [j/N] ' "$DATA" "$BACKUPDIR" >&2
       read -r antwort
       case "$antwort" in
       j | J | ja | Ja | JA) ;;
-      *) fehler "abgebrochen: Datenverzeichnis $DATA bleibt erhalten" ;;
+      *) fehler "abgebrochen: Datenverzeichnis $DATA und Sicherungsziel $BACKUPDIR bleiben erhalten" ;;
       esac
     fi
-    rm -rf "$ZDATA"
-    hinweis "Datenverzeichnis $DATA gelöscht (--purge)"
+    rm -rf "$ZDATA" "$ZBACKUP"
+    hinweis "Datenverzeichnis $DATA und Sicherungsziel $BACKUPDIR gelöscht (--purge)"
   fi
 else
-  hinweis "Datenverzeichnis $DATA bleibt erhalten (ohne --purge)"
+  hinweis "Datenverzeichnis $DATA und Sicherungsziel $BACKUPDIR bleiben erhalten (ohne --purge)"
 fi
 
 echo "uninstall.sh: fertig." >&2

@@ -1,0 +1,127 @@
+# Linux-Archiv (ADR 0011, Scheibe 4): speakeasyd + selbst übersetztes PostgreSQL + Installer.
+# Läuft bei Änderungen am Archiv, bei Versions-Tags (v*) und von Hand. Bei einem Tag wird das Archiv an ein
+# GitHub-Release gehängt. Feste Adressen gibt es hier nicht (Adressregel); Quellen kommen über actions/checkout.
+name: archiv
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/archiv/**"
+      - ".github/workflows/archiv.yml"
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bauen:
+    # Ältere Basis für eine niedrige glibc-Anforderung: Das Archiv soll auch auf älteren Verteilungen laufen.
+    runs-on: ubuntu-22.04
+    outputs:
+      name: ${{ steps.name.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Version und PostgreSQL-Stand
+        id: name
+        run: |
+          pgv=$(cat deploy/archiv/POSTGRES_VERSION)
+          echo "pgv=$pgv" >> "$GITHUB_OUTPUT"
+          echo "pgtag=REL_$(echo "$pgv" | tr . _)" >> "$GITHUB_OUTPUT"
+          v=$(git describe --tags --always)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "name=openspeakeasy-$v-linux-amd64" >> "$GITHUB_OUTPUT"
+      - name: PostgreSQL-Quellen
+        uses: actions/checkout@v4
+        with:
+          repository: postgres/postgres
+          ref: ${{ steps.name.outputs.pgtag }}
+          path: _pgsrc
+      - name: PostgreSQL aus dem Zwischenspeicher
+        id: pgcache
+        uses: actions/cache@v4
+        with:
+          path: _pgout
+          key: pgsql-${{ steps.name.outputs.pgv }}-${{ hashFiles('.github/workflows/archiv.yml') }}
+      - name: PostgreSQL übersetzen
+        if: steps.pgcache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y bison flex zlib1g-dev
+          cd _pgsrc
+          # Ohne ICU, readline, OpenSSL, LDAP, GSSAPI, PAM, systemd, libxml, lz4, zstd: nur Unix-Socket, kleinste
+          # Abhängigkeitsliste (ADR 0011). rpath relativ, damit pgsql/ an jedem Ort läuft.
+          ./configure --prefix=/pgsql --disable-rpath --without-icu --without-readline --without-openssl \
+            --without-ldap --without-gssapi --without-pam --without-systemd --without-libxml --without-lz4 \
+            --without-zstd --with-zlib LDFLAGS='-Wl,-rpath,$$ORIGIN/../lib'
+          make -j"$(nproc)" world-bin
+          make install-world-bin DESTDIR="$GITHUB_WORKSPACE/_pgout"
+          cd "$GITHUB_WORKSPACE/_pgout/pgsql"
+          rm -rf include lib/pgxs lib/*.a
+          # zlib mitliefern (einzige Abhängigkeit außer glibc), damit auch minimale Systeme reichen
+          cp -L "$(ldconfig -p | awk '/libz\.so\.1 .*x86-64/{print $NF; exit}')" lib/
+          cp "$GITHUB_WORKSPACE/_pgsrc/COPYRIGHT" ./COPYRIGHT
+      - name: Abhängigkeiten von PostgreSQL prüfen
+        run: |
+          cd _pgout/pgsql
+          ./bin/postgres --version
+          # Erlaubt sind nur glibc-Teile und die mitgelieferten Bibliotheken
+          for f in bin/* lib/*.so*; do
+            ldd "$f" 2>/dev/null | awk '{print $1}' ; done | sort -u | tee /tmp/deps.txt
+          if grep -vE '^(linux-vdso|/lib64/ld-linux|libc\.so|libm\.so|libz\.so|libpq\.so|libdl\.so|libpthread\.so|librt\.so|statically|not)' /tmp/deps.txt; then
+            echo "Unerwartete Abhängigkeit (siehe oben)"; exit 1
+          fi
+          ! grep -q "not found" <(for f in bin/*; do ldd "$f" 2>&1; done)
+      - name: Web-Client und Programm bauen
+        run: |
+          cd clients/web && npm ci && npm run build && cd ../..
+          CGO_ENABLED=0 go build -trimpath -ldflags "-X openspeakeasy/internal/buildinfo.Version=${{ steps.name.outputs.version }} -X openspeakeasy/internal/buildinfo.Commit=$(git rev-parse --short HEAD)" -o _bin/speakeasyd ./cmd/speakeasyd
+      - name: Archiv packen
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          deploy/archiv/pack.sh _bin/speakeasyd _pgout/pgsql "_dist/${{ steps.name.outputs.name }}.tar.gz" "${{ steps.name.outputs.version }}"
+          (cd _dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+      - name: Installer-Test (ohne root) mit dem übersetzten PostgreSQL
+        run: PGSQL_DIR="$GITHUB_WORKSPACE/_pgout/pgsql" deploy/archiv/tests/archiv.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archiv
+          path: _dist/
+
+  pruefen:
+    needs: bauen
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        bild: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04", "fedora:41", "rockylinux:9"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: archiv
+          path: _dist
+      - name: Archiv in ${{ matrix.bild }} entpacken und starten
+        run: |
+          docker run --rm --user 1000:1000 -e HOME=/tmp -v "$PWD:/w:ro" "${{ matrix.bild }}" bash /w/deploy/archiv/tests/ci-check.sh /w/_dist
+
+  veroeffentlichen:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [bauen, pruefen]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: archiv
+          path: _dist
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${GITHUB_REF_NAME}" _dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes "Linux-Archiv (amd64), siehe Handbuch: Server installieren." --draft

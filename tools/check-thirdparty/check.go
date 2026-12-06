@@ -95,7 +95,10 @@ func genannt(text string) map[string]bool {
 }
 
 // Pruefen vergleicht THIRD_PARTY.md mit go.mod und package.json und liefert eine Liste lesbarer Probleme.
-func Pruefen(thirdParty, gomod, pkgjson []byte) []string {
+// pgVersionFile ist der Inhalt von deploy/archiv/POSTGRES_VERSION (ADR 0011, Scheibe 4, Teil A); nil oder
+// leer bedeutet "Datei fehlt oder ist leer" und wird selbst als Problem gemeldet, wenn THIRD_PARTY.md
+// eine PostgreSQL-Version im Abschnitt „Mitgelieferte Programme“ nennt (oder umgekehrt).
+func Pruefen(thirdParty, gomod, pkgjson, pgVersionFile []byte) []string {
 	var probs []string
 	md := string(thirdParty)
 
@@ -103,6 +106,7 @@ func Pruefen(thirdParty, gomod, pkgjson []byte) []string {
 	npmText := abschnitt(md, "npm-Pakete")
 	inGo := genannt(goText)
 	inNpm := genannt(npmText)
+	probs = append(probs, pruefePostgresVersion(md, pgVersionFile)...)
 
 	mods := goModule(gomod)
 	for _, m := range sortiert(mods) {
@@ -131,6 +135,48 @@ func Pruefen(thirdParty, gomod, pkgjson []byte) []string {
 		}
 	}
 	return probs
+}
+
+// postgresVersionInMD liefert die in THIRD_PARTY.md (Abschnitt „Mitgelieferte Programme“) für
+// PostgreSQL genannte Version, oder "" wenn dort keine Zeile für PostgreSQL steht. Die Tabellenspalten
+// sind | Programm | Version | Zweck | Lizenz |.
+func postgresVersionInMD(md string) string {
+	text := abschnitt(md, "Mitgelieferte Programme")
+	for _, l := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(l, "|") {
+			continue
+		}
+		cells := strings.Split(l, "|")
+		if len(cells) < 3 {
+			continue
+		}
+		name := strings.TrimSpace(cells[1])
+		if strings.EqualFold(name, "PostgreSQL") {
+			return strings.TrimSpace(cells[2])
+		}
+	}
+	return ""
+}
+
+// pruefePostgresVersion vergleicht die in THIRD_PARTY.md genannte PostgreSQL-Version mit dem Inhalt von
+// deploy/archiv/POSTGRES_VERSION (eine Zeile, z. B. "18.7"). Fehlt eine der beiden Angaben, während die
+// andere vorhanden ist, ist das ein Fehler (beide müssen zusammen gepflegt werden, ADR 0011 Scheibe 4).
+// Sind beide leer (kein Linux-Archiv-Eintrag in THIRD_PARTY.md und keine POSTGRES_VERSION-Datei), ist
+// das kein Fehler: Das Archiv könnte in einem älteren Entwicklungsstand noch nicht existieren.
+func pruefePostgresVersion(md string, pgVersionFile []byte) []string {
+	mdVersion := postgresVersionInMD(md)
+	fileVersion := strings.TrimSpace(string(pgVersionFile))
+	switch {
+	case mdVersion == "" && fileVersion == "":
+		return nil
+	case mdVersion == "" && fileVersion != "":
+		return []string{fmt.Sprintf("deploy/archiv/POSTGRES_VERSION nennt %s, aber THIRD_PARTY.md hat keine PostgreSQL-Zeile im Abschnitt „Mitgelieferte Programme“", fileVersion)}
+	case mdVersion != "" && fileVersion == "":
+		return []string{fmt.Sprintf("THIRD_PARTY.md nennt PostgreSQL %s im Abschnitt „Mitgelieferte Programme“, aber deploy/archiv/POSTGRES_VERSION fehlt oder ist leer", mdVersion)}
+	case mdVersion != fileVersion:
+		return []string{fmt.Sprintf("PostgreSQL-Version weicht ab: THIRD_PARTY.md nennt %s, deploy/archiv/POSTGRES_VERSION nennt %s", mdVersion, fileVersion)}
+	}
+	return nil
 }
 
 func sortiert(m map[string]string) []string {

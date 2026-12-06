@@ -30,6 +30,18 @@ Es liest `go.mod` (jedes `require`, auch indirekte) und `clients/web/package.jso
 
 **Was das Werkzeug nicht prüft:** ob die eingetragene **Lizenz stimmt**. Das bleibt Handarbeit an der Lizenzdatei. Es prüft auch nicht die Abhängigkeiten der Abhängigkeiten bei npm (`package-lock.json`), sondern nur die in `package.json` genannten. Die Gegenproben stehen in `tools/check-thirdparty/check_test.go`: Ein absichtlich gestrichener Eintrag muss gefunden werden.
 
+## Mitgelieferte Programme (Linux-Archiv)
+
+Seit dem Linux-Archiv (`deploy/archiv/`, [ADR 0011](../adr/0011-installation.md), Scheibe 4, Teil A) bringt das Projekt zusätzlich ein fertig übersetztes **Fremdprogramm** mit (PostgreSQL), statt es nur als Betriebsvoraussetzung zu nennen. Dafür gibt es in `THIRD_PARTY.md` den Abschnitt „Mitgelieferte Programme“ und in `deploy/archiv/POSTGRES_VERSION` eine einzeilige Datei mit der aktuell übersetzten Version (z. B. `18.7`), die die CI beim Bauen des Archivs verwendet.
+
+`check-thirdparty` vergleicht **beide Angaben gegeneinander**:
+
+- Steht in `THIRD_PARTY.md` eine PostgreSQL-Zeile, aber `deploy/archiv/POSTGRES_VERSION` fehlt oder ist leer (oder umgekehrt), ist das ein Fehler.
+- Weichen die beiden Versionsangaben voneinander ab, ist das ebenfalls ein Fehler.
+- Fehlen beide (kein Linux-Archiv-Eintrag und keine `POSTGRES_VERSION`-Datei), ist das **kein** Fehler.
+
+So kann die Version des mitgelieferten PostgreSQL nicht unbemerkt auseinanderlaufen: Wer die eine Stelle ändert, muss die andere im selben Schritt mitändern, sonst schlägt die Prüfung fehl.
+
 ## Offen
 
 Ob die gebündelte Datei `internal/webui/dist/assets/*.js` die Lizenzhinweise von React enthält, ist **nicht geprüft**.

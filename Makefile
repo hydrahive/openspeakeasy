@@ -4,7 +4,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unbekannt)
 LDFLAGS := -X openspeakeasy/internal/buildinfo.Version=$(VERSION) -X openspeakeasy/internal/buildinfo.Commit=$(COMMIT)
 
-.PHONY: help web web-test e2e db build test vet fmt-check addresses thirdparty docs docs-verify docs-check wiki-dry check hooks clean
+.PHONY: help web web-test e2e db build test vet fmt-check addresses thirdparty docs docs-verify docs-check wiki-dry check hooks clean archiv-test
 
 help: ## Diese Hilfe
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -54,6 +54,12 @@ wiki-dry: ## Wiki-Spiegelung als Probelauf (Namen, Links) ohne zu schreiben
 
 check: fmt-check vet test web-test e2e addresses thirdparty docs-verify docs-check wiki-dry ## Alles, was auch die CI prüft
 	@echo "make check: alles in Ordnung"
+
+# Nicht Teil von "check": braucht /usr/lib/postgresql (nicht überall vorhanden, nur als Ersatz für das
+# in der CI übersetzte Archiv-PostgreSQL) und baut dabei ein rund 35-MB-Archiv. Die CI ruft es in ihrem
+# eigenen Archiv-Ablauf auf (nach dem Übersetzen des echten PostgreSQL).
+archiv-test: build ## Linux-Archiv testen (pack/install/uninstall, ADR 0011 Scheibe 4); NICHT Teil von check (braucht /usr/lib/postgresql)
+	deploy/archiv/tests/archiv.sh
 
 hooks: ## Git-Hooks einrichten (Handbuch-Abdeckung beim Commit)
 	git config core.hooksPath tools/hooks
