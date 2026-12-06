@@ -780,7 +780,7 @@ Nur diese sechs Schnittstellen müssen vor M1 festgelegt werden. Alles andere da
 
 **Auswirkung auf den Plan:**
 - N1 (5.7) bleibt gültig: Der `domain`-Teil einer Kennung ist der konfigurierte `server_name`.
-- Das Kontoumzug-Thema (O7) wird leichter, weil Identität und Adresse ohnehin getrennt sind.
+- Das Thema „eigene Daten exportieren" (O7) wird leichter, weil Identität und Adresse ohnehin getrennt sind.
 - Die offene Entscheidung O12 schrumpft: Eine Domain ist keine Projektentscheidung mehr, sondern Sache jedes Betreibers (Abschnitt 9).
 ## 6. Verschlüsselungs-, Berechtigungs- und Fernhilfemodell
 
