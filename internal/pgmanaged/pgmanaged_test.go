@@ -372,3 +372,42 @@ func TestGegenprobe_SocketDirOhneRuntimeFaelltZurueckUndKannZuLangWerden(t *test
 		t.Errorf("der lange Rückfallpfad sollte hier tatsächlich zu lang sein (sonst testet dies nichts): %q", got)
 	}
 }
+
+// Zwei Server desselben Benutzers (verschiedene Datenverzeichnisse) dürfen sich keinen Socket-Ordner im
+// Laufzeitverzeichnis teilen: Beide Instanzen lauschen auf .s.PGSQL.5432, die zweite scheiterte sonst beim
+// Start (so in der CI geschehen, als pgmanaged- und setup-Tests parallel liefen). Derselbe Ordner muss
+// dagegen stabil denselben Pfad ergeben (Neustart, Sicherungsskript).
+func TestSocketDirJeDatenverzeichnisEigenerOrdner(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+	a1, a2, b := SocketDir("/srv/eins"), SocketDir("/srv/eins"), SocketDir("/srv/zwei")
+	if a1 != a2 {
+		t.Errorf("derselbe Datenordner muss denselben Socket-Ordner ergeben: %q / %q", a1, a2)
+	}
+	if a1 == b {
+		t.Errorf("verschiedene Datenordner dürfen sich keinen Socket-Ordner teilen: beide %q", a1)
+	}
+	if err := CheckSocketDir(a1); err != nil {
+		t.Errorf("Socket-Ordner zu lang: %v", err)
+	}
+}
+
+// Echter Doppelstart: zwei verwaltete Instanzen gleichzeitig mit demselben XDG_RUNTIME_DIR.
+func TestZweiInstanzenGleichzeitig(t *testing.T) {
+	bin := echtesPGBin(t)
+	rt := kurzDir(t)
+	t.Setenv("XDG_RUNTIME_DIR", rt)
+	var insts []*Instance
+	defer func() {
+		for _, i := range insts {
+			_ = i.Stop(context.Background())
+		}
+	}()
+	for n := 0; n < 2; n++ {
+		url, inst, err := Open(context.Background(), Config{DataDir: kurzDir(t), PGBinSetting: bin})
+		if err != nil {
+			t.Fatalf("Instanz %d: %v", n+1, err)
+		}
+		insts = append(insts, inst)
+		connect(t, url).Close()
+	}
+}

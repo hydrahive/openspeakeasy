@@ -48,7 +48,7 @@ gesetzt, richtet der Server beim ersten Start selbst ein PostgreSQL im Datenverz
 
 - **Ort:** `<SPEAKEASY_DATA_DIR>/pg/data`; Protokoll in `<SPEAKEASY_DATA_DIR>/pg/server.log`.
 - **Erreichbar nur über einen Unix-Socket** (kein Netzwerkport, kein Passwort). Der Socket liegt im kurzen
-  Laufzeitverzeichnis des Benutzers (`$XDG_RUNTIME_DIR`), sonst in `<SPEAKEASY_DATA_DIR>/pg/s`. Der ganze Pfad darf
+  Laufzeitverzeichnis des Benutzers (`$XDG_RUNTIME_DIR/speakeasy-pg-<Kennung>`, je Datenverzeichnis ein eigener Ordner), sonst in `<SPEAKEASY_DATA_DIR>/pg/s`. Der ganze Pfad darf
   höchstens 107 Byte lang sein (Grenze von PostgreSQL); sonst bricht der Start mit einer klaren Meldung ab. Wähle dann
   ein kürzeres Datenverzeichnis.
 - **Programme:** `SPEAKEASY_PGBIN`, sonst `pgsql/bin` neben `speakeasyd` (so bringt es das spätere Archiv mit), sonst

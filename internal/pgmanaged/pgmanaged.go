@@ -11,6 +11,8 @@ package pgmanaged
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -164,8 +166,10 @@ func majorVersion(bin string) (int, error) {
 
 // SocketDir wählt ein möglichst kurzes Verzeichnis für den Unix-Socket:
 //
-//  1. $XDG_RUNTIME_DIR/speakeasy-<server-hash>/pg (kurz, flüchtig, pro Benutzer, von systemd beim
-//     Login/Dienststart angelegt) — bevorzugt, wenn gesetzt und kurz genug.
+//  1. $XDG_RUNTIME_DIR/speakeasy-pg-<Kennung> (kurz, flüchtig, pro Benutzer, von systemd beim
+//     Login/Dienststart angelegt) — bevorzugt, wenn gesetzt und kurz genug. Die Kennung (8 Hex-Zeichen
+//     aus dem Datenverzeichnis) trennt mehrere Server desselben Benutzers: Jede Instanz lauscht auf
+//     .s.PGSQL.5432, ein gemeinsamer Ordner ließe die zweite Instanz am Socket scheitern.
 //  2. sonst <SPEAKEASY_DATA_DIR>/pg/s.
 //
 // In beiden Fällen wird die resultierende Länge geprüft (siehe CheckSocketDir); ist sie zu lang,
@@ -178,12 +182,22 @@ func majorVersion(bin string) (int, error) {
 // nur zurück, wenn sie fehlt (kein systemd, lokaler Testlauf ohne Runtime-Verzeichnis).
 func SocketDir(dataDir string) string {
 	if rt := os.Getenv("XDG_RUNTIME_DIR"); rt != "" {
-		cand := filepath.Join(rt, "speakeasy-pg")
+		cand := filepath.Join(rt, "speakeasy-pg-"+dirKey(dataDir))
 		if len(cand)+socketFileLen <= maxSocketPathLen {
 			return cand
 		}
 	}
 	return filepath.Join(dataDir, "pg", "s")
+}
+
+// dirKey liefert eine kurze, stabile Kennung des Datenverzeichnisses (erste 8 Hex-Zeichen von SHA-256 des
+// absoluten Pfads). Derselbe Ordner ergibt bei jedem Start denselben Socket-Pfad.
+func dirKey(dataDir string) string {
+	if abs, err := filepath.Abs(dataDir); err == nil {
+		dataDir = abs
+	}
+	sum := sha256.Sum256([]byte(dataDir))
+	return hex.EncodeToString(sum[:4])
 }
 
 // CheckSocketDir prüft, ob der Socket-Pfad innerhalb der 107-Byte-Grenze von PostgreSQL bleibt,
