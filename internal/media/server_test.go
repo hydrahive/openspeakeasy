@@ -186,6 +186,36 @@ func (pe *peer) pump(id byte, n int) {
 	}
 }
 
+// pumpUntil sendet dieselben Pakete wie pump, aber ohne feste Obergrenze: Sie laufen weiter, bis stop
+// geschlossen wird. Grund (Zweite Nachprüfung von 5776ee5): pump(id, 400) sendet GENAU 400 Pakete à 10 ms
+// (≈4 s) und hört dann auf, unabhängig davon, ob der späte Beitretende (c, newPeer mit late=true) bis dahin
+// überhaupt schon verbunden ist. ICE-Checking auf Loopback ist unter CPU-Last (z. B. wenn `go test ./...`
+// parallel läuft) deutlich langsamer als isoliert gemessen (belegt: run mit "Carla hört nicht beide
+// Teilnehmer" bei Carlas Verbindungsaufbau über 19 s, siehe _work/review Bericht und die Messung dieser
+// Behebung). Lief die feste Pump-Phase in der Zwischenzeit schon ab, kommen für c (und für a/b wechselseitig)
+// gar keine Pakete mehr, und der Test scheitert — ohne jeden Fehler im Produktionscode. pumpUntil macht die
+// Testaussage selbst nicht schwächer (immer noch: später Beitretender muss beide laufenden Tracks hören,
+// A und B müssen sich hören), sondern entkoppelt sie von einer festen, auf der Loopback-Performance der
+// Testumgebung beruhenden Sendezeit.
+func (pe *peer) pumpUntil(id byte, stop <-chan struct{}) {
+	for i := 0; ; i++ {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		_ = pe.track.WriteRTP(&rtp.Packet{
+			Header:  rtp.Header{Version: 2, PayloadType: 111, SequenceNumber: uint16(i), Timestamp: uint32(i) * 960, SSRC: 4242},
+			Payload: []byte{id, byte(i), 0xCA, 0xFE},
+		})
+		select {
+		case <-stop:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 // hears wartet, bis ein Paket mit der Kennung id angekommen ist und prüft, dass die Nutzlast unverändert ist.
 func (pe *peer) hears(id byte, d time.Duration) bool {
 	deadline := time.After(d)
@@ -233,15 +263,21 @@ func TestServerThreeParticipantsAndLateJoiner(t *testing.T) {
 	b := newPeer(t, srv, "s3", "boris", true)
 	waitConnected(t, a.pc)
 	waitConnected(t, b.pc)
-	go a.pump(0xA1, 400)
-	go b.pump(0xB1, 400)
+	// pumpUntil statt einer festen Paketzahl: Unter CPU-Last (parallele Testläufe) kann ICE-Checking auf
+	// Loopback deutlich länger als die früher feste Sendezeit von 400*10ms≈4s dauern (gemessen: Carlas
+	// Verbindungsaufbau über 19s unter Last). stop wird erst geschlossen, nachdem alle Hörbedingungen unten
+	// geprüft sind (siehe defer).
+	stop := make(chan struct{})
+	defer close(stop)
+	go a.pumpUntil(0xA1, stop)
+	go b.pumpUntil(0xB1, stop)
 	// Später Beitretender hört beide schon laufenden Tracks.
 	c := newPeer(t, srv, "s3", "carla", false, true)
 	waitConnected(t, c.pc)
-	if !c.hears(0xA1, 10*time.Second) || !c.hears(0xB1, 10*time.Second) {
+	if !c.hears(0xA1, 20*time.Second) || !c.hears(0xB1, 20*time.Second) {
 		t.Fatal("Carla hört nicht beide Teilnehmer")
 	}
-	if !a.hears(0xB1, 10*time.Second) || !b.hears(0xA1, 10*time.Second) {
+	if !a.hears(0xB1, 20*time.Second) || !b.hears(0xA1, 20*time.Second) {
 		t.Fatal("A und B hören sich nicht")
 	}
 	waitStats(t, srv, 1, 3)

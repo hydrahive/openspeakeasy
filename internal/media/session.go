@@ -604,23 +604,41 @@ var ErrGlareServerWins = errors.New("Angebot-Kollision: der Server verhandelt be
 
 // HandleAnswer verarbeitet die Antwort des Clients auf ein vom Server geschicktes Angebot.
 func (p *participant) HandleAnswer(answer webrtc.SessionDescription) error {
-	if err := p.pc().SetRemoteDescription(answer); err != nil {
+	// Zustand VOR dem Setzen merken (Prüfbericht, zweite Nachprüfung: Restfenster session.go:607/623). Zwischen
+	// einem gescheiterten SetRemoteDescription und dem Lesen von SignalingState() DANACH kann ein neuer Track
+	// (addForwardedTrack -> OnNegotiationNeeded -> renegotiate) ein neues Server-Angebot auslösen und den
+	// Zustand auf have-local-offer bringen — dann sah der alte Code eine harmlose doppelte oder verspätete
+	// Antwort fälschlich als unrettbar steckengebliebene Aushandlung an und beendete den Teilnehmer. Der
+	// Zustand VOR SetRemoteDescription ist dagegen noch nicht von einem solchen Wettlauf betroffen: Solange
+	// eine Aushandlung läuft (negotiating==true, siehe renegotiate/finishNegotiation), kann kein zweites
+	// Angebot dazwischenfunken; war der Zustand davor schon stable, kam ein etwaiges neues Angebot erst NACH
+	// dem Abschluss der vorigen Aushandlung, kennzeichnet also eindeutig eine schon erledigte Runde.
+	zustandVorher := p.pc().SignalingState()
+	err := p.pc().SetRemoteDescription(answer)
+	if answerHook != nil {
+		answerHook() // nur für Tests: öffnet das Fenster deterministisch zwischen Setzen und Zustandsabfrage
+	}
+	if err != nil {
 		// SetRemoteDescription liefert auch dann einen Fehler, wenn die Antwort inhaltlich in Ordnung ist, aber
 		// GAR NICHT zum aktuellen Zustand passt — z. B. eine doppelt geschickte oder verspätete Antwort, die schon
 		// einmal verarbeitet wurde (stable->SetRemote(answer) ist für Pion „falscher Zustand“, InvalidModificationError;
-		// Prüfbericht N2). Nur wenn die Verbindung DANACH wirklich in „have-local-offer“ feststeckt, ist die
-		// Aushandlung unrettbar: Ein offenes eigenes Angebot wartet auf eine Antwort, die nie brauchbar war, und
-		// Pion kennt aus diesem Zustand kein lokales Zurückrollen (gemessen: InvalidModificationError). Ein neues
-		// Angebot ist dann nicht möglich, die Aushandlung bliebe für immer als „läuft“ markiert: Alle Angebote des
-		// Clients würden als Kollision verworfen, der Server böte nie wieder an. Weiterlaufen mit halbem Zustand
-		// wäre schlimmer als ein sauberer Abbruch (Prüfbericht Befund 3) — deshalb wird NUR in diesem Fall der
-		// Teilnehmer geschlossen und als beendet gemeldet; der Anruf-Verwalter behandelt das wie jeden
-		// Medienverlust (Frist, danach Ende), und der Client kann mit media_join neu beitreten.
+		// Prüfbericht N2). Nur wenn die Verbindung SOWOHL VOR ALS AUCH NACH diesem Fehlschlag in
+		// „have-local-offer“ feststeckt, ist die Aushandlung unrettbar: Ein offenes eigenes Angebot wartet auf
+		// eine Antwort, die nie brauchbar war, und Pion kennt aus diesem Zustand kein lokales Zurückrollen
+		// (gemessen: InvalidModificationError). Ein neues Angebot ist dann nicht möglich, die Aushandlung bliebe
+		// für immer als „läuft“ markiert: Alle Angebote des Clients würden als Kollision verworfen, der Server
+		// böte nie wieder an. Weiterlaufen mit halbem Zustand wäre schlimmer als ein sauberer Abbruch
+		// (Prüfbericht Befund 3) — deshalb wird NUR in diesem Fall der Teilnehmer geschlossen und als beendet
+		// gemeldet; der Anruf-Verwalter behandelt das wie jeden Medienverlust (Frist, danach Ende), und der
+		// Client kann mit media_join neu beitreten.
 		//
-		// Steckt die Verbindung dagegen NICHT in have-local-offer (z. B. weil sie wie bei der doppelten Antwort
-		// unverändert in stable blieb), hat ein vorheriger, gültiger Vorgang die Aushandlung längst sauber
-		// abgeschlossen: Der Fehler wird nur gemeldet, der Teilnehmer bleibt bestehen.
-		if p.pc().SignalingState() == webrtc.SignalingStateHaveLocalOffer {
+		// War der Zustand VORHER schon nicht have-local-offer (z. B. stable: eine vorherige, gültige Antwort hat
+		// die Aushandlung längst sauber abgeschlossen), kann ein zwischenzeitlich durch einen neuen Track
+		// ausgelöstes Angebot den Zustand zwar auf have-local-offer bringen, das zeigt aber eine NEUE, eigene
+		// Aushandlung an und keinen Fehlschlag der aktuellen Antwort — der Fehler wird nur gemeldet, der
+		// Teilnehmer bleibt bestehen.
+		zustandNachher := p.pc().SignalingState()
+		if zustandVorher == webrtc.SignalingStateHaveLocalOffer && zustandNachher == webrtc.SignalingStateHaveLocalOffer {
 			p.log.Warn("kaputte Antwort des Clients: Aushandlung hängt fest, Verbindung wird beendet", "fehler", err)
 			// closed.Swap wie in wire() (Prüfbericht N4): Ein schon geschlossener oder verdrängter Teilnehmer
 			// (z. B. ein Verlierer von joinReplacing) darf onClosed nicht noch einmal auslösen, auch wenn er
@@ -633,12 +651,17 @@ func (p *participant) HandleAnswer(answer webrtc.SessionDescription) error {
 			}
 			return err
 		}
-		p.log.Warn("Antwort des Clients passt nicht zum Zustand (vermutlich doppelt oder verspätet): Teilnehmer bleibt", "fehler", err, "zustand", p.pc().SignalingState().String())
+		p.log.Warn("Antwort des Clients passt nicht zum Zustand (vermutlich doppelt oder verspätet)", "fehler", err, "zustand_vorher", zustandVorher.String(), "zustand_nachher", zustandNachher.String())
 		return err
 	}
 	p.finishNegotiation()
 	return nil
 }
+
+// answerHook wird nur von Tests gesetzt: ermöglicht es, das Zeitfenster zwischen dem gescheiterten
+// SetRemoteDescription und dem Lesen des Zustands danach deterministisch offenzuhalten (statt auf ein seltenes
+// Rennen zu warten). In Produktion bleibt der Wert nil und der Aufruf ist ein no-op.
+var answerHook func()
 
 // HandleCandidate fügt einen vom Client gemeldeten Trickle-ICE-Kandidaten hinzu.
 func (p *participant) HandleCandidate(c webrtc.ICECandidateInit) error {
