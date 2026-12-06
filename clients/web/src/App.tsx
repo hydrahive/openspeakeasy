@@ -11,6 +11,9 @@ import { Realtime, type ConnState } from "./realtime";
 import { titleFor, totals, useUnread } from "./unread";
 import { useOnline } from "./presence";
 import { CallBar, CallEndedNotice, IncomingCallBanner, useCallSession, useMicDevices } from "./components/Calls";
+import { AuthScreen } from "./components/AuthScreen";
+import { Logo } from "./icons/Logo";
+import { IconClock } from "./icons/Icons";
 import { loadShowPlanned, plannedHint, PLANNED_SERVER_MILESTONE, saveShowPlanned } from "./planned";
 
 type Auth = { state: "loading" } | { state: "anonymous" } | { state: "user"; user: User } | { state: "error"; message: string };
@@ -140,7 +143,7 @@ export function App() {
         <CallEndedNotice reason={callSession.view.endedReason} micError={callSession.micError} onDismissReason={callSession.dismissEndedReason} onDismissMicError={callSession.dismissMicError} />
       )}
       {!user && (
-        <main className="standalone">{route.name === "invite" ? <Register token={route.token} serverName={serverName} onDone={signedIn} /> : <Login serverName={serverName} onDone={signedIn} />}</main>
+        <AuthScreen>{route.name === "invite" ? <Register token={route.token} serverName={serverName} onDone={signedIn} /> : <Login serverName={serverName} onDone={signedIn} />}</AuthScreen>
       )}
       {user && route.name === "devices" && (
         <main className="standalone">
@@ -159,7 +162,7 @@ export function App() {
         <div className="app-shell with-members">
           <nav className="servers" aria-label="Server">
             <span className="srv act" title={serverName}>
-              {(serverName || "SC").slice(0, 2).toUpperCase()}
+              <Logo size={28} />
             </span>
             {showPlanned && <PlannedServerTile label="AB" title={`Zweiter Server (M${PLANNED_SERVER_MILESTONE}: mehrere Serverkonten)`} />}
             {/* Nicht "Server hinzufügen" (wortgleich mit dem echten Knopf "Hinzufügen" im Mitgliederformular,
@@ -221,7 +224,9 @@ function PlannedServerTile({ label, title }: { label: string; title: string }) {
     <span className="srv-plan-wrap">
       <button type="button" className="srv plan" title={title} aria-label={title} aria-pressed={showHint} onClick={() => setShowHint((v) => !v)}>
         {label}
-        <span className="badge plan tag">M{PLANNED_SERVER_MILESTONE}</span>
+        <span className="badge plan tag">
+          <IconClock aria-hidden="true" size={11} /> M{PLANNED_SERVER_MILESTONE}
+        </span>
       </button>
       {showHint && <span className="hint srv-plan-hint">{hint}</span>}
     </span>

@@ -77,13 +77,24 @@ export function ErrorBox({ error }: { error: string | null }) {
   );
 }
 
-export function Button(props: { children: ReactNode; busy?: boolean; kind?: "primary" | "danger" | "plain"; type?: "button" | "submit"; onClick?: () => void; disabled?: boolean }) {
+export function Button(props: {
+  children: ReactNode;
+  busy?: boolean;
+  kind?: "primary" | "danger" | "plain";
+  type?: "button" | "submit";
+  onClick?: () => void;
+  disabled?: boolean;
+  /** Zugänglicher Name, falls er vom sichtbaren Inhalt abweicht (z. B. Icon-Knopf ohne sichtbaren Text). */
+  "aria-label"?: string;
+  className?: string;
+}) {
   return (
     <button
       type={props.type ?? "button"}
-      className={`btn ${props.kind ?? "plain"}`}
+      className={`btn ${props.kind ?? "plain"}${props.className ? " " + props.className : ""}`}
       disabled={props.busy || props.disabled}
       aria-busy={props.busy ? true : undefined}
+      aria-label={props["aria-label"]}
       onClick={props.onClick}
     >
       {props.busy ? "Einen Moment …" : props.children}

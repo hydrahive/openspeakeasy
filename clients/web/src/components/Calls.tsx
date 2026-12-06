@@ -19,6 +19,7 @@ import {
 import { listInputDevices, MediaCall, microphoneErrorText, MIC_STORAGE_KEY, type InputDevice, type Route } from "../media";
 import { RealtimeError, type Realtime } from "../realtime";
 import { Button } from "./ui";
+import { IconHangup, IconMic } from "../icons/Icons";
 
 /** Medienzustand dieses Tabs, getrennt vom Gesprächszustand aus calls.ts (ringing/active/ended). */
 export type MediaStatus = "idle" | "connecting" | "connected" | "reconnecting" | "failed" | "unavailable";
@@ -312,7 +313,7 @@ export function CallBar(props: {
         {call.state === "active" && (
           <>
             <button type="button" className={"btn" + (props.muted ? " primary" : " plain")} aria-pressed={props.muted} onClick={props.onToggleMute}>
-              {props.muted ? "Stumm aufheben" : "Stummschalten"}
+              <IconMic aria-hidden="true" /> {props.muted ? "Stumm aufheben" : "Stummschalten"}
             </button>
             <label>
               <span className="sr-only">Mikrofon</span>
@@ -328,7 +329,7 @@ export function CallBar(props: {
           </>
         )}
         <Button kind="danger" onClick={props.onHangup}>
-          Auflegen
+          <IconHangup aria-hidden="true" /> Auflegen
         </Button>
       </div>
     </div>

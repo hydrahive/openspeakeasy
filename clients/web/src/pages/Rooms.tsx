@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { api, ApiError, uploadFile, type Member, type Peer, type RoomInfo, type User, type WireEvent } from "../api";
 import { Avatar, Button, ErrorBox, errorText, Field, Form } from "../components/ui";
 import { navigate } from "../route";
@@ -11,7 +11,24 @@ import { derive, type Message } from "../timeline";
 import { activeToken, applyPick, resolveMentions, type Token } from "../mentions";
 import { countFor, formatCount, nextMark, type UnreadApi } from "../unread";
 import { isOnline, presenceLabel, type Online } from "../presence";
-import { plannedHint, PLANNED_CHANNELS, type PlannedChannel } from "../planned";
+import { plannedHint, PLANNED_CHANNELS, type PlannedChannel, type PlannedIcon } from "../planned";
+import {
+  IconAssist,
+  IconClip,
+  IconClock,
+  IconDirectMessage,
+  IconEditor,
+  IconForum,
+  IconGear,
+  IconModeration,
+  IconPhone,
+  IconPlus,
+  IconRoom,
+  IconScreen,
+  IconSend,
+  IconVoiceChannel,
+  type IconProps,
+} from "../icons/Icons";
 
 /** Zustand der Raumliste (Scheibe 1): lädt einmal und holt sich neu, wenn ein neuer Raum über die
  * Zähler sichtbar wird (z. B. eine Direktnachricht, die jemand mit dir beginnt). Von der Kanalliste
@@ -58,7 +75,7 @@ function CallButton({ username, displayName, me, onCall, busy }: { username: str
   return (
     <span className="call-btn-wrap">
       <button type="button" className="linklike" onClick={() => void go()} disabled={busy} aria-label={`${displayName} anrufen`}>
-        Anrufen
+        <IconPhone aria-hidden="true" /> Anrufen
       </button>
       {error && (
         <span className="error-box" role="alert">
@@ -96,6 +113,16 @@ function Counts({ unread, mentions }: { unread: number; mentions: number }) {
   );
 }
 
+/** Bildet den Symbol-Schlüssel aus src/planned.ts auf das gezeichnete Symbol ab. */
+const PLANNED_ICONS: Record<PlannedIcon, ComponentType<IconProps>> = {
+  forum: IconForum,
+  voice: IconVoiceChannel,
+  screen: IconScreen,
+  editor: IconEditor,
+  assist: IconAssist,
+  moderation: IconModeration,
+};
+
 /** Ein geplanter, noch nicht gebauter Kanal (siehe src/planned.ts): gedämpfte Schrift, Meilenstein-Schild,
  * kein Link. Ein Klick zeigt nur einen kurzen Hinweis direkt darunter, ohne Navigation und ohne jede
  * Attrappe der eigentlichen Funktion. Kein `<a href>`, damit nichts davon versehentlich für navigierbar
@@ -103,19 +130,44 @@ function Counts({ unread, mentions }: { unread: number; mentions: number }) {
 function PlannedRow({ c }: { c: PlannedChannel }) {
   const [showHint, setShowHint] = useState(false);
   const hint = plannedHint(c.milestone, c.hint);
+  const Icon = PLANNED_ICONS[c.icon];
   return (
     <li className="ch-item ch-item-plan">
       <button type="button" className="ch plan" aria-pressed={showHint} title={hint} onClick={() => setShowHint((v) => !v)}>
-        <span className="ic" aria-hidden="true">
-          {c.icon}
+        <span className="ic">
+          <Icon aria-hidden="true" />
         </span>
         <span className="label">{c.name}</span>
       </button>
       <span className="badge plan" aria-label={`Geplant, Meilenstein M${c.milestone}`}>
-        M{c.milestone}
+        <IconClock aria-hidden="true" size={11} /> M{c.milestone}
       </span>
       {showHint && <p className="hint plan-hint">{hint}</p>}
     </li>
+  );
+}
+
+/** Leerzustand mit kleiner Illustration (freigegebener Grafik-Entwurf, Punkt 4): ein Kreis mit dem
+ * passenden Symbol in der Mitte, darunter Überschrift und kurzer Text. Rein dekorativ (aria-hidden); der
+ * Inhalt für Bildschirmleser ist die Überschrift (h3) und der Text (p). */
+const EMPTY_ICONS: Record<"room" | "send" | "dm", ComponentType<IconProps>> = {
+  room: IconRoom,
+  send: IconSend,
+  dm: IconDirectMessage,
+};
+function EmptyState({ icon, title, text }: { icon: "room" | "send" | "dm"; title: string; text: string }) {
+  const Icon = EMPTY_ICONS[icon];
+  return (
+    <div className="empty">
+      <span className="empty-ring" aria-hidden="true">
+        <svg viewBox="0 0 96 96" width="96" height="96">
+          <circle cx="48" cy="48" r="40" fill="none" stroke="var(--line)" strokeWidth="1.6" />
+        </svg>
+        <Icon size={36} className="empty-icon" />
+      </span>
+      <h3>{title}</h3>
+      <p>{text}</p>
+    </div>
   );
 }
 
@@ -144,6 +196,9 @@ export function RoomList({ user, unread }: { user: User; unread: UnreadApi }) {
       </div>
       <div className="welcome-content">
         <ErrorBox error={error} />
+        {/* Leerzustand „noch kein Raum gewählt“ (freigegebener Grafik-Entwurf, Punkt 4): immer sichtbar,
+            solange keine Seite mit Raum offen ist, unabhängig davon, ob es schon Räume/DMs gibt. */}
+        <EmptyState icon="room" title="Noch kein Raum gewählt" text="Wähle links einen Raum oder eine Direktnachricht aus, um loszulegen." />
         <p className="hint">
           Angemeldet als <code>{user.id}</code>.
         </p>
@@ -153,11 +208,13 @@ export function RoomList({ user, unread }: { user: User; unread: UnreadApi }) {
           <>
             {rooms.filter((r) => r.kind !== "dm").length === 0 && (
               <p className="hint">
-                {user.role === "owner" ? "Noch kein Raum. Lege links bei „Räume“ mit + den ersten an." : "Es gibt noch keinen Raum, den du sehen kannst."}
+                <IconRoom aria-hidden="true" size={16} /> {user.role === "owner" ? "Noch kein Raum. Lege links bei „Räume“ mit + den ersten an." : "Es gibt noch keinen Raum, den du sehen kannst."}
               </p>
             )}
             {rooms.filter((r) => r.kind === "dm").length === 0 && (
-              <p className="hint">Noch keine Direktnachricht. Beginne links bei „Direktnachrichten“ mit + eine Unterhaltung.</p>
+              <p className="hint">
+                <IconDirectMessage aria-hidden="true" size={16} /> Noch keine Direktnachricht. Beginne links bei „Direktnachrichten“ mit + eine Unterhaltung.
+              </p>
             )}
           </>
         )}
@@ -259,7 +316,7 @@ export function Sidebar({
           <span>Räume</span>
           {user.role === "owner" && (
             <button type="button" className="linklike add" aria-label="Raum anlegen" title="Raum anlegen" onClick={() => setDialog("room")}>
-              +
+              <IconPlus aria-hidden="true" size={16} />
             </button>
           )}
         </div>
@@ -271,9 +328,11 @@ export function Sidebar({
               // Zähler mit einschließt, wäre für Bildschirmleser und genaue Namensvergleiche unbrauchbar
               // ("allgemein 3 ungelesen" statt "allgemein"). Das Markup folgt hier dem alten RoomList.
               <li key={r.room_id} className="ch-item">
-                <a className={"ch" + (activeRoomId === r.room_id ? " act" : "")} href={"#/raum/" + encodeURIComponent(r.room_id)}>
-                  <span className="ic" aria-hidden="true">
-                    {r.visibility === "private" ? "🔒" : "#"}
+                <a className={"ch" + (activeRoomId === r.room_id ? " act" : "")} href={"#/raum/" + encodeURIComponent(r.room_id)} title={r.visibility === "private" ? "Privater Raum" : "Offener Raum"}>
+                  {/* Kein eigenes Schloss-Symbol im freigegebenen Satz (18 Symbole): Raum-Symbol für offen
+                      und privat gleich, die Sichtbarkeit steht im Titel und im Raumkopf (span.hint). */}
+                  <span className="ic">
+                    <IconRoom aria-hidden="true" />
                   </span>
                   <span className="label">{r.name}</span>
                 </a>
@@ -288,7 +347,7 @@ export function Sidebar({
         <div className="cat">
           <span>Direktnachrichten</span>
           <button type="button" className="linklike add" aria-label="Direktnachricht beginnen" title="Direktnachricht beginnen" onClick={() => setDialog("dm")}>
-            +
+            <IconPlus aria-hidden="true" size={16} />
           </button>
         </div>
         <ul className="ch-list" aria-label="Direktnachrichten">
@@ -340,7 +399,7 @@ export function Sidebar({
         </div>
         <span className="sp" />
         <button type="button" aria-haspopup="menu" aria-expanded={menuOpen} aria-label="Konto-Menü" title="Konto-Menü" onClick={() => setMenuOpen((o) => !o)}>
-          ⚙
+          <IconGear aria-hidden="true" />
         </button>
         {menuOpen && (
           <nav aria-label="Hauptmenü" className="me-menu">
@@ -688,13 +747,12 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   const canSend = room.capabilities["room.send"] && !ended;
   const threadRoot = openThread ? (view.byId.get(openThread) ?? null) : null;
 
-  const icon = room.kind === "dm" ? "@" : room.visibility === "private" ? "🔒" : "#";
   const title = room.kind === "dm" ? (room.peer?.display_name ?? room.name) : room.name;
   return (
     <section className="room">
       <div className="head">
         <h1>
-          {icon} {title}
+          <span className="ic">{room.kind === "dm" ? <IconDirectMessage aria-hidden="true" size={18} /> : <IconRoom aria-hidden="true" size={18} />}</span> {title}
         </h1>
         {room.kind === "dm" ? (
           <span className="hint">
@@ -726,6 +784,9 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
               <Button onClick={() => void loadOlder()} busy={loadingOlder}>
                 Ältere Nachrichten laden
               </Button>
+            )}
+            {!older && view.main.length === 0 && out.filter((o) => !o.thread).length === 0 && (
+              <EmptyState icon="send" title="Noch keine Nachrichten" text="Hier ist es still. Schreib die erste Nachricht in diesem Raum." />
             )}
             {view.main.map((it) =>
               it.kind === "system" ? (
@@ -898,7 +959,7 @@ function Composer(props: {
             }}
           />
           <button type="button" className="icon-btn" onClick={() => picker.current?.click()} aria-label="Datei anhängen" title="Datei anhängen (oder hineinziehen, oder einfügen)">
-            +
+            <IconClip aria-hidden="true" />
           </button>
         </>
       )}
@@ -977,8 +1038,8 @@ function Composer(props: {
           }}
         />
       </div>
-      <Button type="submit" kind="primary" disabled={props.files ? !canSendNow(props.value, props.files) : !props.value.trim()}>
-        Senden
+      <Button type="submit" kind="primary" className="send-btn" aria-label="Senden" disabled={props.files ? !canSendNow(props.value, props.files) : !props.value.trim()}>
+        <IconSend aria-hidden="true" />
       </Button>
     </form>
   );

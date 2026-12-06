@@ -143,7 +143,8 @@ main.standalone .card { width: 100%; }
 main.room-main { flex: 1; width: 100%; max-width: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: transparent; }
 .room { max-width: 100%; display: flex; flex-direction: column; min-height: 0; flex: 1; border: none; border-radius: 0; background: transparent; padding: 0; }
 .head { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 44px; box-sizing: border-box; }
-.head h1 { font-size: 16px; margin: 0; }
+.head h1 { font-size: 16px; margin: 0; display: flex; align-items: center; gap: 6px; line-height: 1; }
+.head h1 .ic { display: inline-flex; align-items: center; }
 .head .sp { flex: 1; }
 
 .room-body { display: flex; gap: 0; align-items: stretch; flex: 1; min-height: 0; }
@@ -219,6 +220,10 @@ textarea { flex: 1; resize: vertical; }
 .composer .icon-btn { align-self: flex-end; width: 30px; height: 38px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg3); color: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; }
 .composer .icon-btn:hover { border-color: var(--ac); }
 .composer button.primary { align-self: flex-end; height: 38px; }
+/* Senden-Knopf: nur Symbol (wie im Entwurf, dort ebenfalls Icon-only mit title statt Text), damit die
+   Breite exakt 71x38 bleibt (wörtlich aus der Vorschau gemessen). Der zugängliche Name "Senden" kommt über
+   aria-label an <Button>, nicht über sichtbaren Text. */
+.composer button.send-btn { width: 71px; display: grid; place-items: center; }
 
 /* Anwesenheit (ADR 0008) */
 .presence { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; vertical-align: middle; }
@@ -243,6 +248,10 @@ textarea { flex: 1; resize: vertical; }
 /* Dialoge (Raum anlegen, Direktnachricht beginnen) im Stil der Vorschau. */
 dialog { background: var(--bg3); color: var(--tx); border: 1px solid var(--line); border-radius: 12px; max-width: 520px; width: 90vw; padding: 18px; }
 dialog::backdrop { background: rgba(0,0,0,.6); }
+/* Nicht-modal geöffnete Dialoge (<dialog open>) liegen ohne eigene Ebene im Fluss; positionierte Elemente wie die
+   Leerzustands-Illustration (.empty-ring) lagen sonst darüber und fingen die Klicks auf „Raum anlegen“ ab
+   (e2e: „svg … intercepts pointer events“). Darum eine feste Ebene ganz oben. */
+dialog[open] { position: fixed; inset: 0; margin: auto; height: fit-content; z-index: 100; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
 dialog h2:first-child { margin-top: 0; }
 dialog .row.end { display: flex; gap: .5rem; justify-content: flex-end; grid-template-columns: none; }
 
@@ -264,3 +273,40 @@ dialog .row.end { display: flex; gap: .5rem; justify-content: flex-end; grid-tem
   .app-shell, .app-shell.with-members { grid-template-columns: 56px 200px 1fr; }
   .members { display: none; }
 }
+
+/* ---------- Eigener Symbolsatz (freigegebener Grafik-Entwurf, src/icons/Icons.tsx) ----------
+   Knöpfe mit Symbol und Text: Symbol und Beschriftung nebeneinander, mittig ausgerichtet. Reine
+   Symbol-Knöpfe (Zahnrad, Büroklammer, Senden-Icon im Composer) bekommen keine zusätzlichen Regeln hier,
+   weil .icon-btn und .btn schon zentrieren (place-items/grid über .srv bzw. flex über button). */
+button svg.icon, .btn svg.icon, .linklike svg.icon { vertical-align: -3px; flex: none; }
+button:has(svg.icon), .btn:has(svg.icon), .linklike:has(svg.icon) { display: inline-flex; align-items: center; gap: 5px; }
+/* .icon-btn (Datei anhängen) zentriert sein Symbol über place-items, hier nur die Größe sichern. */
+.composer .icon-btn { display: grid; place-items: center; }
+.composer .icon-btn svg { width: 18px; height: 18px; }
+/* Badge "geplant" mit Uhr-Symbol: inline-flex statt inline-block, damit Symbol und "M<n>" nebeneinander
+   stehen (optisch etwas edler als nur Text, siehe Grafik-Entwurf Punkt 6). */
+.badge:has(svg.icon) { display: inline-flex; align-items: center; gap: 3px; }
+.ch .ic svg, .head .ic svg { display: block; }
+.srv-plan-wrap .badge.tag svg { width: 10px; height: 10px; }
+
+/* ---------- Logo (Platzhalter, src/icons/Logo.tsx) ----------
+   Server-Kachel: Logo zentriert, etwas kleiner als die Kachel selbst (28px in 44px). */
+.srv.act svg { display: block; }
+
+/* ---------- Anmeldeseite mit Logo und Hintergrund-Illustration (Punkt 3) ---------- */
+.auth-screen { position: relative; overflow: hidden; min-height: 100%; }
+.auth-bg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55; z-index: 0; pointer-events: none; }
+.auth-wrap { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 22px; width: 100%; }
+.auth-logo { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.wordmark { font-size: 17px; font-weight: 700; letter-spacing: .02em; }
+.wordmark-a { color: var(--tx); }
+.wordmark-b { color: var(--ac); }
+
+/* ---------- Leerzustände mit kleiner Illustration (Punkt 4) ---------- */
+.empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px; flex: 1; padding: 40px 20px; color: var(--mu); }
+.empty-ring { position: relative; display: inline-grid; place-items: center; }
+.empty-ring svg { display: block; }
+.empty-ring .empty-icon { position: absolute; color: var(--ac); }
+.empty h3 { margin: 0; color: var(--tx); font-size: 15px; }
+.empty p { margin: 0; font-size: 13px; max-width: 280px; }
+.welcome-content .hint svg.icon { vertical-align: -3px; margin-right: 2px; }

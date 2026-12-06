@@ -6,13 +6,17 @@
  * (z. B. keine Teilnehmer unter den Sprachkanälen). Föderation ("gemeinsam-mit-beta", M8) ist auf
  * Entscheidung des Auftraggebers gestrichen und taucht hier bewusst nicht auf. */
 
+/** Schlüssel des Symbols je geplantem Eintrag (siehe src/icons/Icons.tsx für die Zeichnung selbst). Ein
+ * String-Schlüssel statt direkt der Komponente hält diese Datei frei von JSX/React-Importen. */
+export type PlannedIcon = "forum" | "voice" | "screen" | "editor" | "assist" | "moderation";
+
 export interface PlannedChannel {
   id: string;
   /** "Räume" reiht sich in die bestehende Kategorie der echten Texträume ein (wie "hilfe (Forum)" in der
    * Vorschau unter derselben Kategorie wie der echte Raum "allgemein" steht); die übrigen Namen sind
    * eigene, neue Kategorien, die es im Client noch nicht gibt. */
   cat: "Räume" | "Sprache" | "Zusammenarbeit" | "Verwaltung";
-  icon: string;
+  icon: PlannedIcon;
   name: string;
   milestone: number;
   hint: string;
@@ -22,13 +26,13 @@ export interface PlannedChannel {
  * entspricht der Vorgabe: zuerst der Forum-Eintrag bei den Räumen, dann Sprache, Zusammenarbeit,
  * Verwaltung. */
 export const PLANNED_CHANNELS: PlannedChannel[] = [
-  { id: "plan-forum", cat: "Räume", icon: "❓", name: "hilfe (Forum)", milestone: 4, hint: "Forum, Suche, „gelöst“-Markierung" },
-  { id: "plan-voice-hilfe", cat: "Sprache", icon: "🔊", name: "Hilfe", milestone: 3, hint: "Sprachkanäle, Push-to-Talk, Konferenz" },
-  { id: "plan-voice-lounge", cat: "Sprache", icon: "🔊", name: "Lounge", milestone: 3, hint: "Sprachkanäle, Push-to-Talk, Konferenz" },
-  { id: "plan-share", cat: "Zusammenarbeit", icon: "🖥", name: "Bildschirm teilen", milestone: 4, hint: "Bildschirmfreigabe mit Markierungen" },
-  { id: "plan-editor", cat: "Zusammenarbeit", icon: "✎", name: "Gemeinsamer Editor", milestone: 5, hint: "Gemeinsamer Editor mit Cursorn" },
-  { id: "plan-assist", cat: "Zusammenarbeit", icon: "🛟", name: "Fernhilfe", milestone: 6, hint: "Desktop-Client und Fernhilfe-Helfer" },
-  { id: "plan-mod", cat: "Verwaltung", icon: "🛡", name: "Moderation & Bots", milestone: 4, hint: "Moderation und Bots" },
+  { id: "plan-forum", cat: "Räume", icon: "forum", name: "hilfe (Forum)", milestone: 4, hint: "Forum, Suche, „gelöst“-Markierung" },
+  { id: "plan-voice-hilfe", cat: "Sprache", icon: "voice", name: "Hilfe", milestone: 3, hint: "Sprachkanäle, Push-to-Talk, Konferenz" },
+  { id: "plan-voice-lounge", cat: "Sprache", icon: "voice", name: "Lounge", milestone: 3, hint: "Sprachkanäle, Push-to-Talk, Konferenz" },
+  { id: "plan-share", cat: "Zusammenarbeit", icon: "screen", name: "Bildschirm teilen", milestone: 4, hint: "Bildschirmfreigabe mit Markierungen" },
+  { id: "plan-editor", cat: "Zusammenarbeit", icon: "editor", name: "Gemeinsamer Editor", milestone: 5, hint: "Gemeinsamer Editor mit Cursorn" },
+  { id: "plan-assist", cat: "Zusammenarbeit", icon: "assist", name: "Fernhilfe", milestone: 6, hint: "Desktop-Client und Fernhilfe-Helfer" },
+  { id: "plan-mod", cat: "Verwaltung", icon: "moderation", name: "Moderation & Bots", milestone: 4, hint: "Moderation und Bots" },
 ];
 
 /** Zweite Server-Kachel und "+"-Kachel in der Server-Leiste (M7: mehrere Serverkonten in einem Client). */
