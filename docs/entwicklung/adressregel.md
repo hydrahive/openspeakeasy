@@ -2,7 +2,7 @@
 titel: Adressregel – keine festen Adressen im Code
 zielgruppe: Entwickler
 stand: aktuell
-geprüft: 2026-12-05
+geprüft: 2026-12-06
 seit: M1
 ---
 
@@ -17,7 +17,7 @@ seit: M1
 3. **Servername und Adresse sind getrennt.** Der Servername ist die Identität (steckt in Kennungen, danach fest), die Adresse darf sich ändern.
 4. **Web-Client:** relative Adressen; alles Übrige holt er beim Start von `GET /config`. Ein Build gilt für alle Betreiber.
 5. **Desktop- und Mobil-Clients:** kein eingebauter Server. Der Nutzer gibt eine Adresse ein oder öffnet einen Einladungslink. Die Serverliste sind Nutzerdaten.
-6. **Föderation:** Fremde Server werden über ihren Namen gefunden (`/.well-known/shipit/server`). Es gibt keine eingebaute Serverliste.
+6. **Serververzeichnis:** Es gibt keine Föderation ([ADR 0013](../adr/0013-keine-foederation.md)); ein Server wird höchstens zum **Entdecken und Auswählen** über eine abonnierte Serverliste gefunden (Vorschlag, Variante offen, Entwicklungsplan Abschnitt 3.8). Es gibt keine eingebaute Serverliste und keine eingebaute Verzeichnisadresse.
 7. **Geheimnisse und `.env` kommen nie ins Repository** (`.gitignore`).
 
 ## Erlaubte Ausnahmen

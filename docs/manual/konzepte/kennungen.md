@@ -2,7 +2,7 @@
 titel: Kennungen und Begriffe
 zielgruppe: alle
 stand: aktuell
-geprüft: 2026-12-05
+geprüft: 2026-12-06
 seit: M1
 ---
 
@@ -47,7 +47,7 @@ Diese Wörter bedeuten im ganzen Handbuch immer dasselbe.
 | **Kanal** | Ein dauerhafter Text- oder Sprachraum innerhalb einer Community |
 | **Thread** | Eine Unterhaltung zu einer Nachricht, getrennt vom Hauptkanal (z. B. eine Supportfrage) |
 | **Raum** | Technischer Oberbegriff für Kanal, Thread und Direktnachricht |
-| **Heimserver** | Der Server, der für einen Raum maßgeblich ist (Mitgliedschaft, Rollen, Reihenfolge) |
+| **Server** (eines Raums) | Der Server, auf dem ein Raum liegt und der für ihn maßgeblich ist (Mitgliedschaft, Rollen, Reihenfolge). Server reden nicht miteinander (keine Föderation). |
 | **Gerät** | Eine Anmeldung eines Nutzers auf einem Browser oder einer App |
 | **Client** | Programm des Nutzers: Web-App, Desktop-App, Mobil-App |
 | **Fernhilfe-Helfer** | Kleines Programm auf dem Rechner, der freigibt; nötig für Fernsteuerung (siehe [Fernhilfe-Helfer](../clients/fernhilfe-helfer.md)) |

@@ -58,7 +58,7 @@ Ein WebSocket unter `/api/v1/ws`, Nachrichten als JSON-Textrahmen, jede mit `"v"
 
 ## Begründung
 
-Die Hülle wird früh festgelegt, weil Verschlüsselung (M2), Föderation (M8) und alle Clients an ihr hängen. Dass der Server die Reihenfolge allein bestimmt ([ADR 0003](0003-heimserver-pro-raum.md)), macht eine lückenlose `seq` möglich und damit eine einfache Fortsetzung. Die Datenbank als einzige Quelle der Zustellung ist langsamer als ein Zwischenspeicher im Arbeitsspeicher, aber **nicht verlierbar**; bei der erwarteten Größe (eine Community) ist das richtig.
+Die Hülle wird früh festgelegt, weil Verschlüsselung (M2) und alle Clients an ihr hängen. Dass der Server die Reihenfolge allein bestimmt ([ADR 0003](0003-heimserver-pro-raum.md), abgelöst durch [ADR 0013](0013-keine-foederation.md): keine Föderation), macht eine lückenlose `seq` möglich und damit eine einfache Fortsetzung. Die Datenbank als einzige Quelle der Zustellung ist langsamer als ein Zwischenspeicher im Arbeitsspeicher, aber **nicht verlierbar**; bei der erwarteten Größe (eine Community) ist das richtig.
 
 ## Folgen
 

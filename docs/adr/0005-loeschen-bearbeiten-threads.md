@@ -44,7 +44,6 @@ Ein Ereignis `chat.delete.v1` mit `content.target` (die `event_id` der Nachricht
 - Wer die Nachricht **vor dem Löschen** gelesen hat, hat sie. Löschen holt nichts zurück (Plan 6.2).
 - **Datenbanksicherungen**, die vor dem Löschen gemacht wurden, enthalten den Text weiter. Der Betreiber muss das wissen.
 - Der Inhalt bleibt in den Sicherungen und Protokollen des Betriebssystems und der Datenbank (z. B. im Schreibprotokoll von PostgreSQL), bis diese rotiert werden.
-- Ein Ereignis, das schon an **andere Server** geliefert wurde (M8), lässt sich dort nicht erzwingen zu löschen; das wird mit der Föderation entschieden.
 - Der **Hash** der Nachricht bleibt. Er verrät ohne Salt nichts über den Text.
 
 ### 3. Bearbeiten

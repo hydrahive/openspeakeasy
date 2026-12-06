@@ -7,7 +7,7 @@ seit: M1
 
 # ADR 0012: Knoten, Agenten und Verzeichnis
 
-> **Status: Entwurf** – Nichts davon ist gebaut. Der Entwurf hält die Ausrichtung vom 2026-12-06 fest und trennt, was **entschieden**, was **vorgeschlagen** und was **offen** ist. Der Plan (`docs/plan/entwicklungsplan.md`) ist **noch nicht** nachgeführt: Du hast verlangt, dass ich ohne Rückfrage nicht vom Anfangsplan abweiche. Die Abweichungen stehen unten einzeln, jede braucht deine Bestätigung.
+> **Status: Entwurf** – Nichts davon ist gebaut. Der Entwurf hält die Ausrichtung vom 2026-12-06 fest und trennt, was **entschieden**, was **vorgeschlagen** und was **offen** ist. Die Föderations- und Verzeichnisfrage ist inzwischen entschieden ([ADR 0013](0013-keine-foederation.md), 2026-12-06) und im Plan (`docs/plan/entwicklungsplan.md`) nachgeführt. Agenten, MCP und die genaue Verzeichnis-Variante bleiben Entwurf bzw. offen.
 
 Datum: 2026-12-06
 
@@ -28,12 +28,12 @@ Die Knoten sollen untereinander eine Art **Telefonbuch** austauschen. Ob zentral
 |---|---|---|
 | Jeder Betreiber hostet selbst, ein Build, kein eingebauter Server | steht (5.8, ADR 0001) | keine Änderung |
 | Fremde Server über `server_name` finden, ohne Serverliste | steht (O14, 5.8) | siehe „Verzeichnis" |
-| Föderation, Heimserver pro Raum | steht (M8, ADR 0003) | keine Änderung |
+| Föderation | **entfällt** (M8, [ADR 0013](0013-keine-foederation.md)): Server reden nicht miteinander, keine gemeinsamen Räume | M8 heißt jetzt Serververzeichnis (Telefonbuch) |
 | Mehrere Serverkonten im Client | steht (M7) | keine Änderung |
 | Bots als Konto mit Token | steht kurz (3.x „Bots", M4; 6.3) | **wird ersetzt** durch das Agentenmodell unten |
 | **MCP** | **kommt im Plan nicht vor** | **neu**, Abweichung |
 | **Agenten, an Nutzer gebundener Schlüssel, Name `…_von_…`** | **kommt nicht vor** | **neu**, Abweichung |
-| **Telefonbuch zwischen Knoten** | nur „Auffinden nach Namen" | **neu**, Abweichung (zentral/dezentral offen) |
+| **Telefonbuch zwischen Knoten** | nur „Auffinden nach Namen" | **neu**, Abweichung; seit [ADR 0013](0013-keine-foederation.md) ein reines Serververzeichnis (Entdecken/Auswählen), keine Verbindung zwischen Servern; Variante noch offen, Vorschlag im Plan (Abschnitt 3.8) |
 | Zielgruppe „Coding-Communities" | steht in Plan, README, Handbuch | **zu weit gefasst**, siehe „Zielgruppe" |
 
 ## Befund im Code (geprüft am 2026-12-06)
@@ -84,17 +84,30 @@ Die Knoten sollen untereinander eine Art **Telefonbuch** austauschen. Ob zentral
 
 ## Verzeichnis („Telefonbuch") zwischen Knoten
 
-**Offen.** Drei Wege, mit den Kosten, die ich belegen kann (aus dem Plan, nicht aus einem Versuch):
+**Seit [ADR 0013](0013-keine-foederation.md) (2026-12-06): kein Austausch zwischen Knoten, nur ein Weg, Server zu
+entdecken und auszuwählen.** Es gibt keine gemeinsamen Räume, also auch kein „Telefonbuch zwischen Knoten" im
+ursprünglichen Sinn (Knoten, die sich gegenseitig vertrauen und Räume teilen). Übrig bleibt die Frage, wie ein
+Nutzer einen Server **findet**, bevor er sich dort anmeldet.
 
-| Weg | Wie es geht | Vorteil | Preis |
-|---|---|---|---|
-| **A: dezentral nach Namen** (Plan O14) | Wer einen Servernamen kennt, fragt `/.well-known/shipit/server` | kein Verzeichnis, nichts zu betreiben | man findet nur, was man schon kennt |
-| **B: Austausch unter Bekannten** | Jeder Knoten führt eine Liste befreundeter Knoten und gibt sie an Freunde weiter; jeder Eintrag ist **vom Knoten selbst signiert** | dezentral, wächst von selbst | Einstieg für Fremde nötig; falsche oder veraltete Einträge verbreiten sich; Datenschutz (wer kennt wen) |
-| **C: zentrales Verzeichnis** | ein Dienst, bei dem sich Knoten eintragen | leicht zu finden | ein Sonderserver, ein Ausfallpunkt, widerspricht der bisherigen Vorgabe (O14), wer betreibt ihn? |
+**Variante noch nicht entschieden.** Vorschlag im Plan (Abschnitt 3.8), angelehnt an eMule:
 
-**Vorschlag: nicht jetzt entscheiden und nicht bauen.** Jede Variante braucht ein **signiertes Selbstzeugnis** jedes Knotens: Name, Adresse, öffentlicher Schlüssel, Version, was er anbietet. Der Server liefert Name, Adresse und Schlüssel schon (`/.well-known/shipit/server`), **ungesichert**: Das Dokument selbst ist nicht signiert. Das Selbstzeugnis ist die einzige Vorarbeit, die in **allen drei** Varianten gebraucht wird.
+- Jeder Server veröffentlicht freiwillig ein **signiertes Selbstzeugnis**: Name, Adresse, Beschreibung,
+  Beitrittsart, Version, öffentlicher Schlüssel. Nie Nutzer- oder Raumlisten. Voreinstellung: nicht veröffentlicht.
+  Der Server liefert Name, Adresse und Schlüssel schon (`/.well-known/shipit/server`), **ungesichert**; die
+  Signatur des Dokuments ist die einzige Vorarbeit.
+- **Serverlisten** sind einfache Dateien unter einer Adresse, die jeder hosten kann (wie `server.met` bei eMule).
+  Der Client kann **mehrere Listen abonnieren**. Es gibt **keine** Liste im Programm (Adressregel).
+- Optional, später: Server geben beim Verbinden bekannte Server weiter (wie eMule). Ein verteiltes Netz wie Kad
+  (DHT) gilt als unnötig groß für diesen Zweck.
 
-**Datenschutz als Vorbedingung jeder Variante:** Ein Knoten entscheidet selbst, **ob** er im Verzeichnis steht (Voreinstellung: nein) und **was** über ihn bekannt wird (nie Nutzerlisten, nie Räume, höchstens Name, Adresse, Schlüssel, Beschreibung). Das ist eine Setzung von mir, keine Entscheidung des Auftraggebers.
+Damit entfällt die frühere Variante „B: Austausch unter Bekannten" (Knoten tauschen direkt Listen befreundeter
+Knoten) als eigener Weg; sie geht in der Serverlisten-Idee auf, nur über Dateien statt direktem Peer-Austausch. Ein
+zentrales Verzeichnis (frühere Variante „C") bleibt möglich, ist aber nur eine von mehreren Listen, keine
+eingebaute.
+
+**Datenschutz als Vorbedingung:** Ein Server entscheidet selbst, **ob** er sich veröffentlicht (Voreinstellung:
+nein) und **was** über ihn bekannt wird (nie Nutzerlisten, nie Räume, höchstens Name, Adresse, Schlüssel,
+Beschreibung).
 
 ## Zielgruppe
 
@@ -106,14 +119,18 @@ README, Handbuch und Plan nennen „Coding-Communities". Die neue Ausrichtung (m
 2. Installer (ADR 0011; zwei Fragen offen).
 3. Agenten-Zugang: Kontoart, Schlüssel, Rechte, Ratenbegrenzung, API (vorgezogen aus M4).
 4. MCP (nach Lesen der Spezifikation).
-5. Mehrere Serverkonten (M7), dann Verzeichnis und Föderation (M8).
+5. Mehrere Serverkonten (M7, inklusive gemeinsamer Posteingang), dann Serververzeichnis (M8).
 
 Ratenbegrenzung und Schlüsselverwaltung sind **Voraussetzung** für Schritt 3, nicht nachträglich: Ein Agent kann in einer Minute tausende Nachrichten schreiben.
 
 ## Offen (für den Auftraggeber)
 
-1. **Plan nachführen?** Soll ich den Plan um Agenten, MCP und Verzeichnis ergänzen (neue Abschnitte, Roadmap) und die Zielgruppe anpassen? Das ändert den Anfangsplan und braucht dein Ja.
+1. ~~Plan nachführen?~~ **Erledigt** (2026-12-06): Föderation/Verzeichnis ist entschieden und im Plan nachgeführt
+   (ADR 0013). Agenten, MCP und die Erweiterungsmodule ([ADR 0014](0014-erweiterungsmodule.md)) folgen in eigenen
+   Schritten.
 2. **Namensbereich:** Ist „kein Benutzername enthält `_von_`" in Ordnung? Alternative: Agenten bekommen eine eigene Kennung (`@anna_von_bob` mit Sonderzeichen, das Menschen nicht haben dürfen, etwa `+`), das aber das Kennungsformat ändert (`localRE`).
 3. **Anrufe durch Agenten:** erlaubt, verboten, später?
-4. **Telefonbuch:** vertagt auf M8, nur Selbstzeugnis vorbereiten?
+4. ~~Telefonbuch: vertagt auf M8, nur Selbstzeugnis vorbereiten?~~ **Teilweise entschieden** (2026-12-06, ADR 0013):
+   M8 ist ein reines Serververzeichnis ohne Server-zu-Server-Verkehr. Die genaue Variante (eMule-artige
+   Serverlisten, Vorschlag) ist noch offen.
 5. **MCP-Spezifikation:** Kannst du mir den aktuellen Text oder die Version geben? Ohne ihn baue ich MCP nicht.
