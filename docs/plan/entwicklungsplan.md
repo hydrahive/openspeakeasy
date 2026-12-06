@@ -1,7 +1,30 @@
 # Entwicklungsplan: eigener Community-Messenger für eine Coding-Community
 
 Arbeitstitel: **shipit-connect**. Der Name ist ein Platzhalter und stammt aus dem Projektnamen im Workspace, nicht aus einer Entscheidung.
-Stand: 2026-12-05. Das ist ein Planungsdokument ohne Implementierung.
+Stand: 2026-12-06. Das ist ein Planungsdokument ohne Implementierung.
+
+## Änderungsnotiz 2026-12-06
+
+Entscheidung des Auftraggebers (Freigabe 2026-12-06, 14:58): **Keine Föderation.** Server reden nicht miteinander,
+es gibt keine gemeinsamen Räume und keine Sprache über Servergrenzen. Der Client verbindet sich weiterhin mit
+mehreren Servern, mit je einem eigenen Konto (M7 bleibt). Daraus folgt:
+
+- **M8** heißt jetzt **Serververzeichnis (Telefonbuch)**. Die Art des Verzeichnisses ist **noch offen**; ein
+  Vorschlag nach eMule-Vorbild (Selbstzeugnis, abonnierbare Serverlisten) steht in Abschnitt 3.8 und 7.2, als
+  **[VORSCHLAG]** gekennzeichnet.
+- **M9** heißt jetzt **„eigene Daten exportieren" und „Sicherung/Wiederherstellung des eigenen Servers"**
+  (Sicherung gibt es schon, siehe T13) statt „Kontoumzug, Ausfallsicherung".
+- **Direktnachrichten** bleiben auf einem Server zwischen zwei Konten dieses Servers. Neu: Der Client zeigt einen
+  **gemeinsamen Posteingang** mit Direktnachrichten, Zählern und Erwähnungen aller Server, auf denen man ein Konto
+  hat (Teil von M7). Der Servername bleibt dabei immer sichtbar (`@anna:a` ≠ `@anna:b`).
+- Der Test **E4** (Abgleich zweier Server) entfällt ersatzlos, weil es keinen Server-zu-Server-Abgleich mehr gibt.
+- Neuer Abschnitt **„Erweiterungsmodule"** (Abschnitt 3.9): Communitys bauen eigene Erweiterungen ohne Änderung am
+  Core. Eingeordnet nach M4 (Webhooks, Agenten-API), Größe **offen**.
+- Die Idee „virtuelle Welt" ist **nicht** Teil dieses Plans; der Auftraggeber sammelt dafür noch Material.
+
+Grundlage: `_work/plan-entwurf/foederation-entfaellt.md` und die Entscheidungen vom 2026-12-06, 14:38/14:52/14:58.
+Betroffen sind laut Stellenliste rund 25 Stellen in diesem Dokument sowie die ADRs 0003, 0004, 0005, 0012 (neu:
+0013, 0014) und zwei Handbuchstellen (Kennungen, Adressregel).
 
 ## 0. Kennzeichnung und Belegqualität
 
@@ -79,8 +102,8 @@ Begründung für LiveKit schon in Version 1:
 
 **Wichtigste Vorschläge, die dieses Dokument begründet:**
 
-1. **Eigenes Protokoll mit Matrix-Ideen statt Matrix selbst.** Einen Matrix-Server einzusetzen wäre der schnellste Weg zu Föderation und Verschlüsselung. Du willst aber die Technik verstehen und selbst entwickeln. Außerdem sind Synapse (AGPL oder kommerziell), Element Call und das Dart-SDK AGPL-lizenziert. Der Preis ist hoch: Synapse umfasst rund 257.000 Zeilen Python im Paket `synapse/synapse`, ohne das Testverzeichnis **[QUELLE: eigene Zählung]**. Deshalb gilt: Föderation klein halten (Abschnitte 5.5 und 5.6).
-2. **Pro Raum eine maßgebliche Instanz (Heimserver).** Das ist einfacher als das gleichberechtigte Verfahren von Matrix und genügt für Communities mit klaren Betreibern.
+1. **Eigenes Protokoll mit Matrix-Ideen statt Matrix selbst.** Einen Matrix-Server einzusetzen wäre der schnellste Weg zu Verschlüsselung und Server-übergreifendem Verkehr gewesen. Du willst aber die Technik verstehen und selbst entwickeln, und es gibt **keine Föderation** (ADR 0013): Server reden nicht miteinander. Außerdem sind Synapse (AGPL oder kommerziell), Element Call und das Dart-SDK AGPL-lizenziert. Der Preis ist hoch: Synapse umfasst rund 257.000 Zeilen Python im Paket `synapse/synapse`, ohne das Testverzeichnis **[QUELLE: eigene Zählung]**.
+2. **Ein Raum lebt auf genau einem Server.** Das ist einfacher als das gleichberechtigte Verfahren von Matrix und genügt für Communities mit klaren Betreibern; es gibt ohne Föderation ohnehin keinen zweiten Server, der einen Raum kennt.
 3. **Verschlüsselungsmodus pro Raum.** Support-Foren sind transportverschlüsselt und durchsuchbar. Direktnachrichten und private Räume sind Ende-zu-Ende-verschlüsselt (ab Meilenstein M2).
 4. **Fernsteuerung nie über den VPS.** Bild und Eingaben laufen zwischen den beiden Geräten (Direktverbindung oder TURN), nicht über den Medienserver.
 5. **Der gemeinsame Editor funktioniert ohne Desktopfreigabe.** Er ist eine eigene Funktion auf Basis von Yjs.
@@ -110,8 +133,8 @@ Begründung für LiveKit schon in Version 1:
 | **M5** | Gemeinsamer Editor (Yjs) mit Cursorn | Web |
 | **M6** | Desktop-Client (Electron) und Fernhilfe-Helfer | Windows, Linux, macOS |
 | **M7** | Mehrere Serverkonten in einem Client | Web und Desktop |
-| **M8** | Föderation: gemeinsame Räume über Servergrenzen | Server |
-| **M9** | Kontoumzug, Ausfallsicherung, mobile Clients | alle |
+| **M8** | Serververzeichnis (Telefonbuch): Server entdecken und auswählen | Server |
+| **M9** | Eigene Daten exportieren, Sicherung/Wiederherstellung des eigenen Servers, mobile Clients | alle |
 
 Der Stand bedeutet: **K** = Kernziel (aus deinem Auftrag), **A** = Vorschlag für den Ausbau, **O** = offene Entscheidung.
 
@@ -233,23 +256,69 @@ Folgen:
 - Mobilgeräte können in Version 1 weder Bildschirm teilen noch ferngesteuert werden. Sie bleiben Zuschauer.
 - Der Helfer-Entwurf: ein kleines Programm (Rust oder Go), das mit dem Desktop-Client über eine lokale Schnittstelle spricht. Die Alternative **[OFFEN]** ist die Anbindung eines bestehenden Remotedesktop-Dienstes (RustDesk, Abschnitt 4.8). Der Vergleich steht dort.
 
-### 3.8 Föderation (vier eigenständige Fähigkeiten)
+### 3.8 Mehrere Server und Serververzeichnis **[ENTSCHIEDEN: keine Föderation, ADR 0013]**
+
+Server reden nicht miteinander. Es gibt keine gemeinsamen Räume, keine Nachrichten und keine Sprache über
+Servergrenzen. Der Client verbindet sich mit mehreren Servern, auf jedem mit einem eigenen Konto.
 
 | Fähigkeit | Nutzen | Stand | Abhängigkeiten | Stufe | Abnahmetest |
 |---|---|---|---|---|---|
 | Mehrere Serverkonten im Client | Zwei Communities, ein Fenster | K | Pro Server ein Konto und eine Sitzung; Serverliste ist Nutzerdaten, kein Build-Inhalt (5.8) | M7 | Siehe 3.2. Server 1 fällt aus, Server 2 arbeitet weiter. |
-| Gemeinsame Räume über Servergrenzen | Zwei Communities arbeiten zusammen | K | Serveridentität, Serversignatur, Replikation (Abschnitt 5.5 und 5.6) | M8 | Siehe Abschnitt 7.2, Test E4. |
-| Kontoumzug | Server wechseln ohne Identitätsverlust | O | Portable Identität (Abschnitt 9, O7) | M9 | Konto zieht um. Alte Nachrichten bleiben dem neuen Konto zugeordnet. Das alte Konto verweist auf das neue. |
-| Ausfallsicherung | Weiterarbeiten bei Serverausfall | O | Replikation des Raums auf zweiten Server, Heimserver-Wechsel | M9 | Heimserver geht offline. Der Raum bleibt auf dem zweiten Server les- und beschreibbar. Nach Rückkehr gleichen sich beide ab. |
+| Gemeinsamer Posteingang für Direktnachrichten | Alle DMs, Zähler und Erwähnungen aller eigenen Konten an einer Stelle sehen | K | Mehrere Serverkonten (M7); Servername bleibt je Eintrag sichtbar, da `@anna:a` ≠ `@anna:b` | M7 | Konten auf Server A und B, je eine ungelesene DM. Der Posteingang zeigt beide mit Servername und Gesamtzähler. |
+| Serververzeichnis (Telefonbuch) | Server zum Beitreten finden und auswählen, wie bei Discord „Server entdecken" | K, Variante **[OFFEN]** | Signiertes Selbstzeugnis je Server, abonnierbare Serverlisten (siehe Vorschlag unten) | M8 | Siehe Abschnitt 7.2, neues Abnahmekriterium für M8. |
+| Eigene Daten exportieren | Nutzer nimmt seine Daten mit | O | Exportformat (Abschnitt 9, O7) | M9 | Export enthält eigene Nachrichten, Konto- und Profildaten als Datei. Ein neuer Server übernimmt nichts automatisch. |
+| Sicherung und Wiederherstellung des eigenen Servers | Weiterarbeiten nach einem Ausfall des eigenen Servers | K, schon gebaut | siehe T13 | M9 (Betrieb) | Siehe T13: Sicherung einspielen, Server läuft mit alten Daten weiter. |
 
-Zwei Beispiel-Communitys (**Alpha**: `alpha.example`, **Beta**: `beta.example`):
+**Was das bedeutet (Beispiel zweier Communitys, Alpha: `alpha.example`, Beta: `beta.example`):**
 
 | Fähigkeit | Identität | Daten | Rechte |
 |---|---|---|---|
 | Mehrere Serverkonten | Je Server ein eigenes Konto. Es gibt **keine** Verbindung zwischen ihnen. | Jeder Server hält nur seine Daten. Der Client hält mehrere Sitzungen. | Rechte gelten nur auf dem jeweiligen Server. |
-| Gemeinsamer Raum | Mitglieder werden mit Konto und Heimserver benannt (`@anna:alpha.example`). Server beweisen sich gegenseitig per Signatur. | Der Raum liegt beim Heimserver Alpha und wird als Kopie an Beta verteilt. | Alpha ist maßgeblich für Mitgliedschaft und Rollen. Beta darf nur seine eigenen Konten einladen und deren Nachrichten einliefern. |
-| Kontoumzug | Eine portable Identität, unabhängig von der Serveradresse (Abschnitt 9, O7). | Nachrichten behalten die alte Absenderkennung, die beglaubigt auf die neue verweist. | Rollen auf dem neuen Server müssen neu vergeben werden. Sie wandern **nicht** automatisch. |
-| Ausfallsicherung | Zweiter Server kennt den öffentlichen Schlüssel des Heimservers. | Mindestens ein weiterer Server hat eine vollständige Raumkopie. | Heimserver-Wechsel braucht die Zustimmung der Raumadmins, nicht nur eines Servers. |
+| Gemeinsamer Posteingang | Zeigt Konten `@anna:alpha.example` und `@anna:beta.example` nebeneinander, Servername immer sichtbar. | Reine Client-Ansicht; jeder Server liefert nur seine eigenen DMs, es findet kein Datenaustausch zwischen Alpha und Beta statt. | Keine neuen Rechte; jede DM bleibt unter den Regeln ihres Servers. |
+| Direktnachricht | Nur zwischen zwei Konten **desselben** Servers. Eine Direktnachricht an ein Konto, das nur auf dem anderen Server existiert, gibt es **nicht** (das wäre Föderation). | — | — |
+| Eigene Daten exportieren | Eine portable Mitnahme der eigenen Daten (Abschnitt 9, O7), keine Serveridentität. | Export ist eine Datei, kein Datenaustausch zwischen Servern. | Rollen auf einem neuen Server müssen neu vergeben werden, sie wandern nicht automatisch. |
+
+## Vorschlag: M8 „Serververzeichnis" wie eMule **[VORSCHLAG, Variante noch nicht entschieden]**
+
+- **Selbstzeugnis:** Jeder Server kann freiwillig ein **signiertes** Kurzprofil veröffentlichen: Name, Adresse,
+  Beschreibung, Beitrittsart (nur Einladung / offen / auf Anfrage), Version, öffentlicher Schlüssel. **Nie**
+  Nutzer- oder Raumlisten. Voreinstellung: **nicht** veröffentlicht, der Betreiber schaltet es ein.
+- **Serverlisten statt eingebautem Verzeichnis:** Eine Serverliste ist eine einfache Datei unter einer Adresse,
+  die jeder hosten kann (wie `server.met` bei eMule). Der Client kann **mehrere Listen abonnieren**. Es gibt
+  **keine** Liste im Programm (Adressregel, 5.8): Der Nutzer trägt die Adresse einer Liste selbst ein.
+- **Optional, später:** Server geben beim Verbinden bekannte Server weiter (wie eMule beim Verbinden mit einem
+  Server). Ein verteiltes Netz wie Kad (DHT) gilt als unnötig groß für diesen Zweck.
+- **Abnahme (Vorschlag):** Server A veröffentlicht sein Profil, Server B nicht. Im Client erscheint nur A, mit
+  gültiger Signatur, sobald eine Liste mit A abonniert ist. A ändert seine Beschreibung → binnen 1 h in der
+  abonnierten Liste sichtbar. A schaltet ab → binnen 1 h aus der Liste verschwunden. Ein gefälschtes Profil
+  (falsche Signatur) wird abgewiesen. Beitritt zu A aus dem Verzeichnis führt zum normalen Einladungs- oder
+  Registrierungsweg von A; zwischen A und der Liste fließen keine Nutzerdaten.
+- **Größe:** klein bis mittel, genaue Schätzung erst nach Klärung der Variante.
+
+### 3.9 Erweiterungsmodule **[ENTSCHIEDEN: Weg A zuerst, Stufe 3 nie; Details siehe `_work/ideen/servermodule.md`]**
+
+Communitys bauen eigene Erweiterungen, die ohne Änderungen am Core auskommen. Zum Beispiel bauen Gaming-Communitys
+andere Module als Coder-Communitys, jeweils für den eigenen Server nachinstalliert.
+
+| Weg | Wie | Stand |
+|---|---|---|
+| **A: eigenes Programm** | Ein Modul ist ein eigenes Programm, das über API, Ereignisse und Webhooks mit `shipitd` spricht, wie ein Agent (ADR 0012). Rechte vergibt der Betreiber über `rights.Can` (N3). | **K, zuerst** |
+| B: WASM-Sandbox | Modul als `.wasm`, vom Server in einer Sandbox ausgeführt. | **A, später möglich** |
+| C: Go-Plugins im Prozess | Go-`plugin`-Paket. | **ungeeignet**: nur Linux, exakt gleiche Go-Version nötig, keine Abschottung, ein Absturz reißt den ganzen Server mit |
+
+**Oberfläche, ohne Clients zu patchen:**
+
+| Stufe | Wie | Stand |
+|---|---|---|
+| 1: Karten aus festen Bausteinen | Modul schickt eine Beschreibung (Text, Bild, Knopf, Liste, Fortschritt, Formularfeld), der Client kennt die Bausteine und zeichnet sie. | **K, zusammen mit Weg A** |
+| 2: eigene Ansicht im abgeschotteten Rahmen | Modul liefert eine eigene Webseite, der Client zeigt sie in einem iframe mit `sandbox` als Panel oder Kanal; Austausch nur über eine kleine Nachrichten-Schnittstelle. | **A, danach** |
+| 3: Code im Client | Modul liefert JavaScript, das im Client läuft. | **kommt nie**: kein Client wird je Modul gepatcht |
+
+Desktop und Mobil sind dieselbe Weboberfläche in einer Hülle (Abschnitt 7.1, Zeile 924): Was der Web-Client für
+Stufe 1 und 2 kann, können alle Clients ohne eigene Arbeit.
+
+**Einordnung in die Roadmap:** nach M4 (Webhooks, Agenten-API, ADR 0012), weil Erweiterungsmodule denselben Weg
+(API, Ereignisse, Rechtefunktion) wie Agenten nutzen. **Größe: offen.**
 ## 4. Referenzerkenntnisse
 
 **Vorgehen:** Gelesen wurde auf dem Stand des flachen Klons vom 2026-12-05 (Commit = Kopf des Standardzweigs, kein Release-Tag, wo nicht anders genannt). Alle Befunde sind in eigenen Worten formuliert. Es wurde kein Code übernommen. Die Spalte „Lizenz" nennt die Lizenzdatei im Repository.
