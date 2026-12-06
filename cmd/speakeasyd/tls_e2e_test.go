@@ -215,10 +215,27 @@ func fingerprintAus(log *bytes.Buffer) string {
 	return rest[:end]
 }
 
-func warteBisTLSReady(t *testing.T, dataDir string) {
+// warteBisTLSReady wartet, bis der Server auf port per https antwortet (geprüft gegen die eigene ca.crt).
+// Die Startzeile mit dem Fingerabdruck steht dann sicher im Protokoll: Sie wird vor dem Lauschen geschrieben.
+// Ein festes Warten nach dem Anlegen von ca.crt reichte auf der langsameren CI nicht (Lauf 47696202304).
+func warteBisTLSReady(t *testing.T, dataDir, port string) {
 	t.Helper()
-	caCertPEM(t, dataDir)
-	time.Sleep(100 * time.Millisecond)
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caCertPEM(t, dataDir)) {
+		t.Fatal("ca.crt nicht ins CertPool übernommen")
+	}
+	c := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+	var letzter error
+	for i := 0; i < 300; i++ {
+		resp, err := c.Get("https://127.0.0.1:" + port + "/healthz")
+		if err == nil {
+			resp.Body.Close()
+			return
+		}
+		letzter = err
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("https auf Port %s nicht bereit: %v", port, letzter)
 }
 
 // TLS-Test: Zweiter Start mit demselben Datenverzeichnis nutzt dieselbe Stelle (Fingerabdruck im Protokoll
@@ -234,7 +251,7 @@ func TestTLSSelf_ZweiterStartNutztDieselbeStelle(t *testing.T) {
 		"SPEAKEASY_SERVER_NAME="+name, "SPEAKEASY_DATA_DIR="+dir, "SPEAKEASY_DATABASE_URL="+dbURL,
 		"SPEAKEASY_LISTEN=127.0.0.1:"+port1, "SPEAKEASY_MEDIA_PORT="+freierMedienPort(t), "SPEAKEASY_TLS=self",
 	))
-	warteBisTLSReady(t, dir)
+	warteBisTLSReady(t, dir, port1)
 	// Erst den Prozess beenden und sein Ende abwarten (cmd.Wait schließt den Schreiber des Puffers ab),
 	// dann den Puffer lesen: Solange der Prozess noch läuft, schreibt eine Hintergrund-Goroutine (siehe
 	// starte() in e2e_test.go, io.Copy von Stderr) weiter in denselben Puffer - gleichzeitiges Lesen wäre
@@ -248,7 +265,7 @@ func TestTLSSelf_ZweiterStartNutztDieselbeStelle(t *testing.T) {
 		"SPEAKEASY_SERVER_NAME="+name, "SPEAKEASY_DATA_DIR="+dir, "SPEAKEASY_DATABASE_URL="+dbURL,
 		"SPEAKEASY_LISTEN=127.0.0.1:"+port2, "SPEAKEASY_MEDIA_PORT="+freierMedienPort(t), "SPEAKEASY_TLS=self",
 	))
-	warteBisTLSReady(t, dir)
+	warteBisTLSReady(t, dir, port2)
 	_ = cmd2.Process.Kill()
 	_ = cmd2.Wait()
 	fp2 := fingerprintAus(log2)
@@ -274,7 +291,7 @@ func TestTLSSelfNegativ_AnderesDatenverzeichnisAndereStelle(t *testing.T) {
 		"SPEAKEASY_SERVER_NAME="+name, "SPEAKEASY_DATA_DIR="+dirA, "SPEAKEASY_DATABASE_URL="+dbURL,
 		"SPEAKEASY_LISTEN=127.0.0.1:"+portA, "SPEAKEASY_MEDIA_PORT="+freierMedienPort(t), "SPEAKEASY_TLS=self",
 	))
-	warteBisTLSReady(t, dirA)
+	warteBisTLSReady(t, dirA, portA)
 	_ = cmdA.Process.Kill()
 	_ = cmdA.Wait()
 	fpA := fingerprintAus(logA)
@@ -285,7 +302,7 @@ func TestTLSSelfNegativ_AnderesDatenverzeichnisAndereStelle(t *testing.T) {
 		"SPEAKEASY_SERVER_NAME="+name, "SPEAKEASY_DATA_DIR="+dirB, "SPEAKEASY_DATABASE_URL="+dbtest.NewSchema(t),
 		"SPEAKEASY_LISTEN=127.0.0.1:"+portB, "SPEAKEASY_MEDIA_PORT="+freierMedienPort(t), "SPEAKEASY_TLS=self",
 	))
-	warteBisTLSReady(t, dirB)
+	warteBisTLSReady(t, dirB, portB)
 	_ = cmdB.Process.Kill()
 	_ = cmdB.Wait()
 	fpB := fingerprintAus(logB)
