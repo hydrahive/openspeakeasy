@@ -365,7 +365,7 @@ Unsicher: Die Lizenz der Bibliothek `@matrix-org/matrix-sdk-crypto-wasm` (Versio
 
 - Matrix löst das Problem „kein Server ist maßgeblich" durch einen Graphen von Ereignissen mit Vorgängerverweisen und ein deterministisches Verfahren für Zustandskonflikte. Das ist stark, aber teuer: Synapse umfasst rund 257.000 Zeilen Python (eigene Zählung im Paket `synapse/synapse`, ohne Testverzeichnis).
 - Fehlermodi, die wir kennen müssen: Lücken in der Vorgängerkette, verschiedene Zustände nach Netztrennung, Warteschlangenstau bei langsamen Gegenstellen, Teilzustand mit unvollständiger Mitgliederliste.
-- **Standard gegen Aufwand [VORSCHLAG]:** Wir übernehmen die Idee (Ereignisse mit eindeutiger Kennung, signiert vom Heimserver, Vorgängerverweis, Nachholen über Position), aber **nicht** den gleichberechtigten Mehrheitsmechanismus. Pro Raum gibt es einen maßgeblichen Heimserver (Abschnitt 5.5). Das spart die Zustandsauflösung, schränkt aber die Ausfallsicherheit ein.
+- **Standard gegen Aufwand [VORSCHLAG]:** Wir übernehmen die Idee (Ereignisse mit eindeutiger Kennung, signiert vom Server, Vorgängerverweis, Nachholen über Position), aber **nicht** den gleichberechtigten Mehrheitsmechanismus. Pro Raum gibt es genau einen Server (Abschnitt 5.5). Das spart die Zustandsauflösung; eine Ausfallsicherheit über Servergrenzen gibt es ohne Föderation nicht, nur Sicherung/Wiederherstellung des eigenen Servers (siehe Änderungsnotiz, T13).
 - Synapse enthält `handlers/matrixrtc_livekit.py` (AGPL, Dateikopf 2026): Dort wird ein LiveKit-Token ausgestellt und über den Heimserver weitergereicht, auch für entfernte Server. Das bestätigt unser Muster „App-Server autorisiert, LiveKit leitet weiter" (4.6).
 
 ### 4.3 Matrix JS SDK und Dart SDK (Client-Sicht)
@@ -574,7 +574,7 @@ Unsicher: Die Lizenz der Bibliothek `@matrix-org/matrix-sdk-crypto-wasm` (Versio
 
 | Befund | Entscheidung |
 |---|---|
-| Matrix-Server sind AGPL/kommerziell, rund 257.000 Zeilen | Kein Synapse. Eigenes Protokoll mit Heimserver pro Raum. |
+| Matrix-Server sind AGPL/kommerziell, rund 257.000 Zeilen | Kein Synapse. Eigenes Protokoll, jeder Raum lebt auf genau einem Server, keine Föderation (ADR 0013). |
 | Rechte-Maske plus Overrides (Mumble, Stoat) | Eigenes Modell, Server liefert dem Client fertige Antwort. |
 | LiveKit-Token trennt „darf rein" von Inhalten | LiveKit einsetzen, Token vom App-Server. |
 | Browser kann keine fremden Eingaben senden | Fernsteuerung nur über Helfer (M6). |
@@ -684,70 +684,49 @@ Preis: Auch 1:1-Verkehr belastet den VPS (Rechnung in 5.3: bei Audio vernachläs
 |---|---|---|
 | Caddy | ja | – |
 | App-Server (Konten, Chat, Rechte, Signalisierung) | ja | – |
-| PostgreSQL | ja | Replikation M9 |
+| PostgreSQL | ja | Datenbank-Sicherung/-Replikation für den eigenen Server M9 (optional, keine Server-zu-Server-Replikation) |
 | Blob-Store auf Platte | ja (Anhänge, Größenlimit) | S3-kompatibel M5 |
 | LiveKit mit TURN | ja (nur Audio, 1:1) | Video M3, Freigabe M4 |
 | Ende-zu-Ende-Schicht | **nein** (Server liest Klartext) | M2 |
 | Yjs-Server | nein | M5 |
-| Föderationsschnittstelle | nein, aber **Kennungen vorbereitet** (5.7) | M8 |
+| Serververzeichnis | nein, aber **Kennungen vorbereitet** (5.7) | M8 |
 | Web Push | nein (Klingeln nur bei geöffnetem Tab) | M3 |
 
 **Wichtig für die Ehrlichkeit gegenüber Nutzern:** In M1 gibt es **keine** Ende-zu-Ende-Verschlüsselung. Chat ist nur auf dem Transportweg geschützt (TLS), Medien nur bis zur SFU. Das muss in der Oberfläche sichtbar stehen („nicht Ende-zu-Ende verschlüsselt"). Die Anwendung darf in M1 nicht als „Ende-zu-Ende" beworben werden.
 
 ### 5.5 Welche „Stände" dürfen wandern?
 
-**Grundregel [VORSCHLAG]:** Jeder Raum hat einen **Heimserver** (der Server, auf dem er angelegt wurde). Er ist **maßgeblich** für Mitgliedschaft, Rollen und die Reihenfolge der Ereignisse. Andere Server halten **Kopien** und liefern Ereignisse ihrer eigenen Nutzer beim Heimserver ab.
+**Grundregel [ENTSCHIEDEN, ADR 0013]:** Jeder Raum lebt auf genau **einem** Server. Der Server ist **maßgeblich**
+für Mitgliedschaft, Rollen und die Reihenfolge der Ereignisse; es gibt keinen zweiten Server, der eine Kopie hält
+oder Ereignisse einliefert.
 
-Jedes Ereignis hat eine Kennung `event_id = Hash(Inhalt ohne Signatur)` (**inhaltsbezogen**). Der Heimserver vergibt eine **fortlaufende Raumposition** `seq` (1, 2, 3, …) und signiert. Der Hash als Kennung macht doppelte Zustellung unschädlich: Dieselbe Kennung wird nur einmal gespeichert.
+Jedes Ereignis hat eine Kennung `event_id = Hash(Inhalt ohne Signatur)` (**inhaltsbezogen**). Der Server vergibt
+eine **fortlaufende Raumposition** `seq` (1, 2, 3, …) und signiert. Das macht eine lückenlose Fortsetzung im
+Client möglich und Nachträgliches sichtbar; diese Mechanik ist schon gebaut (ADR 0003/0004) und bleibt auch ohne
+Föderation sinnvoll.
 
-| Datentyp | Wer darf schreiben | Was repliziert | Konfliktregel | Besonderheit |
-|---|---|---|---|---|
-| **Nachricht** | Mitglied, dessen Heimserver den Beitrag liefert; Heimserver prüft Recht | ja, vollständig | Reihenfolge = `seq` des Heimservers. Gleichzeitige Nachrichten bekommen vom Heimserver eine feste Reihenfolge. Es gibt keine Konflikte. | Bearbeitung ist ein neues Ereignis „ersetzt Nachricht X", letzte `seq` gilt. |
-| **Mitgliedschaft** | Heimserver (Einladung, Beitritt, Austritt, Entfernung); Remote-Server schlägt nur seine Nutzer vor | ja | Heimserver entscheidet. Remote-Server übernimmt ausschließlich. | Eine Einladung ohne Antwort verfällt nach 7 Tagen. |
-| **Rollen und Rechte** | nur Heimserver, nur durch berechtigte Admins | ja (als Zustand) | Letzte `seq` gewinnt. Es gibt nur einen Schreiber, also keine Gabelung. | **Entzug wirkt ab `seq` des Entzugs**. Siehe „Rollenentzug bei Trennung" unten. |
-| **Löschereignis** | Verfasser oder Moderator | ja | Löschung gewinnt immer gegen Bearbeitung (monoton). | Ein Remote-Server **muss** den Inhalt entfernen, kann es aber nicht erzwingen (Grenze der Föderation). Ehrlich kommunizieren. |
-| **Flüchtige Anwesenheit** (online, tippt, im Sprachraum) | jeder Server für seine Nutzer | nur an Server mit gemeinsamen Räumen, **nie gespeichert** | Der jüngste Zeitstempel gilt. Ablauf nach 30 s ohne Erneuerung. | Verloren bei Neustart ist erlaubt. |
-| **Editoränderungen** | Teilnehmer der Sitzung, Recht „Schreiben" | **nicht** über Servergrenzen; Sitzung läuft auf **einem** Server (dem des Erstellers); Fremde verbinden sich mit einem Sitzungstoken | Yjs (4.7) fügt zusammen. Server prüft nur Berechtigung. | Dauerhafter Text als Momentaufnahme an den Thread angehängt; Cursor flüchtig. |
-| **Anruf-/Fernhilfe-Zustand** | Beteiligte Endgeräte | **nein** | – | Gilt nur lokal und während der Sitzung. |
-
-**Rollenentzug bei unterbrochener Verbindung (durchgedacht):**
-- *Fall:* Heimserver Alpha entzieht Beta-Nutzer `@bob:beta` die Rolle „Moderator". Beta ist gerade nicht erreichbar.
-- *Alpha:* Der Entzug gilt sofort in Alpha. Alpha **lehnt** ab diesem Moment Moderationsaktionen von Bob ab.
-- *Beta:* Weiß noch nichts. Bobs Client zeigt Moderationsknöpfe. Aktionen gehen als Vorschläge an Alpha, die Alpha bei Verbindung **ablehnt** mit „Berechtigung fehlt". Beta zeigt Bob dann einen Fehler.
-- **Regel:** Rechte werden **beim Heimserver zum Ankunftszeitpunkt** geprüft, nicht zum Schreibzeitpunkt. Das ist sicher (nie zu viel Recht), kann aber legitime Nachrichten verwerfen, die kurz vor dem Entzug geschrieben und erst danach eingeliefert wurden. Der Nutzer sieht „nicht zugestellt, Grund: Berechtigung".
-- Einfache Nachrichten von Mitgliedern, die **nicht** entfernt wurden, laufen nach Verbindungswiederkehr normal ein.
-- **Entfernte Mitglieder:** Alpha sendet den Entzug auch an Beta, sobald Beta erreichbar ist. Ab diesem Zeitpunkt liefert Beta keine Ereignisse dieses Raums mehr an Bob aus. **Bob behält, was er bereits hat** (nicht rückholbar, 6.2).
+| Datentyp | Wer darf schreiben | Konfliktregel | Besonderheit |
+|---|---|---|---|
+| **Nachricht** | Mitglied des Raums; der Server prüft das Recht | Reihenfolge = `seq` des Servers. Gleichzeitige Nachrichten bekommen eine feste Reihenfolge. Es gibt keine Konflikte. | Bearbeitung ist ein neues Ereignis „ersetzt Nachricht X", letzte `seq` gilt. |
+| **Mitgliedschaft** | Der Server (Einladung, Beitritt, Austritt, Entfernung) | Der Server entscheidet allein. | Eine Einladung ohne Antwort verfällt nach 7 Tagen. |
+| **Rollen und Rechte** | nur der Server, nur durch berechtigte Admins | Letzte `seq` gewinnt. Es gibt nur einen Schreiber, also keine Gabelung. | Entzug wirkt ab `seq` des Entzugs. |
+| **Löschereignis** | Verfasser oder Moderator | Löschung gewinnt immer gegen Bearbeitung (monoton). | Es gibt nur einen Server; eine Löschung dort gilt endgültig. |
+| **Flüchtige Anwesenheit** (online, tippt, im Sprachraum) | jeder Server für seine eigenen Nutzer | Der jüngste Zeitstempel gilt. Ablauf nach 30 s ohne Erneuerung. | Verloren bei Neustart ist erlaubt. Keine Weitergabe an andere Server. |
+| **Editoränderungen** | Teilnehmer der Sitzung, Recht „Schreiben" | Sitzung läuft auf dem einen Server des Raums. | Yjs (4.7) fügt zusammen. Server prüft nur Berechtigung. Dauerhafter Text als Momentaufnahme an den Thread angehängt; Cursor flüchtig. |
+| **Anruf-/Fernhilfe-Zustand** | Beteiligte Endgeräte | – | Gilt nur lokal und während der Sitzung. |
 
 **Doppelte Zustellung:**
-- Absender vergibt die Ereignis-Kennung (Hash). Wird dasselbe Ereignis zweimal geliefert (z. B. nach Zeitüberschreitung ohne Antwort), erkennt der Heimserver die Kennung und antwortet mit der bereits vergebenen `seq`, **ohne neu zu speichern**.
-- Der Client erzeugt zusätzlich pro Absendeversuch eine `txn_id`, damit die Oberfläche die eigene Nachricht nicht doppelt anzeigt.
-- Der Test E4 in Abschnitt 7.2 prüft das mit Absicht.
+- Der Client erzeugt pro Absendeversuch eine `txn_id`, damit die Oberfläche die eigene Nachricht nicht doppelt
+  anzeigt, falls eine Anfrage wiederholt werden muss. Das ist ein reines Client-Server-Thema, kein Abgleich
+  zwischen Servern.
 
 **Nach einem Serverausfall weiterarbeiten:**
-- **M1–M7** (ein Server): Ausfall heißt Stillstand. Der Client zeigt „Server nicht erreichbar", hält Entwürfe lokal, sendet nach Wiederkehr.
-- **M8** (Föderation, Heimserver fällt aus): Mitglieder anderer Server lesen den Verlauf aus ihrer Kopie. Schreiben wird **lokal in eine Warteschlange** gelegt und sichtbar als „wartet auf Heimserver" markiert. Nach Wiederkehr geht es in Reihenfolge der Warteschlange an den Heimserver.
-- **M9** (Ausfallsicherung): Der Raum nennt in seinem Zustand eine **Nachfolgerliste** (Server B als Ersatz). Die Raumadmins unterzeichnen die Übergabe. Dann übernimmt B als Heimserver, **ohne** dass A zustimmen muss. Das ist ein bewusster Schritt der Admins, keine automatische Wahl, damit keine zwei Heimserver gleichzeitig schreiben (Gabelung).
+- Ausfall heißt Stillstand. Der Client zeigt „Server nicht erreichbar", hält Entwürfe lokal, sendet nach
+  Wiederkehr. Ein Raum ist nur auf dem einen Server erreichbar, es gibt keinen Server, der ihn ersatzweise
+  weiterführt. Vorsorge ist Sache des Betreibers: Sicherung und Wiederherstellung des eigenen Servers (M9, T13).
 
-**Kontomigration:** Eigene Entscheidung (Abschnitt 9, O7). Voreinstellung: später, über Kennung `user_id` mit eigenem Schlüsselpaar des Nutzers, nicht über den Servernamen.
-
-### 5.6 Föderationsablauf in Kurzform [VORSCHLAG]
-
-**Beitritt zu einem Raum auf einem anderen Server** (angelehnt an die Matrix-Schritte „Entwurf holen, signieren, zurückschicken", 4.2, aber mit Heimserver als Autorität):
-
-1. Anna (`@anna:alpha`) erhält einen Einladungslink für einen Raum auf Beta. Ihr Server Alpha fragt Beta nach dem öffentlichen Schlüssel (Server-Identität über **TLS-Domäne plus Ed25519-Serverschlüssel**, **[WISSEN]**: etablierte Verfahren).
-2. Alpha sendet an Beta ein signiertes **Beitrittsgesuch** mit Einladungstoken.
-3. Beta prüft Einladung und Rechte, schreibt das Ereignis „Mitglied beigetreten" mit `seq`, signiert und antwortet mit **Raumzustand bei `seq`** (Mitglieder, Rollen) und der aktuellen Position.
-4. Alpha speichert den Zustand, holt die letzten N Nachrichten, und abonniert Ereignisse ab `seq`.
-
-**Wiederabgleich nach Unterbrechung:**
-1. Alpha merkt sich je Raum die letzte erhaltene `seq` (Fortsetzungsposition).
-2. Nach Wiederverbindung fragt Alpha: „Alles ab `seq = N+1`". Beta liefert in Seiten zu je 100 Ereignissen.
-3. Ereignisse, die Alpha in der Zwischenzeit selbst geschrieben und noch nicht bestätigt bekam, werden **erneut geliefert**. Beta erkennt die Kennungen und antwortet mit den vergebenen `seq`.
-4. Lücken sind **unmöglich**, weil `seq` lückenlos ist. Fehlt eine Zahl, fragt Alpha sie einzeln nach. Das ist der große Vorteil gegenüber Matrix (4.2) und die Folge davon, dass genau ein Server die Reihenfolge bestimmt.
-
-**Preis dieser Vereinfachung:**
-- Der Heimserver ist ein **einzelner Ausfallpunkt** pro Raum (gemildert durch M9).
-- Betreiber des Heimservers könnten Ereignisse **zurückhalten oder umordnen**. Gegenmaßnahme: Signatur des Absenders pro Ereignis (Geräteschlüssel, 6.2) und ein Hash-Anker über `seq` (jedes Ereignis enthält den Hash des vorherigen), damit nachträgliche Änderungen auffallen.
+**Eigene Daten exportieren:** Eigene Entscheidung (Abschnitt 9, O7). Der Nutzer nimmt seine Daten mit (Export),
+ein neuer Server übernimmt nichts automatisch; es gibt keine Identität, die über Servergrenzen „umzieht".
 
 ### 5.7 Nahtstellen, die früh feststehen müssen
 
@@ -755,7 +734,7 @@ Nur diese sechs Schnittstellen müssen vor M1 festgelegt werden. Alles andere da
 
 | Nr. | Nahtstelle | Festlegung |
 |---|---|---|
-| N1 | **Kennungen** | Benutzer `@name:domain`, Raum `!zufall:domain`, Gerät `device_id`, Ereignis `event_id = Hash`. Die Domain ist der **konfigurierte `server_name`** des Heimservers, nie ein eingebauter Wert (5.8). **Auch in M1 verwenden**, damit Föderation keine Umnummerierung braucht. |
+| N1 | **Kennungen** | Benutzer `@name:domain`, Raum `!zufall:domain`, Gerät `device_id`, Ereignis `event_id = Hash`. Die Domain ist der **konfigurierte `server_name`** des Servers, nie ein eingebauter Wert (5.8). **Auch in M1 verwenden**: Der Servername unterscheidet im Client gleichnamige Konten verschiedener Server (`@anna:a` ≠ `@anna:b`), auch ohne Föderation (ADR 0013). |
 | N2 | **Ereignis-Hülle** | Felder: `event_id`, `room_id`, `seq`, `sender`, `device_id`, `type`, `content`, `enc` (Klartext oder verschlüsselt), `ts`, `prev_hash`, `sig`. Typ und Inhalt sind **versioniert** (`type: "chat.message.v1"`). Der Server **interpretiert `content` nicht**, wenn `enc` gesetzt ist. Das macht M2 möglich. |
 | N3 | **Rechte-Schnittstelle** | Eine einzige Funktion `can(benutzer, aktion, ressource)` im Server. Aktionen wie `room.read`, `room.send`, `voice.connect`, `voice.speak`, `assist.view`. Alle anderen Komponenten (Medien, Editor, Webhook) fragen **dort**. Die Antwort wird dem Client fertig geliefert (4.4). |
 | N4 | **Echtzeit-Kanal** | Ein WebSocket mit Nachrichtentypen, Versionsnummer, **Fortsetzungsposition** (wie `since` im Matrix-Client, 4.3) und Bestätigungen. Die gleiche Schnittstelle für Browser, Desktop, Bots und später Föderation. |
@@ -767,8 +746,8 @@ Nur diese sechs Schnittstellen müssen vor M1 festgelegt werden. Alles andere da
 - Video, Freigabe, Gruppe (M3, M4) brauchen nur N5 und N6.
 - Editor (M5) braucht N5 mit anderer Fähigkeit.
 - Desktop-Client und Helfer (M6) benutzen N4 und N5 unverändert.
-- Mehrere Server (M7) brauchen N1 (Kennung enthält Server).
-- Föderation (M8) braucht N1, N2 (`seq`, `sig`) und N4.
+- Mehrere Server (M7) brauchen N1 (Kennung enthält Server), auch für den gemeinsamen Posteingang.
+- Serververzeichnis (M8) braucht nur N1 (Servername) für das Selbstzeugnis, keine Server-zu-Server-Schnittstelle.
 
 ### 5.8 Betreiberneutralität: keine festen Adressen oder Domains im Code **[ENTSCHIEDEN]**
 
@@ -784,7 +763,7 @@ Nur diese sechs Schnittstellen müssen vor M1 festgelegt werden. Alles andere da
 | **Web-Client** | Läuft immer von derselben Herkunft wie der Server und verwendet **relative** Adressen. Die Medienadresse (LiveKit), STUN/TURN und weitere Werte holt er beim Start vom Server (`GET /config`), nicht aus dem Build. Ein Build ist für alle Betreiber identisch. |
 | **Desktop- und mobile Clients** | Haben **keinen** Standardserver. Beim ersten Start gibt der Nutzer eine Serveradresse ein **oder** öffnet einen Einladungslink, der die Adresse enthält. Die Serverliste ist Nutzerdaten (lokal gespeichert), nicht Build-Inhalt. Das ist zugleich die Grundlage für „mehrere Serverkonten" (M7). |
 | **Einladungslinks** | Werden aus `public_base_url` erzeugt, nie aus einer eingebauten Adresse. |
-| **Föderation (M8)** | Fremde Server werden über ihren `server_name` gefunden: Der Name verweist per Abfrage auf Adresse und öffentlichen Serverschlüssel (Muster wie die Auflösung bei Matrix **[WISSEN]**, nicht in diesem Lauf geprüft). Es gibt **keine** eingebaute Serverliste und keinen bevorzugten Server. Wer mit wem verbunden ist, bestimmt der Betreiber zur Laufzeit. |
+| **Serververzeichnis (M8)** | Server werden über Serverlisten gefunden, die jeder hosten kann (wie `server.met` bei eMule, Abschnitt 3.8, **[VORSCHLAG]**). Es gibt **keine** eingebaute Serverliste und keinen bevorzugten Server oder ein bevorzugtes Verzeichnis im Code. Welche Liste(n) der Nutzer abonniert, bestimmt er selbst. |
 | **Medien (LiveKit, TURN)** | Schlüssel, Adressen und die öffentliche IP kommen aus der Konfiguration oder werden zur Laufzeit ermittelt (LiveKit kann seine öffentliche Adresse selbst ermitteln **[WISSEN]**, vor Verwendung prüfen). Kein Port- oder IP-Wert im Code. |
 | **Browser-Sicherheitswerte** | Erlaubte Herkünfte (CORS, WebSocket), Cookie-Domain und Content-Security-Policy werden aus `public_base_url` abgeleitet, nicht als Liste eingebaut. |
 | **Reverse-Proxy** | Die Caddy-Konfiguration verwendet Umgebungsvariablen oder eine erzeugte Datei. Kein Domainname im Repository. |
@@ -868,7 +847,7 @@ Der Modus ist ein **Raumattribut und ändert sich nicht rückwirkend**. Wer von 
   2. **Reproduzierbare Builds** und veröffentlichte Prüfsummen jeder Version; Desktop-Clients (M6) als signierte Programme, die den Code lokal mitbringen und **nicht** vom Server laden.
   3. Optional später: Browser-Erweiterung, die Hashes der Auslieferung prüft.
 - **Ehrliche Aussage in der Oberfläche und im Handbuch:** „Im Browser vertraust du dem Betreiber, dass er ehrlichen Code ausliefert. Für höchste Anforderung nutze den Desktop-Client."
-- Bei deinem **eigenen** VPS und deiner **eigenen** Community ist der Betreiber meist **du**. Die Annahme ist dann klein, aber bei föderierten Servern **anderer Betreiber** relevant: Dein Client lädt immer nur den Code **deines** Heimservers.
+- Bei deinem **eigenen** VPS und deiner **eigenen** Community ist der Betreiber meist **du**. Die Annahme ist dann klein. Bei einem Konto auf dem Server **eines anderen Betreibers** (M7, mehrere Serverkonten) ist sie relevant: Dein Client lädt für jedes Konto nur den Code **des jeweiligen** Servers.
 
 ### 6.3 Suche, Moderation, Bots und Aufzeichnung bei Ende-zu-Ende
 
@@ -910,7 +889,7 @@ Der Modus ist ein **Raumattribut und ändert sich nicht rückwirkend**. Wer von 
 - **Medien-Rechte werden in LiveKit-Token übersetzt** (`can_publish`, `can_subscribe`), genau wie in Stoat (4.5). Ändert sich ein Recht während des Anrufs, ruft der App-Server die Teilnehmerverwaltung von LiveKit auf und aktualisiert die Rechte sofort; das Token alleine genügt nicht, weil es für Minuten gültig bleibt.
 - **Testwerkzeug:** Seite „Was darf diese Person hier?" für Admins, mit Erklärung, welche Regel gewirkt hat. Rechtefehler sind die häufigste Fehlerquelle bei Rollenmodellen.
 
-**Föderiert:** Rechte aus einem fremden Server sind **nur Rollen im Heimserver des Raums** (5.5). Ein Beta-Admin ist in einem Alpha-Raum nur dann Admin, wenn Alpha ihn dazu gemacht hat. Rollen **wandern nicht** mit.
+Rollen gelten **nur auf dem Server, auf dem sie vergeben wurden** (5.5). Ein Konto, das auf mehreren Servern existiert (M7), hat auf jedem Server eigene, unabhängig vergebene Rollen. Rollen **wandern nicht** zwischen Servern; es gibt ja keine Verbindung zwischen ihnen.
 
 ### 6.5 Wie funktioniert eine private Fernhilfesitzung?
 
@@ -945,9 +924,9 @@ Der Modus ist ein **Raumattribut und ändert sich nicht rückwirkend**. Wer von 
 8. **Sichtbares Sitzungsende.** Beide Seiten sehen „Fernhilfe beendet: Grund, Dauer, welche Fähigkeiten genutzt wurden". In den **Thread** wird eine Systemnachricht geschrieben („Fernhilfe 14:02–14:19, Ansicht und Steuerung"), **ohne Inhalte**.
 9. **Jede neue Sitzung braucht eine neue Zustimmung.** Das Fähigkeits-Token ist einmalig (an `session_id` gebunden) und nach Ende ungültig. Es gibt **keine** „Vertrauenswürdige Helfer"-Liste in Version 1.
 
-**Rollen und Föderation:**
-- Rollen (auch Admin, Besitzer, Moderator, **auch aus fremden Servern**) geben **nur** das Recht zu *fragen*. Die Bestätigung ist immer lokal. Es gibt **keinen** Befehl auf dem Server, der eine Sitzung ohne den Dialog startet.
-- Der Helfer-Prozess **verwirft** Sitzungsanfragen, deren Token nicht vom *eigenen* Server des Gastgeber-Kontos signiert sind. Ein föderierter Server kann also keine Sitzung auf fremden Rechnern anstoßen.
+**Rollen und Fernhilfe:**
+- Rollen (auch Admin, Besitzer, Moderator) geben **nur** das Recht zu *fragen*. Die Bestätigung ist immer lokal. Es gibt **keinen** Befehl auf dem Server, der eine Sitzung ohne den Dialog startet.
+- Der Helfer-Prozess **verwirft** Sitzungsanfragen, deren Token nicht vom *eigenen* Server des Gastgeber-Kontos signiert sind.
 - **Begründung:** Wer Admin eines Servers ist, soll nicht automatisch auf den Rechnern der Mitglieder mitlesen können.
 
 **Gemeinsamer Codeeditor ohne Desktopzugriff:**
@@ -971,11 +950,18 @@ Jeder Meilenstein ist einzeln abnehmbar und lieferbar. Zeitangaben sind grobe Sc
 | M4 | Bildschirmfreigabe, Markierung, Thread→Sprachraum, „gelöst", Git-Verweise, Suche, Moderation, Bots, Webhooks | 8–10 Wochen | Support-Fluss Schritte 1–4 und 6–7 aus 3.5 |
 | M5 | Gemeinsamer Editor (Yjs) mit Cursorn, Momentaufnahmen | 4–6 Wochen | Test 3.5 „Editor" plus Zugriffstest ohne Recht |
 | M6 | Desktop-Client (Electron) und Fernhilfe-Helfer, globale Hotkeys | 10–14 Wochen | **E3** (unten) plus Wayland-/macOS-Rechtetests |
-| M7 | Mehrere Serverkonten im Client | 3–4 Wochen | Test 3.2 „mehrere Server" plus Ausfall eines Servers |
-| M8 | Föderation: gemeinsame Räume | 10–14 Wochen | **E4** (unten) |
-| M9 | Kontoumzug, Ausfallsicherung, Mobil (PWA, dann Capacitor) | 10–14 Wochen | Tests 3.8, Mobil-Anruftest |
+| M7 | Mehrere Serverkonten im Client, gemeinsamer Posteingang für Direktnachrichten | 3–4 Wochen | Test 3.2 „mehrere Server" plus Ausfall eines Servers, Posteingangstest (3.8) |
+| M8 | Serververzeichnis (Telefonbuch), Variante **[OFFEN]** | Schätzung offen, abhängig von der Variante | **Abnahme M8 (Vorschlag, unten)** |
+| M9 | Eigene Daten exportieren, Sicherung/Wiederherstellung des eigenen Servers, Mobil (PWA, dann Capacitor) | 6–10 Wochen (ohne Kontoumzug/Server-Ausfallsicherung, die entfallen) | Exporttest, T13 (Sicherung/Wiederherstellung), Mobil-Anruftest |
+| **Erweiterungsmodule** | Eigenes Programm je Modul (Weg A), Karten (Stufe 1), danach iframe-Panels (Stufe 2) | Größe **offen** | nach M4, siehe 3.9 |
 
-Reihenfolge begründet: M2 (Schlüssel) steht vor M3 (Medien), weil SFrame keine eigene Schlüsselverwaltung hat (4.11). M5 (Editor) steht vor M6 (Helfer), weil der Editor den größten Teil der Hilfefälle ohne Desktopzugriff löst. M7 steht vor M8, weil Mehrkonten-Client die Voraussetzung ist, um Föderation überhaupt von außen zu testen.
+Reihenfolge begründet: M2 (Schlüssel) steht vor M3 (Medien), weil SFrame keine eigene Schlüsselverwaltung hat (4.11). M5 (Editor) steht vor M6 (Helfer), weil der Editor den größten Teil der Hilfefälle ohne Desktopzugriff löst. M7 steht vor M8, weil der Mehrkonten-Client die Voraussetzung ist, um im Client überhaupt mehrere Server anzuzeigen und auszuwählen.
+
+**Abnahme M8 (Vorschlag, da Variante offen):** Server A veröffentlicht sein signiertes Selbstzeugnis, Server B
+nicht. Eine im Client abonnierte Serverliste zeigt A mit gültiger Signatur, B nicht. A ändert seine Beschreibung
+→ binnen 1 h in der Liste sichtbar. A schaltet die Veröffentlichung ab → binnen 1 h aus der Liste verschwunden.
+Ein gefälschtes Profil (falsche Signatur) wird abgewiesen. Beitritt aus dem Verzeichnis führt zum normalen
+Einladungs- oder Registrierungsweg von A, ohne dass Nutzerdaten zwischen A und der Liste fließen.
 
 ### 7.1 Reihenfolge der Clients **[VORSCHLAG]**
 
@@ -992,7 +978,7 @@ Alternative, falls die Zielgruppe überwiegend mobil ist **[OFFEN]**: Android vo
 
 Die Desktop-Clients sind **dieselbe Weboberfläche in einer Hülle** (Electron) plus nativer Zusatz (Hotkeys, Helfer, Schlüsselbund). Dadurch ist Aufwand **pro Plattform** klein, es bleiben Signierung, Aktualisierung und Test.
 
-### 7.2 Die vier Ende-zu-Ende-Prüfungen
+### 7.2 Die drei Ende-zu-Ende-Prüfungen
 
 #### E1 · Zwei Browser tauschen verschlüsselte Nachrichten aus (M2)
 
@@ -1036,31 +1022,15 @@ Die Desktop-Clients sind **dieselbe Weboberfläche in einer Hülle** (Electron) 
 6. Beide Seiten zeigen „Fernhilfe beendet: Grund lokal beendet". Im Thread steht die Systemnachricht.
 7. **Verbindungsverlust:** Steuerung wieder bestätigen, dann Netzwerk von H trennen. Steuerung endet innerhalb von 10 s, **ohne** dass die Verbindung zurückkommt; nach Wiederkehr ist die Sitzung **nicht** automatisch wieder aktiv (neue Zustimmung nötig).
 8. **Ablauf:** Dauer auf 2 Minuten gesetzt: Nach Ablauf endet alles ohne Eingriff.
-9. **Rolle verleiht nichts:** H ist Besitzer der Community und Admin. Test wiederholt ohne Klick auf G: **keine** Verbindung. Ein föderierter Admin von einem fremden Server: Anfrage wird vom Helfer verworfen (falsche Signatur).
+9. **Rolle verleiht nichts:** H ist Besitzer der Community und Admin. Test wiederholt ohne Klick auf G: **keine** Verbindung. Ein Token, das nicht vom eigenen Server des Gastgeber-Kontos signiert ist: Anfrage wird vom Helfer verworfen (falsche Signatur).
 10. **Neue Sitzung, neue Zustimmung:** Nach Schritt 6 kann H dieselbe Sitzungskennung nicht wiederverwenden.
 11. **Zwischenablage und Dateien** sind getrennt: Bei bestätigter Steuerung ohne Zwischenablage ändert Kopieren auf H nichts auf G.
 
 *Fertig, wenn:* alle Schritte auf Windows und Linux-X11 bestehen; macOS und Wayland dokumentiert bestanden **oder** Fernsteuerung dort dokumentiert nicht angeboten (3.7).
 
-#### E4 · Zwei Server gleichen nach Unterbrechung einen gemeinsamen Raum ab, ohne doppelte Nachrichten (M8)
-
-*Voraussetzung:* zwei unabhängige Serverinstanzen (Alpha = Heimserver, Beta) **aus demselben Build**, jede mit eigener Datenbank, eigener Konfiguration und eigenem `server_name` (reservierte Testnamen), im Test mit einem Werkzeug, das die Verbindung gezielt trennt (Firewall-Regel oder Proxy).
-
-1. Alpha erstellt Raum `!r`. Beta-Nutzer Bob tritt per Einladung bei (5.6). Beide sehen den Mitgliederzustand identisch.
-2. Alpha-Nutzerin Anna und Bob tauschen je 10 Nachrichten. Prüfung: Auf beiden Servern gleiche `event_id`-Menge, gleiche `seq`-Reihenfolge.
-3. **Trennung** zwischen Alpha und Beta. Anna schreibt 20 Nachrichten (nur Alpha). Bob schreibt 20 Nachrichten (wartet bei Beta, in der Oberfläche markiert „wartet auf Heimserver").
-4. Zusätzlich entzieht Alpha Bob während der Trennung die Rolle „Moderator" (Rollenentzug, 5.5).
-5. **Verbindung wiederherstellen.** Erwartung innerhalb von 60 s:
-   - Beta erhält Annas 20 Nachrichten in lückenloser `seq`-Folge.
-   - Alpha erhält Bobs 20 Nachrichten und vergibt `seq`.
-   - **Gesamtzahl Nachrichten auf beiden Servern = 60** (20 aus Schritt 2, je 20 von Anna und Bob aus Schritt 3). Auf beiden Servern müssen genau diese 60 Nachrichtenereignisse stehen. Rollenentzug (Schritt 4) und Löschung (Schritt 9) sind eigene Ereignisse und werden getrennt gezählt (je 1). Keine `event_id` kommt doppelt vor (Datenbankabfrage `GROUP BY event_id HAVING count>1` leer).
-6. **Doppelzustellung erzwingen:** Beta wird so konfiguriert, dass es jede Lieferung nach dem Senden **nicht** als bestätigt wertet und sie dreimal wiederholt. Ergebnis: weiterhin keine Doppelten; Alpha antwortet mit denselben `seq`.
-7. **Abbruch mitten in der Lieferung:** Beta wird während der Übertragung hart beendet und neu gestartet. Ergebnis wie Schritt 5.
-8. **Rollenentzug greift:** Bobs Moderationsaktion aus der Trennungszeit wird abgelehnt und Bob sieht „Berechtigung fehlt". Bobs einfache Nachrichten kommen an.
-9. **Löschung:** Anna löscht eine Nachricht während der Trennung. Nach Wiederverbindung ist sie bei Beta entfernt.
-10. **Manipulationsprüfung:** Ein Ereignis mit falscher Signatur oder verändertem `prev_hash` wird abgelehnt und protokolliert.
-
-*Fertig, wenn:* Die Schritte 1–10 als automatisierter Test mit zwei Serverprozessen laufen und fünfmal hintereinander ohne Abweichung bestehen.
+Der frühere Test E4 (Abgleich zweier Server nach Unterbrechung) **entfällt**: Es gibt keine Föderation und
+damit keinen Server-zu-Server-Abgleich mehr (ADR 0013). Das Abnahmekriterium für M8 steht stattdessen in
+Abschnitt 7.1 bei der Roadmap-Tabelle.
 
 ### 7.3 Frühe Wege zur Absicherung der Risiken
 
