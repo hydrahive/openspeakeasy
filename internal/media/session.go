@@ -157,7 +157,7 @@ func (sess *mediaSession) forEachOther(except string, f func(*participant)) {
 	sess.mu.Lock()
 	others := make([]*participant, 0, len(sess.participants))
 	for id, p := range sess.participants {
-		if id != except && p.pc != nil {
+		if id != except && p.pc() != nil {
 			others = append(others, p)
 		}
 	}
@@ -216,7 +216,7 @@ func (sess *mediaSession) joinMode(username string, rights capRights, replace bo
 		sess.release(p)
 		return nil, fmt.Errorf("PeerConnection: %w", err)
 	}
-	p.pc = pc
+	p.pcRef.Store(pc)
 	p.wire()
 	// Die Rückrufe (Angebot, Kandidaten, Ende) müssen stehen, BEVOR die schon laufenden Tracks der anderen
 	// weitergereicht werden: Das löst sofort eine Neuaushandlung aus. Ein Angebot ohne Empfänger ginge verloren,
@@ -250,8 +250,8 @@ func (sess *mediaSession) closeParticipant(p *participant) {
 	if p.closed.Swap(true) {
 		return
 	}
-	if p.pc != nil {
-		_ = p.pc.Close()
+	if p.pc() != nil {
+		_ = p.pc().Close()
 	}
 	if f, _ := p.onClosed.Load().(func()); f != nil {
 		f()
@@ -281,8 +281,8 @@ func (sess *mediaSession) leave(p *participant) {
 	}
 	sess.mu.Unlock()
 	p.closed.Store(true)
-	if p.pc != nil {
-		_ = p.pc.Close()
+	if p.pc() != nil {
+		_ = p.pc().Close()
 	}
 	if owned {
 		sess.sfu.closeSessionIfEmpty(sess)
@@ -299,9 +299,22 @@ func (sess *mediaSession) closeAll() {
 	sess.participants = map[string]*participant{}
 	sess.mu.Unlock()
 	for _, p := range all {
-		p.closed.Store(true)
-		if p.pc != nil {
-			_ = p.pc.Close()
+		// Wie closeParticipant: closed.Swap statt Store, und onClosed feuert mit (Prüfbericht N3/N4). Im
+		// üblichen Ablauf ist sess.participants hier schon leer (CloseSession hat jeden bekannten Teilnehmer
+		// vorher einzeln über Participant.Close geschlossen, das räumt sess.participants per leave() ab, noch
+		// bevor EndSession diese Schleife erreicht). Dieser Zweig trifft also gerade die Fälle, die SONST
+		// niemand meldet: einen Teilnehmer, dessen Server-Join noch mitten im Beitritt steckt (Auflegen im
+		// Fenster zwischen Hub-Beitritt und Eintrag in s.live) oder einen hub-internen Beitritt ohne
+		// Server-Hülle. Ohne diese Meldung bliebe genau der verwaiste s.live-Eintrag stehen, den der
+		// Prüfbericht beschreibt.
+		if p.closed.Swap(true) {
+			continue
+		}
+		if p.pc() != nil {
+			_ = p.pc().Close()
+		}
+		if f, _ := p.onClosed.Load().(func()); f != nil {
+			f()
 		}
 	}
 }
@@ -312,9 +325,15 @@ type participant struct {
 	username string
 	rights   capRights
 	session  *mediaSession
-	pc       *webrtc.PeerConnection
-	log      *slog.Logger
-	closed   atomic.Bool
+	// pcRef hält die PeerConnection. Sie entsteht erst NACH dem Eintragen des Platzhalters in
+	// sess.participants (Befund 1), und wird von mehreren Goroutinen gelesen, bevor der Bau fertig ist
+	// (forEachOther unter sess.mu, closeParticipant, leave — keine davon hält dieselbe Sperre wie der
+	// Schreiber). Ein einfaches Feld wäre ein Datenrennen (N1, Prüfbericht zu cffa67f); atomic.Pointer
+	// macht das Setzen (einmalig, in joinMode) und jedes Lesen rennenfrei, ohne eine weitere Sperre zu
+	// brauchen.
+	pcRef  atomic.Pointer[webrtc.PeerConnection]
+	log    *slog.Logger
+	closed atomic.Bool
 
 	mu           sync.Mutex
 	outTracks    map[*webrtc.TrackLocalStaticRTP]struct{} // alle lokalen Tracks (für andere Teilnehmer bestimmt), die diese PC sendet
@@ -334,6 +353,9 @@ type participant struct {
 // Username liefert die Kontonummer dieses Teilnehmers (aus dem Token, keine weitere Bedeutung für die mediaHub).
 func (p *participant) Username() string { return p.username }
 
+// pc liefert die PeerConnection rennenfrei (siehe pcRef). Vor dem Bau in joinMode ist sie nil.
+func (p *participant) pc() *webrtc.PeerConnection { return p.pcRef.Load() }
+
 // OnOffer registriert den Handler, der ein vom Server erzeugtes Angebot über die Signalisierung (WebSocket)
 // zum Client schickt (Server-initiierte Neuaushandlung, Aufgabenstellung B).
 func (p *participant) OnOffer(f func(webrtc.SessionDescription)) { p.onOffer.Store(f) }
@@ -350,7 +372,7 @@ func (p *participant) OnClosed(f func()) { p.onClosed.Store(f) }
 func (p *participant) OnRoute(f func(local, remote string)) { p.onRoute.Store(f) }
 
 func (p *participant) wire() {
-	p.pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+	p.pc().OnICECandidate(func(c *webrtc.ICECandidate) {
 		f, _ := p.onCandidate.Load().(func(*webrtc.ICECandidateInit))
 		if c == nil || f == nil {
 			return
@@ -358,11 +380,11 @@ func (p *participant) wire() {
 		init := c.ToJSON()
 		f(&init)
 	})
-	p.pc.OnICEConnectionStateChange(func(cs webrtc.ICEConnectionState) {
+	p.pc().OnICEConnectionStateChange(func(cs webrtc.ICEConnectionState) {
 		p.log.Info("ICE-Zustand", "zustand", cs.String())
 	})
-	p.pc.OnConnectionStateChange(func(cs webrtc.PeerConnectionState) {
-		p.log.Info("Verbindungszustand", "zustand", cs.String(), "ice", p.pc.ICEConnectionState().String(), "signaling", p.pc.SignalingState().String())
+	p.pc().OnConnectionStateChange(func(cs webrtc.PeerConnectionState) {
+		p.log.Info("Verbindungszustand", "zustand", cs.String(), "ice", p.pc().ICEConnectionState().String(), "signaling", p.pc().SignalingState().String())
 		if cs == webrtc.PeerConnectionStateFailed || cs == webrtc.PeerConnectionStateClosed {
 			if !p.closed.Swap(true) {
 				p.session.leave(p)
@@ -372,12 +394,12 @@ func (p *participant) wire() {
 			}
 		}
 	})
-	p.pc.OnICEGatheringStateChange(func(webrtc.ICEGatheringState) {})
-	if it := p.pc.SCTP(); it != nil {
+	p.pc().OnICEGatheringStateChange(func(webrtc.ICEGatheringState) {})
+	if it := p.pc().SCTP(); it != nil {
 		_ = it // keine Datenkanäle in M1; Platzhalter, damit spätere Erweiterungen hier ansetzen können
 	}
 	// Die gewählte Route wird am ICE-Transport gemeldet (Plan E2 Schritt 3).
-	sctp := p.pc.SCTP()
+	sctp := p.pc().SCTP()
 	if sctp != nil && sctp.Transport() != nil && sctp.Transport().ICETransport() != nil {
 		sctp.Transport().ICETransport().OnSelectedCandidatePairChange(func(pair *webrtc.ICECandidatePair) {
 			if pair == nil || pair.Local == nil || pair.Remote == nil {
@@ -391,8 +413,8 @@ func (p *participant) wire() {
 			}
 		})
 	}
-	p.pc.OnTrack(p.onRemoteTrack)
-	p.pc.OnNegotiationNeeded(p.renegotiate)
+	p.pc().OnTrack(p.onRemoteTrack)
+	p.pc().OnNegotiationNeeded(p.renegotiate)
 }
 
 // onRemoteTrack reicht einen eingehenden Track an alle anderen Teilnehmer der Sitzung weiter (mediaHub-Kern,
@@ -465,7 +487,7 @@ func (p *participant) addForwardedTrack(t *webrtc.TrackLocalStaticRTP) {
 	if !p.rights.Recv {
 		return
 	}
-	sender, err := p.pc.AddTrack(t)
+	sender, err := p.pc().AddTrack(t)
 	if err != nil {
 		p.log.Error("Track hinzufügen", "fehler", err)
 		return
@@ -483,9 +505,9 @@ func (p *participant) addForwardedTrack(t *webrtc.TrackLocalStaticRTP) {
 }
 
 func (p *participant) removeForwardedTrack(t *webrtc.TrackLocalStaticRTP) {
-	for _, sender := range p.pc.GetSenders() {
+	for _, sender := range p.pc().GetSenders() {
 		if tr, ok := sender.Track().(*webrtc.TrackLocalStaticRTP); ok && tr == t {
-			_ = p.pc.RemoveTrack(sender)
+			_ = p.pc().RemoveTrack(sender)
 			return
 		}
 	}
@@ -511,13 +533,13 @@ func (p *participant) sendOfferLocked() {
 	if p.closed.Load() {
 		return
 	}
-	offer, err := p.pc.CreateOffer(nil)
+	offer, err := p.pc().CreateOffer(nil)
 	if err != nil {
 		p.log.Error("Angebot erzeugen", "fehler", err)
 		p.finishNegotiation()
 		return
 	}
-	if err := p.pc.SetLocalDescription(offer); err != nil {
+	if err := p.pc().SetLocalDescription(offer); err != nil {
 		p.log.Error("lokale Beschreibung setzen", "fehler", err)
 		p.finishNegotiation()
 		return
@@ -563,14 +585,14 @@ func (p *participant) HandleOffer(offer webrtc.SessionDescription) (webrtc.Sessi
 }
 
 func (p *participant) handleOfferLocked(offer webrtc.SessionDescription) (webrtc.SessionDescription, error) {
-	if err := p.pc.SetRemoteDescription(offer); err != nil {
+	if err := p.pc().SetRemoteDescription(offer); err != nil {
 		return webrtc.SessionDescription{}, err
 	}
-	answer, err := p.pc.CreateAnswer(nil)
+	answer, err := p.pc().CreateAnswer(nil)
 	if err != nil {
 		return webrtc.SessionDescription{}, err
 	}
-	if err := p.pc.SetLocalDescription(answer); err != nil {
+	if err := p.pc().SetLocalDescription(answer); err != nil {
 		return webrtc.SessionDescription{}, err
 	}
 	return answer, nil
@@ -582,19 +604,36 @@ var ErrGlareServerWins = errors.New("Angebot-Kollision: der Server verhandelt be
 
 // HandleAnswer verarbeitet die Antwort des Clients auf ein vom Server geschicktes Angebot.
 func (p *participant) HandleAnswer(answer webrtc.SessionDescription) error {
-	if err := p.pc.SetRemoteDescription(answer); err != nil {
-		// Eine kaputte Antwort lässt die Verbindung im Zustand „have-local-offer“ stehen (Prüfbericht Befund 3). Pion
-		// kennt aus diesem Zustand kein lokales Zurückrollen (gemessen: InvalidModificationError), ein neues Angebot
-		// ist also nicht möglich, und die Aushandlung bliebe für immer als „läuft“ markiert: Alle Angebote des Clients
-		// würden als Kollision verworfen, der Server böte nie wieder an. Weiterlaufen mit halbem Zustand wäre
-		// schlimmer als ein sauberer Abbruch. Darum wird der Teilnehmer geschlossen und als beendet gemeldet; der
-		// Anruf-Verwalter behandelt das wie jeden Medienverlust (Frist, danach Ende), und der Client kann mit
-		// media_join neu beitreten.
-		p.log.Warn("kaputte Antwort des Clients: Verbindung wird beendet", "fehler", err)
-		p.session.leave(p)
-		if f, _ := p.onClosed.Load().(func()); f != nil {
-			f()
+	if err := p.pc().SetRemoteDescription(answer); err != nil {
+		// SetRemoteDescription liefert auch dann einen Fehler, wenn die Antwort inhaltlich in Ordnung ist, aber
+		// GAR NICHT zum aktuellen Zustand passt — z. B. eine doppelt geschickte oder verspätete Antwort, die schon
+		// einmal verarbeitet wurde (stable->SetRemote(answer) ist für Pion „falscher Zustand“, InvalidModificationError;
+		// Prüfbericht N2). Nur wenn die Verbindung DANACH wirklich in „have-local-offer“ feststeckt, ist die
+		// Aushandlung unrettbar: Ein offenes eigenes Angebot wartet auf eine Antwort, die nie brauchbar war, und
+		// Pion kennt aus diesem Zustand kein lokales Zurückrollen (gemessen: InvalidModificationError). Ein neues
+		// Angebot ist dann nicht möglich, die Aushandlung bliebe für immer als „läuft“ markiert: Alle Angebote des
+		// Clients würden als Kollision verworfen, der Server böte nie wieder an. Weiterlaufen mit halbem Zustand
+		// wäre schlimmer als ein sauberer Abbruch (Prüfbericht Befund 3) — deshalb wird NUR in diesem Fall der
+		// Teilnehmer geschlossen und als beendet gemeldet; der Anruf-Verwalter behandelt das wie jeden
+		// Medienverlust (Frist, danach Ende), und der Client kann mit media_join neu beitreten.
+		//
+		// Steckt die Verbindung dagegen NICHT in have-local-offer (z. B. weil sie wie bei der doppelten Antwort
+		// unverändert in stable blieb), hat ein vorheriger, gültiger Vorgang die Aushandlung längst sauber
+		// abgeschlossen: Der Fehler wird nur gemeldet, der Teilnehmer bleibt bestehen.
+		if p.pc().SignalingState() == webrtc.SignalingStateHaveLocalOffer {
+			p.log.Warn("kaputte Antwort des Clients: Aushandlung hängt fest, Verbindung wird beendet", "fehler", err)
+			// closed.Swap wie in wire() (Prüfbericht N4): Ein schon geschlossener oder verdrängter Teilnehmer
+			// (z. B. ein Verlierer von joinReplacing) darf onClosed nicht noch einmal auslösen, auch wenn er
+			// danach eine kaputte Antwort bekommt.
+			if !p.closed.Swap(true) {
+				p.session.leave(p)
+				if f, _ := p.onClosed.Load().(func()); f != nil {
+					f()
+				}
+			}
+			return err
 		}
+		p.log.Warn("Antwort des Clients passt nicht zum Zustand (vermutlich doppelt oder verspätet): Teilnehmer bleibt", "fehler", err, "zustand", p.pc().SignalingState().String())
 		return err
 	}
 	p.finishNegotiation()
@@ -603,7 +642,7 @@ func (p *participant) HandleAnswer(answer webrtc.SessionDescription) error {
 
 // HandleCandidate fügt einen vom Client gemeldeten Trickle-ICE-Kandidaten hinzu.
 func (p *participant) HandleCandidate(c webrtc.ICECandidateInit) error {
-	return p.pc.AddICECandidate(c)
+	return p.pc().AddICECandidate(c)
 }
 
 // ICERestart löst serverseitig einen ICE-Neustart aus und schickt ein neues Angebot (Aufgabenstellung B:
@@ -623,12 +662,12 @@ func (p *participant) ICERestart() error {
 	if p.closed.Load() {
 		return nil
 	}
-	offer, err := p.pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+	offer, err := p.pc().CreateOffer(&webrtc.OfferOptions{ICERestart: true})
 	if err != nil {
 		p.finishNegotiation()
 		return err
 	}
-	if err := p.pc.SetLocalDescription(offer); err != nil {
+	if err := p.pc().SetLocalDescription(offer); err != nil {
 		p.finishNegotiation()
 		return err
 	}

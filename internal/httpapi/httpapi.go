@@ -47,7 +47,17 @@ type Server struct {
 	callsEnv   *callsEnv
 	media      MediaServer // nil: Anrufe sind serverseitig vorhanden, media_join scheitert aber klar (kein Medienserver)
 	mediaParts *mediaParticipants
+
+	// wsSessionCheckEvery ist der kürzeste Abstand der Sitzungsprüfung bei Weckrufen (ws.go pump). Ein Feld an
+	// dieser Server-Instanz statt einer Paket-Variable (Prüfbericht N5, aus 89cdd5f): Verschiedene Tests liefen
+	// gleichzeitig mit verschiedenen *Server, aber EINER gemeinsamen globalen Variable — die pump-Goroutine
+	// eines älteren Tests las sie noch, während ein neuerer Test sie änderte (Datenrennen, von -race
+	// gemeldet). Jeder Server hat jetzt seinen eigenen Wert; das Verhalten je Verbindung ist unverändert.
+	wsSessionCheckEvery time.Duration
 }
+
+// defaultWSSessionCheckEvery ist der Standardwert außerhalb von Tests.
+const defaultWSSessionCheckEvery = time.Second
 
 // Deps sind die Abhängigkeiten des Servers.
 type Deps struct {
@@ -75,7 +85,7 @@ func NewServer(d Deps) *Server {
 	if now == nil {
 		now = time.Now
 	}
-	s := &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, log: l, ui: d.UI, presence: presence.New(presenceGrace), media: d.Media}
+	s := &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, log: l, ui: d.UI, presence: presence.New(presenceGrace), media: d.Media, wsSessionCheckEvery: defaultWSSessionCheckEvery}
 	s.callConns = newCallConns()
 	s.mediaParts = newMediaParticipants()
 	s.callsEnv = &callsEnv{log: l, conns: s.callConns, media: d.Media, now: now}

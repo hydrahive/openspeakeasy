@@ -99,6 +99,33 @@ func TestLateCloseOfReplacedParticipantKeepsTheNewOne(t *testing.T) {
 	}
 }
 
+// TestLateCloseOfReplacedParticipantKeepsTheNewOne oben wird grün, auch wenn die Behebung von Befund 2
+// zurückgenommen ist (leave nach Benutzername statt nach Zeiger): alt.Close() kehrt wegen des
+// closed.Swap-Schutzes auf *participant-Ebene schon VORHER zurück (alt wurde beim Verdrängen schon
+// geschlossen), ruft session.leave also gar nicht mehr auf — der Test prüft so nie den eigentlich
+// kritischen Pfad. Ein spätes OnConnectionStateChange eines schon verdrängten Teilnehmers ruft
+// sess.leave(p) aber direkt auf, ohne über Participant.Close() (und dessen Schutz) zu gehen (siehe
+// participant.wire(): das closed.Swap dort gehört zur WebRTC-PeerConnection, nicht zur Sitzung). Diese
+// Probe (nach der Vorlage des Prüfers, gp/head/probe_b2_test.go) tut genau das und bleibt die einzige, die
+// bei einer Rücknahme tatsächlich scheitert.
+func TestLateCloseOfReplacedParticipantLeaveByPointerKeepsTheNewOne(t *testing.T) {
+	e := newTestEngine(t)
+	hub := newMediaHub(e, nil)
+	alt, err := hub.Join("s", "u1", capRights{Send: true, Recv: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.JoinReplacing("s", "u1", capRights{Send: true, Recv: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Direkt leave(alt) aufrufen, so wie es ein spätes OnConnectionStateChange des verdrängten alt täte —
+	// unabhängig von jeder closed-Markierung, die alt inzwischen schon trägt.
+	alt.session.leave(alt)
+	if n := hub.ParticipantCount(); n != 1 {
+		t.Fatalf("nach leave(alt) müssen Teilnehmer=1 bleiben (der Neue), war %d", n)
+	}
+}
+
 // Prüfbericht Befund 5 (Medienebene): Nach dem Auflegen legt ein Beitritt mit noch gültigem Token keine neue Sitzung
 // unter der alten Kennung an.
 func TestJoinAfterSessionEndedIsRefused(t *testing.T) {

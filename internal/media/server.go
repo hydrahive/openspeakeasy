@@ -46,6 +46,12 @@ type Server struct {
 	// live hält die angemeldeten Teilnehmer je Sitzung und Benutzername: zum Ersetzen bei erneutem Beitritt
 	// und damit CloseSession und Close auch onClosed auslösen (der innere Teilnehmer meldet nur Abbrüche).
 	live map[string]map[string]*Participant
+
+	// joinHook ist NUR für Tests gedacht (Prüfbericht N3): er läuft in Join(), direkt nachdem der Hub-Beitritt
+	// feststeht, aber BEVOR der Eintrag in live angelegt wird — genau das Fenster, in dem das Rennen auftritt.
+	// Ein Feld an dieser einzelnen Server-Instanz statt einer Paket-Variable: Jeder Test baut seinen eigenen
+	// Server, es gibt also kein Testrennen zwischen parallelen Tests (vgl. N5, wo genau das schiefging).
+	joinHook func()
 }
 
 // New bindet UDP und TCP auf dem Port. Ein belegter Port ist ein Fehler.
@@ -129,6 +135,15 @@ type Participant struct {
 	mu    sync.Mutex
 	route string
 	muted bool
+
+	// liveDone wird unter s.mu zusammen mit jedem Entfernen aus s.live gesetzt, und zwar auch dann, wenn beim
+	// Entfernen noch gar kein Eintrag da war (Prüfbericht N3): Der innere Hub-Teilnehmer kann enden, BEVOR
+	// Join() seinen eigenen Eintrag in s.live überhaupt angelegt hat — durch ein Auflegen im Fenster zwischen
+	// Hub-Beitritt und Eintrag, oder weil ein späterer Beitritt desselben Kontos ihn im Hub schon verdrängt
+	// hat. Join() prüft liveDone, bevor es einen Eintrag anlegt: Ist er schon gesetzt, würde der Eintrag einen
+	// bereits toten Teilnehmer als lebend zeigen (verwaister Eintrag ohne onClosed, oder ein überholter
+	// Gewinner, der den tatsächlichen Sieger aus s.live verdrängt). Beide Fälle sind mit Prüferproben belegt.
+	liveDone bool
 }
 
 // Join prüft das Token (Signatur, Ablauf, Rechte) und nimmt den Teilnehmer in die Sitzung auf. send bekommt alle
@@ -155,8 +170,22 @@ func (s *Server) Join(token string, send func(Signal), onClosed func()) (*Partic
 		return nil, err
 	}
 	p.p = in
+	if s.joinHook != nil {
+		s.joinHook()
+	}
 
 	s.mu.Lock()
+	// Zwischen dem Hub-Beitritt (oben) und diesem Eintrag kann der Teilnehmer schon zu Ende sein: Auflegen
+	// (CloseSession/EndSession) im genau diesem Fenster, oder ein weiterer Beitritt desselben Kontos hat ihn im
+	// Hub schon verdrängt. In beiden Fällen hat wireSignals' OnClosed-Rückruf längst p.finish() gerufen, und
+	// liveDone steht (unter derselben Sperre gesetzt). Jetzt noch einzutragen hieße: ein Eintrag für einen
+	// Toten, ohne dass je ein weiteres onClosed käme (Prüfbericht N3) — oder, beim Überholen, ein Eintrag, der
+	// auf den Verdrängten zeigt, während der tatsächliche Sieger keinen bekommt. Ein Prüfen-dann-Eintragen
+	// unter EINER Sperre statt zwei getrennten Schritten macht den Ablauf unteilbar.
+	if p.liveDone {
+		s.mu.Unlock()
+		return nil, ErrReplaced
+	}
 	if s.live[c.SessionID] == nil {
 		s.live[c.SessionID] = map[string]*Participant{}
 	}
@@ -193,10 +222,12 @@ func (p *Participant) emit(sig Signal) {
 	}
 }
 
-// finish meldet das Ende genau einmal und trägt den Teilnehmer aus der Liste aus.
+// finish meldet das Ende genau einmal und trägt den Teilnehmer aus der Liste aus. liveDone wird IMMER gesetzt,
+// auch wenn p noch gar nicht in s.live stand (Prüfbericht N3): Join() prüft das, bevor es einen Eintrag anlegt.
 func (p *Participant) finish() {
 	p.once.Do(func() {
 		p.srv.mu.Lock()
+		p.liveDone = true
 		if m := p.srv.live[p.session]; m != nil && m[p.username] == p {
 			delete(m, p.username)
 			if len(m) == 0 {

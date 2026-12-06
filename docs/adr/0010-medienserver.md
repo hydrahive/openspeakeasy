@@ -2,7 +2,7 @@
 titel: "ADR 0010: Eigener Medienserver (SFU) auf Pion"
 zielgruppe: Entwickler
 stand: aktuell
-geprüft: 2026-12-05
+geprüft: 2026-12-06
 seit: M1
 ---
 
@@ -44,7 +44,7 @@ Neue Nachrichten (`call_*`, `media_join`, `media_signal`) laufen über denselben
 
 ### 6. Angebotskollision: der Server gewinnt
 
-Schickt der Server ein Angebot (weil ein Track hinzukommt), während der Client gerade ein eigenes schickt, ignoriert der Server das Angebot des Clients. Der Client (die „höfliche“ Seite im Sinn der Perfect Negotiation) rollt sein Angebot zurück und beantwortet das des Servers. Der Server serialisiert die Aushandlung je Teilnehmer. Eine unbrauchbare Antwort des Clients beendet den Teilnehmer: Pion lässt aus dem Zustand „have-local-offer“ kein lokales Zurückrollen zu (gemessen), ein halber Zustand würde alle weiteren Angebote still blockieren. Ein Teilnehmer, der einer laufenden Sitzung beitritt, bekommt seine Rückrufe **vor** der Weiterleitung der schon laufenden Tracks gesetzt, sonst ginge das erste Angebot ins Leere und die Aushandlung bliebe hängen.
+Schickt der Server ein Angebot (weil ein Track hinzukommt), während der Client gerade ein eigenes schickt, ignoriert der Server das Angebot des Clients. Der Client (die „höfliche“ Seite im Sinn der Perfect Negotiation) rollt sein Angebot zurück und beantwortet das des Servers. Der Server serialisiert die Aushandlung je Teilnehmer. Eine Antwort, die die Aushandlung wirklich unbrauchbar macht — die Verbindung bliebe sonst für immer mit einem offenen eigenen Angebot stehen (Zustand „have-local-offer“) —, beendet den Teilnehmer: Pion lässt aus diesem Zustand kein lokales Zurückrollen zu (gemessen), ein halber Zustand würde alle weiteren Angebote still blockieren. Eine Antwort, die nur deshalb scheitert, weil sie doppelt oder verspätet eintrifft (der Zustand ist danach weiter `stable`, nicht `have-local-offer`), beendet den Teilnehmer dagegen **nicht** mehr; sie wird nur gemeldet (Prüfbericht N2, cffa67f nachgebessert). Ein Teilnehmer, der einer laufenden Sitzung beitritt, bekommt seine Rückrufe **vor** der Weiterleitung der schon laufenden Tracks gesetzt, sonst ginge das erste Angebot ins Leere und die Aushandlung bliebe hängen.
 
 ### 7. Ein Port für UDP und TCP
 

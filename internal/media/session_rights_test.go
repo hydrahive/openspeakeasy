@@ -44,7 +44,7 @@ func TestRecvFalseNeverGetsForwardedTrack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(pNoRecv.pc.GetSenders()); got != 0 {
+	if got := len(pNoRecv.pc().GetSenders()); got != 0 {
 		t.Fatalf("Teilnehmer ohne Empfangsrecht hat %d Sender, erwartet 0", got)
 	}
 
@@ -53,7 +53,7 @@ func TestRecvFalseNeverGetsForwardedTrack(t *testing.T) {
 		t.Fatal(err)
 	}
 	pNoRecv.addForwardedTrack(track2)
-	if got := len(pNoRecv.pc.GetSenders()); got != 0 {
+	if got := len(pNoRecv.pc().GetSenders()); got != 0 {
 		t.Fatalf("addForwardedTrack hätte beim fehlenden Empfangsrecht nichts hinzufügen dürfen, Sender=%d", got)
 	}
 }
@@ -84,7 +84,7 @@ func TestLateJoinerGetsExistingTracks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(pLate.pc.GetSenders()); got != 1 {
+	if got := len(pLate.pc().GetSenders()); got != 1 {
 		t.Fatalf("später Beigetretener hätte den schon laufenden Track sofort bekommen müssen, Sender=%d", got)
 	}
 }

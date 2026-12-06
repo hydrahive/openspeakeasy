@@ -637,12 +637,14 @@ func TestWSSubscriptionLimit(t *testing.T) {
 // Prüfbericht W1: Eine abgemeldete Sitzung bekommt keine Ereignisse mehr, auch wenn der Takt (7 s) noch lange nicht
 // abgelaufen ist. Früher prüfte nur der Takt die Sitzung; bis dahin lieferte jeder Weckruf weiter Ereignisse aus.
 func TestWSLoggedOutSessionGetsNoMoreEventsOnWake(t *testing.T) {
-	old, oldCheck := wsTick, wsSessionCheckEvery
+	old := wsTick
 	wsTick = time.Hour // der Takt kann hier nichts bewirken: Es muss der Weckruf sein
-	wsSessionCheckEvery = 0
-	t.Cleanup(func() { wsTick, wsSessionCheckEvery = old, oldCheck })
+	t.Cleanup(func() { wsTick = old })
 
 	e := newWSEnv(t)
+	// wsSessionCheckEvery ist ein Feld AM SERVER (Prüfbericht N5), nicht mehr global: Dieses Setzen betrifft
+	// nur die pump-Goroutinen von e.srv, nie die eines parallel laufenden anderen Tests.
+	e.srv.wsSessionCheckEvery = 0
 	owner := e.account(accounts.RoleOwner, "chef")
 	other := e.account(accounts.RoleOwner, "chef2")
 	room := e.createRoom(owner, "Allgemein", "community")
