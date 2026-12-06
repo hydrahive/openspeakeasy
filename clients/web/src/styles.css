@@ -35,7 +35,7 @@ a { color: var(--ac); }
 /* Grundbausteine: Knöpfe, Felder, Karten (gelten app-weit, auch für Anmeldung/Registrierung/Einladungen). */
 button { font: inherit; color: inherit; background: var(--bg3); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
 button:hover { border-color: var(--ac); }
-.btn { font: inherit; padding: .5rem 1rem; border-radius: 6px; border: 1px solid var(--line); background: var(--bg3); color: var(--tx); cursor: pointer; }
+.btn { font: inherit; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg3); color: var(--tx); cursor: pointer; }
 .btn:hover { border-color: var(--ac); }
 .btn.primary { background: var(--ac); color: var(--accent-fg); border-color: var(--ac); font-weight: 600; }
 .btn.danger { background: var(--bad); color: #fff; border-color: var(--bad); }
