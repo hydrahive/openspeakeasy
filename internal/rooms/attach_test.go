@@ -39,7 +39,7 @@ func TestOpenRefusesForeignPendingUploadEvenWithValidToken(t *testing.T) {
 	anna := f.user("member", "anna")
 	room := f.room(owner, "community")
 	ctx := context.Background()
-	up, err := f.svc.Upload(ctx, anna, room.RoomID, "a.txt", strings.NewReader("hallo"))
+	up, err := f.svc.Upload(ctx, anna, room.RoomID, "a.txt", strings.NewReader("hallo"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestTokenSignatureCoversFileAccountAndDeadline(t *testing.T) {
 	room := f.room(owner, "community")
 	ctx := context.Background()
 	mk := func(name string) Attachment {
-		up, err := f.svc.Upload(ctx, owner, room.RoomID, name, strings.NewReader(name))
+		up, err := f.svc.Upload(ctx, owner, room.RoomID, name, strings.NewReader(name), 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +88,7 @@ func TestLinkKeyDependsOnServerKey(t *testing.T) {
 	f := attachFixture(t)
 	owner := f.user("owner", "chef")
 	room := f.room(owner, "community")
-	up, _ := f.svc.Upload(context.Background(), owner, room.RoomID, "a.txt", bytes.NewReader([]byte("x")))
+	up, _ := f.svc.Upload(context.Background(), owner, room.RoomID, "a.txt", bytes.NewReader([]byte("x")), 0)
 	exp := time.Now().Add(time.Minute)
 	other := attachFixture(t) // anderer Server, anderer Schlüssel
 	if _, err := f.svc.Open(context.Background(), up.ID, token(other, up.ID, owner.UserID, exp)); !errors.Is(err, ErrBadLink) {
@@ -117,13 +117,13 @@ func TestFailedUploadsReleaseTheirSlot(t *testing.T) {
 	ctx := context.Background()
 	// Zu groß (ohne Längenangabe, der Dienst bricht im Strom ab), leer, und vom Leser abgebrochen.
 	for i := 0; i < MaxPendingUploads+5; i++ {
-		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "gross", io.LimitReader(zeros{}, MaxAttachmentBytes+1)); err == nil {
+		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "gross", io.LimitReader(zeros{}, MaxAttachmentBytes+1), 0); err == nil {
 			t.Fatal("zu große Datei muss abgelehnt werden")
 		}
-		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "leer", strings.NewReader("")); err == nil {
+		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "leer", strings.NewReader(""), 0); err == nil {
 			t.Fatal("leere Datei muss abgelehnt werden")
 		}
-		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "kaputt", io.MultiReader(strings.NewReader("anfang"), errReader{})); err == nil {
+		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "kaputt", io.MultiReader(strings.NewReader("anfang"), errReader{}), 0); err == nil {
 			t.Fatal("abgebrochener Upload muss einen Fehler melden")
 		}
 	}
@@ -134,11 +134,11 @@ func TestFailedUploadsReleaseTheirSlot(t *testing.T) {
 		t.Fatalf("nach Fehlschlägen stehen noch %d Vormerkungen", n)
 	}
 	for i := 0; i < MaxPendingUploads; i++ {
-		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "ok", strings.NewReader("x")); err != nil {
+		if _, err := f.svc.Upload(ctx, owner, r.RoomID, "ok", strings.NewReader("x"), 0); err != nil {
 			t.Fatalf("Platz nach Fehlschlägen nicht zurückgegeben (Upload %d): %v", i, err)
 		}
 	}
-	if _, err := f.svc.Upload(ctx, owner, r.RoomID, "zuviel", strings.NewReader("x")); err == nil {
+	if _, err := f.svc.Upload(ctx, owner, r.RoomID, "zuviel", strings.NewReader("x"), 0); err == nil {
 		t.Fatal("der 21. Upload muss abgelehnt werden")
 	}
 }

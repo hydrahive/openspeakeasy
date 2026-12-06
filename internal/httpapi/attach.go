@@ -16,16 +16,19 @@ import (
 func (s *Server) routesAttachments() []Route {
 	return []Route{
 		{
-			Method: "POST", Path: "/api/v1/rooms/{room}/attachments", Auth: "Sitzung, Schreibrecht im Raum", Since: "M1",
-			Summary: "Lädt eine Datei in einen Raum hoch. Der Rumpf ist die Datei selbst (roh, kein Formular), ihr Name steht in der Anfrage als `name`. Erlaubt sind bis zu 25 MB (26 214 400 Bytes); der Typ wird aus dem Inhalt erkannt, nicht aus Angaben des Clients. Die Antwort enthält `id`, `name`, `size` und `type`; diese vier Angaben schickt der Client mit der nächsten Nachricht in `content.attachments`. Bis dahin sieht nur der Hochladende die Datei; nicht gesendete Uploads räumt der Server nach einer Stunde auf. Höchstens 20 ungesendete Uploads je Konto.",
+			Method: "POST", Path: "/api/v1/rooms/{room}/attachments", Auth: "Sitzung, Schreibrecht im Raum", Since: "M1, M2",
+			Summary: "Lädt eine Datei in einen Raum hoch. Der Rumpf ist die Datei selbst (roh, kein Formular), ihr Name steht in der Anfrage als `name`. Erlaubt sind bis zu 25 MB (26 214 400 Bytes); der Typ wird aus dem Inhalt erkannt, nicht aus Angaben des Clients. Die Antwort enthält `id`, `name`, `size` und `type`; diese vier Angaben schickt der Client mit der nächsten Nachricht in `content.attachments`. Bis dahin sieht nur der Hochladende die Datei; nicht gesendete Uploads räumt der Server nach einer Stunde auf. Höchstens 20 ungesendete Uploads je Konto. Drosselung je Konto (Standard 2/s, Puffer 10): bei Überschreitung 429 mit `rate_limited` und Kopfzeile `Retry-After`. Tageskontingent je Konto (Standard 500 MiB/24 h): bei Überschreitung 429 mit `quota_exceeded`. Unterschreitet der freie Speicherplatz des Servers 1 GiB, lehnt der Server jeden Upload mit 507 ab, unabhängig vom Kontingent. Siehe Betrieb.",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				if r.ContentLength > rooms.MaxAttachmentBytes {
 					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": apiError{Code: "file_too_large", Message: "Die Datei ist größer als " + strconv.Itoa(rooms.MaxAttachmentBytes>>20) + " MB.", Field: "file"}})
 					return
 				}
+				if rateLimitedHTTP(w, s.rates.uploads, actorFrom(r).UserID) {
+					return
+				}
 				// Etwas Luft über der Grenze, damit der Dienst „zu groß“ selbst erkennt; mehr liest der Server nie.
 				r.Body = http.MaxBytesReader(w, r.Body, rooms.MaxAttachmentBytes+1<<20)
-				att, err := s.rooms.Upload(r.Context(), actorFrom(r), r.PathValue("room"), r.URL.Query().Get("name"), r.Body)
+				att, err := s.rooms.Upload(r.Context(), actorFrom(r), r.PathValue("room"), r.URL.Query().Get("name"), r.Body, r.ContentLength)
 				if err != nil {
 					s.handleRoomErr(w, r, err)
 					return

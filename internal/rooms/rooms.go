@@ -106,9 +106,25 @@ type Service struct {
 	clock  func() time.Time
 
 	// Uploads, die gerade laufen (Datei wird gespeichert, Zeile noch nicht eingetragen), je Konto. Sie zählen zur Grenze
-	// MaxPendingUploads, sonst sähen gleichzeitige Uploads alle denselben Zählerstand (Prüfbericht A1).
-	uploadMu sync.Mutex
-	inflight map[int64]int
+	// MaxPendingUploads, sonst sähen gleichzeitige Uploads alle denselben Zählerstand (Prüfbericht A1). Dasselbe gilt
+	// für inflightBytes und das Tageskontingent (Prüfbericht M2): die Bytes laufender Uploads zählen schon mit, bevor
+	// die Zeile existiert, sonst könnten viele gleichzeitige Uploads das Kontingent gemeinsam überschreiten.
+	uploadMu      sync.Mutex
+	inflight      map[int64]int
+	inflightBytes map[int64]int64
+
+	// attachQuotaBytes ist das Tageskontingent je Konto (0 = kein Kontingent, siehe SetAttachLimits);
+	// attachMinFreeBytes ist der Mindest-Freispeicher im Datenverzeichnis, unterhalb dessen Uploads mit
+	// ErrInsufficientStorage abgelehnt werden (Prüfbericht M2).
+	attachQuotaBytes   int64
+	attachMinFreeBytes uint64
+}
+
+// SetAttachLimits setzt das Tageskontingent je Konto und den Mindest-Freispeicher (Prüfbericht M2,
+// Standardwerte in internal/config/register.go). quotaBytes <= 0 bedeutet „kein Kontingent“.
+func (s *Service) SetAttachLimits(quotaBytes int64, minFreeBytes uint64) {
+	s.attachQuotaBytes = quotaBytes
+	s.attachMinFreeBytes = minFreeBytes
 }
 
 func (s *Service) now() time.Time {

@@ -47,6 +47,9 @@ type Store interface {
 	// SweepTemp entfernt unfertige Dateien (`.tmp-…`), die seit olderThan nicht mehr beschrieben wurden. Sie bleiben nur
 	// nach einem harten Abbruch (SIGKILL, Stromausfall) zurück und erscheinen in List nie (Prüfbericht A3).
 	SweepTemp(olderThan time.Duration) (int, error)
+	// FreeBytes liefert den freien Speicherplatz im Dateisystem des Speichers (Prüfbericht M2: Mindest-
+	// Freispeicher, bevor der Server weitere Uploads mit 507 ablehnt).
+	FreeBytes() (uint64, error)
 }
 
 var idRE = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
@@ -221,3 +224,6 @@ func (f *FS) SweepTemp(olderThan time.Duration) (int, error) {
 	}
 	return removed, nil
 }
+
+// FreeBytes liefert den freien Speicherplatz im Dateisystem dieses Verzeichnisses (Prüfbericht M2).
+func (f *FS) FreeBytes() (uint64, error) { return freeBytes(f.dir) }

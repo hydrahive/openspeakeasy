@@ -30,6 +30,14 @@ Konfiguration prüfen, ohne zu starten: `shipitd -check-config`.
 | [`SHIPIT_MEDIA_PORT`](#shipit_media_port) | nein | `7881` | M1 |
 | [`SHIPIT_MEDIA_PUBLIC_IPS`](#shipit_media_public_ips) | nein | – | M1 |
 | [`SHIPIT_MEDIA_ALLOW_LOOPBACK`](#shipit_media_allow_loopback) | nein | `false` | M1 |
+| [`SHIPIT_RATE_MESSAGES_PER_SEC`](#shipit_rate_messages_per_sec) | nein | `5` | M1 |
+| [`SHIPIT_RATE_MESSAGES_BURST`](#shipit_rate_messages_burst) | nein | `20` | M1 |
+| [`SHIPIT_RATE_CALLS_PER_SEC`](#shipit_rate_calls_per_sec) | nein | `0.3333333333333333` | M1 |
+| [`SHIPIT_RATE_CALLS_BURST`](#shipit_rate_calls_burst) | nein | `3` | M1 |
+| [`SHIPIT_RATE_UPLOADS_PER_SEC`](#shipit_rate_uploads_per_sec) | nein | `2` | M1 |
+| [`SHIPIT_RATE_UPLOADS_BURST`](#shipit_rate_uploads_burst) | nein | `10` | M1 |
+| [`SHIPIT_ATTACH_QUOTA_MB`](#shipit_attach_quota_mb) | nein | `500` | M1 |
+| [`SHIPIT_ATTACH_MIN_FREE_MB`](#shipit_attach_min_free_mb) | nein | `1024` | M1 |
 
 ## shipit_server_name
 
@@ -160,4 +168,84 @@ Nur für lokale Entwicklung und Tests: Ohne diese Einstellung verwirft der Medie
 
 - Standard: `false`
 - Beispiel: `SHIPIT_MEDIA_ALLOW_LOOPBACK=false`
+- Eingeführt in: M1
+
+## shipit_rate_messages_per_sec
+
+**`SHIPIT_RATE_MESSAGES_PER_SEC`** – Drosselung für Nachrichten je Konto: erlaubte Rate in Nachrichten je Sekunde (Token-Bucket, Prüfbericht M1).
+
+Nur im Arbeitsspeicher, nicht persistiert; ein Neustart setzt die Zähler zurück. Gilt je Konto, nicht je Adresse (mehrere Konten können sich eine Adresse teilen). Wird die Rate überschritten, antwortet die HTTP-Schnittstelle mit 429 und `Retry-After`, der Echtzeit-Kanal mit dem Fehlercode `rate_limited`. Der Puffer (`SHIPIT_RATE_MESSAGES_BURST`) lässt kurze Bursts zu (schnelles Tippen mehrerer Nachrichten); erst dauerhaftes Überschreiten der Rate wird gebremst.
+
+- Standard: `5`
+- Beispiel: `SHIPIT_RATE_MESSAGES_PER_SEC=5`
+- Eingeführt in: M1
+
+## shipit_rate_messages_burst
+
+**`SHIPIT_RATE_MESSAGES_BURST`** – Drosselung für Nachrichten je Konto: Puffergröße (wie viele Nachrichten auf einen Schlag erlaubt sind).
+
+Siehe `SHIPIT_RATE_MESSAGES_PER_SEC`.
+
+- Standard: `20`
+- Beispiel: `SHIPIT_RATE_MESSAGES_BURST=20`
+- Eingeführt in: M1
+
+## shipit_rate_calls_per_sec
+
+**`SHIPIT_RATE_CALLS_PER_SEC`** – Drosselung für Anrufe (call_start) je Konto: erlaubte Rate in Anrufversuchen je Sekunde.
+
+Standard entspricht einem Anrufversuch alle 3 Sekunden. Bremst wiederholtes Anklingeln (Dauerklingeln eines fremden Kontos). Siehe `SHIPIT_RATE_MESSAGES_PER_SEC` für die Funktionsweise.
+
+- Standard: `0.3333333333333333`
+- Beispiel: `SHIPIT_RATE_CALLS_PER_SEC=0.3333333333333333`
+- Eingeführt in: M1
+
+## shipit_rate_calls_burst
+
+**`SHIPIT_RATE_CALLS_BURST`** – Drosselung für Anrufe je Konto: Puffergröße.
+
+Siehe `SHIPIT_RATE_CALLS_PER_SEC`.
+
+- Standard: `3`
+- Beispiel: `SHIPIT_RATE_CALLS_BURST=3`
+- Eingeführt in: M1
+
+## shipit_rate_uploads_per_sec
+
+**`SHIPIT_RATE_UPLOADS_PER_SEC`** – Drosselung für Uploads je Konto: erlaubte Rate in Uploads je Sekunde.
+
+Siehe `SHIPIT_RATE_MESSAGES_PER_SEC` für die Funktionsweise. Ergänzt, nicht ersetzt, die Grenze von 20 gleichzeitig ungesendeten Uploads je Konto (`MaxPendingUploads`) und das Tageskontingent (`SHIPIT_ATTACH_QUOTA_MB`).
+
+- Standard: `2`
+- Beispiel: `SHIPIT_RATE_UPLOADS_PER_SEC=2`
+- Eingeführt in: M1
+
+## shipit_rate_uploads_burst
+
+**`SHIPIT_RATE_UPLOADS_BURST`** – Drosselung für Uploads je Konto: Puffergröße.
+
+Siehe `SHIPIT_RATE_UPLOADS_PER_SEC`.
+
+- Standard: `10`
+- Beispiel: `SHIPIT_RATE_UPLOADS_BURST=10`
+- Eingeführt in: M1
+
+## shipit_attach_quota_mb
+
+**`SHIPIT_ATTACH_QUOTA_MB`** – Tageskontingent für Anhänge je Konto in MiB (Prüfbericht M2).
+
+Zählt die Größe aller Anhänge, die ein Konto in den letzten 24 Stunden hochgeladen hat (gleitendes Fenster, nicht Kalendertag). Ist das Kontingent erreicht, lehnt der Server weitere Uploads mit 429 ab. Das Kontingent gilt auch bei gleichzeitigen Uploads (Platz wird vor dem Speichern vorgemerkt, wie bei der Grenze `MaxPendingUploads`, Prüfbericht A1).
+
+- Standard: `500`
+- Beispiel: `SHIPIT_ATTACH_QUOTA_MB=500`
+- Eingeführt in: M1
+
+## shipit_attach_min_free_mb
+
+**`SHIPIT_ATTACH_MIN_FREE_MB`** – Mindest-Freispeicher im Datenverzeichnis in MiB, unterhalb dessen Uploads abgelehnt werden (Prüfbericht M2).
+
+Vor jedem Upload prüft der Server den freien Speicher im Anhangs-Verzeichnis (`SHIPIT_DATA_DIR`). Ist weniger als dieser Wert frei, antwortet der Server mit 507 (Insufficient Storage), unabhängig vom Kontingent des Kontos: Das schützt die Platte selbst, wenn viele Konten gemeinsam nah an ihr Kontingent kommen oder andere Daten des Servers (Datenbank, Protokolle) Platz brauchen.
+
+- Standard: `1024`
+- Beispiel: `SHIPIT_ATTACH_MIN_FREE_MB=1024`
 - Eingeführt in: M1

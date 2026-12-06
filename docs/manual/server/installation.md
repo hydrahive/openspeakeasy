@@ -23,7 +23,7 @@ make build                      baut bin/shipitd (mit eingebetteter Weboberfläc
 cp deploy/.env.example .env     Vorlage kopieren und eigene Werte eintragen
 ```
 
-Die Datei `.env` ist deine Konfiguration. Die Vorlage `deploy/.env.example` enthält nur reservierte Platzhalter (`chat.example.org`); du trägst **deine** Werte ein. `.env` gehört nicht in Git.
+Die Datei `.env` ist deine Konfiguration. Die Vorlage `deploy/.env.example` enthält nur reservierte Platzhalter (`chat.example.org`); du trägst **deine** Werte ein. `.env` gehört nicht in Git. Für jede Variable steht ein Kommentar in der Vorlage; die vollständige Liste mit Standardwerten steht in der [Konfigurationsreferenz](konfigurationsreferenz.md) (dort auch `SHIPIT_RATE_*` für die Drosselung je Konto und `SHIPIT_ATTACH_QUOTA_MB`/`SHIPIT_ATTACH_MIN_FREE_MB` für das Anhangs-Kontingent, Prüfbericht M1/M2 — Näheres in [Betrieb](betrieb.md)).
 
 Zum Ausprobieren auf dem eigenen Rechner:
 

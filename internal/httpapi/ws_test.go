@@ -219,7 +219,9 @@ func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 
 // Mehr als eine Seite (100) wird in Seiten zugestellt, ohne Lücke und in Reihenfolge.
 func TestWSResumeDeliversMoreThanOnePage(t *testing.T) {
-	e := newWSEnv(t)
+	// Großer Puffer (Prüfbericht M1): Dieser Test sendet 250 Nachrichten in Folge, um das Fortsetzen
+	// über mehrere Seiten zu prüfen, nicht die Drosselung der Sendehäufigkeit.
+	e := newWSEnvWith(t, func(c *config.Config) { c.RateMessagesBurst = 300 })
 	owner := e.account(accounts.RoleOwner, "chef")
 	room := e.createRoom(owner, "Allgemein", "community")
 	for i := 0; i < 250; i++ {

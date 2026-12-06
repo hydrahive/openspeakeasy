@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"shipit-connect/internal/accounts"
+	"shipit-connect/internal/config"
 	"shipit-connect/internal/rooms"
 )
 
@@ -152,7 +153,9 @@ func TestAttachmentDangerousTypesAreDownloadOnly(t *testing.T) {
 }
 
 func TestAttachmentLimitsAndInput(t *testing.T) {
-	e := newEnv(t)
+	// Großer Puffer (Prüfbericht M1): Dieser Test prüft gezielt MaxPendingUploads mit vielen Uploads in
+	// Folge, nicht die Rate-Drosselung (siehe TestPendingUploadLimitHoldsUnderParallelUploads).
+	e := newEnvWith(t, func(c *config.Config) { c.RateUploadsBurst = 100 })
 	owner := e.account(accounts.RoleOwner, "chef")
 	room := e.createRoom(owner, "Allgemein", "community")
 
@@ -447,7 +450,10 @@ func TestFileFetchNeedsHTTPSInHostMode(t *testing.T) {
 // Prüfbericht A1: Die Grenze für ungesendete Uploads gilt auch bei gleichzeitigen Anfragen. Früher las der Server den
 // Zähler, bevor er die Datei speicherte: 100 gleichzeitige Uploads wurden alle angenommen (Grenze 20).
 func TestPendingUploadLimitHoldsUnderParallelUploads(t *testing.T) {
-	e := newEnv(t)
+	// Große Drosselungs-Puffer (Prüfbericht M1): Dieser Test prüft gezielt die Grenze der ungesendeten
+	// Uploads (A1) mit 60 parallelen Anfragen, nicht die Rate-Drosselung; mit den Standardwerten (Puffer
+	// 10) würde ein Teil der Anfragen schon vorher mit rate_limited statt too_many_pending abgewiesen.
+	e := newEnvWith(t, func(c *config.Config) { c.RateUploadsBurst = 100 })
 	owner := e.account(accounts.RoleOwner, "chef")
 	room := e.createRoom(owner, "Allgemein", "community")
 	const n = 60
@@ -481,7 +487,7 @@ func TestPendingUploadLimitHoldsUnderParallelUploads(t *testing.T) {
 		t.Errorf("in der Datenbank %d Anhänge, erwartet %d", inDB, rooms.MaxPendingUploads)
 	}
 	// Ein Fehlschlag gibt seinen Platz zurück: Nach einem zu großen Upload bleibt der Zähler unverändert.
-	e2 := newEnv(t)
+	e2 := newEnvWith(t, func(c *config.Config) { c.RateUploadsBurst = 100 })
 	o2 := e2.account(accounts.RoleOwner, "chef")
 	r2 := e2.createRoom(o2, "Allgemein", "community")
 	for i := 0; i < 25; i++ {

@@ -92,6 +92,8 @@ func main() {
 		os.Exit(2)
 	}
 	rms.SetBlobs(store)
+	// Speicherkontingent je Konto und Mindest-Freispeicher (Prüfbericht M2).
+	rms.SetAttachLimits(int64(cfg.AttachQuotaMB)<<20, uint64(cfg.AttachMinFreeMB)<<20)
 	if len(os.Args) > 1 && os.Args[1] != "" && os.Args[1][0] != '-' {
 		os.Exit(runCommand(ctx, os.Args[1:], cfg, acc))
 	}

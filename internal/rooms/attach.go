@@ -46,6 +46,11 @@ var (
 	ErrNoStore    = errors.New("Anhänge sind auf diesem Server nicht eingerichtet")
 	ErrBadLink    = errors.New("ungültiger Link")
 	ErrLinkExpire = errors.New("Link abgelaufen")
+	// ErrInsufficientStorage meldet, dass der freie Speicherplatz im Datenverzeichnis den
+	// konfigurierten Mindestwert unterschreitet (Prüfbericht M2). Der Aufrufer (httpapi) bildet das
+	// auf HTTP 507 ab. Anders als ErrInput: Das ist kein Fehler der Eingabe, sondern der Lage des
+	// Servers, darum ein eigener, mit errors.Is prüfbarer Fehler statt ErrInput.
+	ErrInsufficientStorage = errors.New("zu wenig freier Speicherplatz auf dem Server")
 )
 
 // Attachment ist eine hochgeladene Datei.
@@ -113,7 +118,10 @@ func newAttachmentID() (string, error) {
 
 // Upload speichert eine Datei für einen Raum. Sie hängt danach noch an keiner Nachricht: Der Client schickt sie
 // mit der nächsten Nachricht mit (content.attachments). Der Aufrufer muss im Raum schreiben dürfen.
-func (s *Service) Upload(ctx context.Context, a Actor, roomID, name string, body io.Reader) (Attachment, error) {
+//
+// declaredSize ist die von der Anfrage angegebene Größe (Content-Length), für die Vormerkung des Tageskontingents
+// VOR dem Speichern (Prüfbericht M2); <= 0 heißt „unbekannt“, dann wird pessimistisch MaxAttachmentBytes vormerkt.
+func (s *Service) Upload(ctx context.Context, a Actor, roomID, name string, body io.Reader, declaredSize int64) (Attachment, error) {
 	if s.blobs == nil {
 		return Attachment{}, ErrNoStore
 	}
@@ -124,12 +132,25 @@ func (s *Service) Upload(ctx context.Context, a Actor, roomID, name string, body
 	if d := rights.Can(a.subject(), rights.AttachmentUpload, resource(r, member)); !d.Allowed {
 		return Attachment{}, ErrForbidden{d.Reason}
 	}
+	// Mindest-Freispeicher (Prüfbericht M2): schützt die Platte selbst, unabhängig vom Kontingent des Kontos.
+	if s.attachMinFreeBytes > 0 {
+		free, ferr := s.blobs.FreeBytes()
+		if ferr == nil && free < s.attachMinFreeBytes {
+			return Attachment{}, ErrInsufficientStorage
+		}
+		// Lässt sich der Freispeicher nicht ermitteln (z. B. Plattform ohne Statfs), wird nur diese Prüfung
+		// übersprungen; das Kontingent je Konto und die anderen Grenzen gelten unverändert weiter.
+	}
+	if declaredSize <= 0 {
+		declaredSize = MaxAttachmentBytes
+	}
 	// Platz vormerken, BEVOR die Datei gespeichert wird: Zählen und Vormerken geschehen unter einer Sperre, und der
-	// Eintrag der Zeile später ebenfalls. So sehen gleichzeitige Uploads einen stimmigen Stand (Prüfbericht A1).
-	if err := s.reserveUpload(ctx, a.UserID); err != nil {
+	// Eintrag der Zeile später ebenfalls. So sehen gleichzeitige Uploads einen stimmigen Stand (Prüfbericht A1, M2).
+	if err := s.reserveUpload(ctx, a.UserID, declaredSize); err != nil {
 		return Attachment{}, err
 	}
 	reserved := true
+	reservedBytes := declaredSize
 	// unreserve gibt die Vormerkung zurück (genau einmal). Der Aufrufer hält s.uploadMu.
 	unreserve := func() {
 		if reserved {
@@ -137,6 +158,10 @@ func (s *Service) Upload(ctx context.Context, a Actor, roomID, name string, body
 			s.inflight[a.UserID]--
 			if s.inflight[a.UserID] <= 0 {
 				delete(s.inflight, a.UserID)
+			}
+			s.inflightBytes[a.UserID] -= reservedBytes
+			if s.inflightBytes[a.UserID] <= 0 {
+				delete(s.inflightBytes, a.UserID)
 			}
 		}
 	}
@@ -175,9 +200,10 @@ func (s *Service) Upload(ctx context.Context, a Actor, roomID, name string, body
 	return att, nil
 }
 
-// reserveUpload merkt einen Upload vor, wenn das Konto unter der Grenze der ungesendeten Dateien liegt. Gezählt werden
-// die Zeilen in der Datenbank und die gerade laufenden Uploads dieses Prozesses.
-func (s *Service) reserveUpload(ctx context.Context, userID int64) error {
+// reserveUpload merkt einen Upload vor, wenn das Konto unter der Grenze der ungesendeten Dateien UND unter dem
+// Tageskontingent liegt. Gezählt werden die Zeilen in der Datenbank (Stückzahl, Bytes der letzten 24 Stunden) und
+// die gerade laufenden Uploads dieses Prozesses (Prüfbericht A1, M2).
+func (s *Service) reserveUpload(ctx context.Context, userID int64, declaredSize int64) error {
 	s.uploadMu.Lock()
 	defer s.uploadMu.Unlock()
 	var pending int
@@ -187,10 +213,24 @@ func (s *Service) reserveUpload(ctx context.Context, userID int64) error {
 	if pending+s.inflight[userID] >= MaxPendingUploads {
 		return ErrInput{"file", "too_many_pending", fmt.Sprintf("Du hast schon %d Dateien hochgeladen, die noch an keiner Nachricht hängen. Sende zuerst eine Nachricht oder entferne Dateien.", MaxPendingUploads)}
 	}
+	if s.attachQuotaBytes > 0 {
+		var used int64
+		if err := s.db.Pool.QueryRow(ctx, `SELECT coalesce(sum(size), 0) FROM attachments WHERE uploader_id = $1 AND created_at > $2`,
+			userID, s.now().Add(-24*time.Hour)).Scan(&used); err != nil {
+			return err
+		}
+		if used+s.inflightBytes[userID]+declaredSize > s.attachQuotaBytes {
+			return ErrInput{"file", "quota_exceeded", fmt.Sprintf("Du hast dein Tageskontingent von %d MiB für Anhänge erreicht. Versuche es später erneut.", s.attachQuotaBytes>>20)}
+		}
+	}
 	if s.inflight == nil {
 		s.inflight = map[int64]int{}
 	}
+	if s.inflightBytes == nil {
+		s.inflightBytes = map[int64]int64{}
+	}
 	s.inflight[userID]++
+	s.inflightBytes[userID] += declaredSize
 	return nil
 }
 

@@ -38,6 +38,12 @@ func (w *wsConn) callStart(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
 		return
 	}
+	// Drosselung je Konto (Prüfbericht M1): bremst wiederholtes Anklingeln (Dauerklingeln eines
+	// fremden Kontos), siehe internal/httpapi/ratelimit.go.
+	if ok, _ := w.s.rates.calls.Allow(w.actor.UserID); !ok {
+		w.fail(in.ID, "rate_limited", "Zu viele Anrufversuche in kurzer Zeit. Bitte warte kurz.")
+		return
+	}
 	if in.Username == "" {
 		w.fail(in.ID, "invalid_input", "call_start braucht username.")
 		return

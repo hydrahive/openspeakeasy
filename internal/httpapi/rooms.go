@@ -63,6 +63,8 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 		writeErr(w, http.StatusNotFound, "not_found", "Diesen Raum gibt es nicht.")
 	case errors.Is(err, rooms.ErrNoStore):
 		writeErr(w, http.StatusServiceUnavailable, "attachments_off", "Anhänge sind auf diesem Server nicht eingerichtet.")
+	case errors.Is(err, rooms.ErrInsufficientStorage):
+		writeErr(w, http.StatusInsufficientStorage, "insufficient_storage", "Der Server hat gerade zu wenig freien Speicherplatz. Bitte versuche es später erneut.")
 	case errors.Is(err, rooms.ErrUnknown):
 		writeErr(w, http.StatusNotFound, "user_not_found", "Dieses Konto gibt es nicht.")
 	case errors.As(err, &ie):
@@ -74,7 +76,7 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 			status = http.StatusNotFound
 		case "file_too_large":
 			status = http.StatusRequestEntityTooLarge
-		case "too_many_pending":
+		case "too_many_pending", "quota_exceeded":
 			status = http.StatusTooManyRequests
 		case "attachment_unavailable", "attachment_mismatch":
 			status = http.StatusConflict
@@ -185,6 +187,9 @@ func (s *Server) routesRooms() []Route {
 					TxnID   string          `json:"txn_id"`
 				}
 				if !decode(w, r, &in) {
+					return
+				}
+				if rateLimitedHTTP(w, s.rates.messages, actorFrom(r).UserID) {
 					return
 				}
 				ap, err := s.rooms.Send(r.Context(), actorFrom(r), r.PathValue("room"), in.Type, in.Content, in.TxnID)

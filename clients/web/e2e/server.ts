@@ -60,6 +60,10 @@ export async function start(): Promise<Running> {
     // Medienserver für Anrufe (ADR 0010): eigener freier Port, Loopback erlaubt (nur für diesen Test).
     SHIPIT_MEDIA_PORT: String(await freePort()),
     SHIPIT_MEDIA_ALLOW_LOOPBACK: "true",
+    // Drosselung je Konto (Prüfbericht M1): Einzelne Tests senden absichtlich viele Nachrichten in Folge (z. B. 60 zum
+    // Nachladen älterer Seiten). Sie prüfen den Verlauf, nicht die Drosselung; die prüfen die Go-Tests. Darum großer Puffer.
+    SHIPIT_RATE_MESSAGES_BURST: "500",
+    SHIPIT_RATE_UPLOADS_BURST: "100",
   };
   const ownerLink = run(env, ["invite", "-role", "owner", "-uses", "1", "-note", "e2e"]).split("\n").find((l) => l.includes("/#/einladung/"))!.trim();
   const child: ChildProcess = spawn(bin, [], { env, stdio: ["ignore", "ignore", "pipe"], detached: false });

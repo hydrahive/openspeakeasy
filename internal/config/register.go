@@ -160,4 +160,81 @@ var Fields = []Field{
 			"weil sie im echten Betrieb nie erreichbar sind und nur zur Verwirrung führen würden. Im Betrieb nie auf `true` setzen.",
 		Since: "M1",
 	},
+	{
+		Env:     "SHIPIT_RATE_MESSAGES_PER_SEC",
+		Default: "5",
+		Example: "5",
+		Summary: "Drosselung für Nachrichten je Konto: erlaubte Rate in Nachrichten je Sekunde (Token-Bucket, Prüfbericht M1).",
+		Details: "Nur im Arbeitsspeicher, nicht persistiert; ein Neustart setzt die Zähler zurück. Gilt je Konto, nicht je " +
+			"Adresse (mehrere Konten können sich eine Adresse teilen). Wird die Rate überschritten, antwortet die " +
+			"HTTP-Schnittstelle mit 429 und `Retry-After`, der Echtzeit-Kanal mit dem Fehlercode `rate_limited`. Der " +
+			"Puffer (`SHIPIT_RATE_MESSAGES_BURST`) lässt kurze Bursts zu (schnelles Tippen mehrerer Nachrichten); erst " +
+			"dauerhaftes Überschreiten der Rate wird gebremst.",
+		Since: "M1",
+	},
+	{
+		Env:     "SHIPIT_RATE_MESSAGES_BURST",
+		Default: "20",
+		Example: "20",
+		Summary: "Drosselung für Nachrichten je Konto: Puffergröße (wie viele Nachrichten auf einen Schlag erlaubt sind).",
+		Details: "Siehe `SHIPIT_RATE_MESSAGES_PER_SEC`.",
+		Since:   "M1",
+	},
+	{
+		Env:     "SHIPIT_RATE_CALLS_PER_SEC",
+		Default: "0.3333333333333333",
+		Example: "0.3333333333333333",
+		Summary: "Drosselung für Anrufe (call_start) je Konto: erlaubte Rate in Anrufversuchen je Sekunde.",
+		Details: "Standard entspricht einem Anrufversuch alle 3 Sekunden. Bremst wiederholtes Anklingeln (Dauerklingeln " +
+			"eines fremden Kontos). Siehe `SHIPIT_RATE_MESSAGES_PER_SEC` für die Funktionsweise.",
+		Since: "M1",
+	},
+	{
+		Env:     "SHIPIT_RATE_CALLS_BURST",
+		Default: "3",
+		Example: "3",
+		Summary: "Drosselung für Anrufe je Konto: Puffergröße.",
+		Details: "Siehe `SHIPIT_RATE_CALLS_PER_SEC`.",
+		Since:   "M1",
+	},
+	{
+		Env:     "SHIPIT_RATE_UPLOADS_PER_SEC",
+		Default: "2",
+		Example: "2",
+		Summary: "Drosselung für Uploads je Konto: erlaubte Rate in Uploads je Sekunde.",
+		Details: "Siehe `SHIPIT_RATE_MESSAGES_PER_SEC` für die Funktionsweise. Ergänzt, nicht ersetzt, die Grenze von " +
+			"20 gleichzeitig ungesendeten Uploads je Konto (`MaxPendingUploads`) und das Tageskontingent " +
+			"(`SHIPIT_ATTACH_QUOTA_MB`).",
+		Since: "M1",
+	},
+	{
+		Env:     "SHIPIT_RATE_UPLOADS_BURST",
+		Default: "10",
+		Example: "10",
+		Summary: "Drosselung für Uploads je Konto: Puffergröße.",
+		Details: "Siehe `SHIPIT_RATE_UPLOADS_PER_SEC`.",
+		Since:   "M1",
+	},
+	{
+		Env:     "SHIPIT_ATTACH_QUOTA_MB",
+		Default: "500",
+		Example: "500",
+		Summary: "Tageskontingent für Anhänge je Konto in MiB (Prüfbericht M2).",
+		Details: "Zählt die Größe aller Anhänge, die ein Konto in den letzten 24 Stunden hochgeladen hat (gleitendes " +
+			"Fenster, nicht Kalendertag). Ist das Kontingent erreicht, lehnt der Server weitere Uploads mit 429 ab. " +
+			"Das Kontingent gilt auch bei gleichzeitigen Uploads (Platz wird vor dem Speichern vorgemerkt, wie bei " +
+			"der Grenze `MaxPendingUploads`, Prüfbericht A1).",
+		Since: "M1",
+	},
+	{
+		Env:     "SHIPIT_ATTACH_MIN_FREE_MB",
+		Default: "1024",
+		Example: "1024",
+		Summary: "Mindest-Freispeicher im Datenverzeichnis in MiB, unterhalb dessen Uploads abgelehnt werden (Prüfbericht M2).",
+		Details: "Vor jedem Upload prüft der Server den freien Speicher im Anhangs-Verzeichnis (`SHIPIT_DATA_DIR`). " +
+			"Ist weniger als dieser Wert frei, antwortet der Server mit 507 (Insufficient Storage), unabhängig vom " +
+			"Kontingent des Kontos: Das schützt die Platte selbst, wenn viele Konten gemeinsam nah an ihr Kontingent " +
+			"kommen oder andere Daten des Servers (Datenbank, Protokolle) Platz brauchen.",
+		Since: "M1",
+	},
 }

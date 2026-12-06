@@ -33,6 +33,19 @@ type Config struct {
 	MediaPort          int
 	MediaPublicIPs     []string // leer = Adressen der Netzwerkschnittstellen verwenden
 	MediaAllowLoopback bool     // nur für Tests und lokale Entwicklung: Loopback-Kandidaten zulassen
+
+	// Drosselung je Konto (Prüfbericht M1, nur im Arbeitsspeicher, Token-Bucket): Rate als Ereignisse
+	// je Sekunde (RatePerSec, kann <1 sein, z. B. 0.33 für „1 alle 3 s“), Burst als Puffergröße.
+	RateMessagesPerSec float64
+	RateMessagesBurst  int
+	RateCallsPerSec    float64
+	RateCallsBurst     int
+	RateUploadsPerSec  float64
+	RateUploadsBurst   int
+
+	// Speicherkontingent für Anhänge je Konto (Prüfbericht M2).
+	AttachQuotaMB   int // Tageskontingent je Konto in MiB
+	AttachMinFreeMB int // Mindest-Freispeicher im Datenverzeichnis in MiB; Uploads darunter: 507
 }
 
 // ConfigFileEnv nennt die Umgebungsvariable, die auf eine optionale Konfigurationsdatei zeigt.
@@ -159,6 +172,54 @@ func Load(environ []string) (*Config, error) {
 			default:
 				problems = append(problems, fmt.Sprintf("%s: erwartet true oder false, war %q", f.Env, v))
 			}
+		case "SHIPIT_RATE_MESSAGES_PER_SEC":
+			n, err := strconv.ParseFloat(v, 64)
+			if err != nil || n <= 0 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet eine Zahl größer 0, war %q", f.Env, v))
+			}
+			c.RateMessagesPerSec = n
+		case "SHIPIT_RATE_MESSAGES_BURST":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 1, war %q", f.Env, v))
+			}
+			c.RateMessagesBurst = n
+		case "SHIPIT_RATE_CALLS_PER_SEC":
+			n, err := strconv.ParseFloat(v, 64)
+			if err != nil || n <= 0 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet eine Zahl größer 0, war %q", f.Env, v))
+			}
+			c.RateCallsPerSec = n
+		case "SHIPIT_RATE_CALLS_BURST":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 1, war %q", f.Env, v))
+			}
+			c.RateCallsBurst = n
+		case "SHIPIT_RATE_UPLOADS_PER_SEC":
+			n, err := strconv.ParseFloat(v, 64)
+			if err != nil || n <= 0 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet eine Zahl größer 0, war %q", f.Env, v))
+			}
+			c.RateUploadsPerSec = n
+		case "SHIPIT_RATE_UPLOADS_BURST":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 1, war %q", f.Env, v))
+			}
+			c.RateUploadsBurst = n
+		case "SHIPIT_ATTACH_QUOTA_MB":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 1, war %q", f.Env, v))
+			}
+			c.AttachQuotaMB = n
+		case "SHIPIT_ATTACH_MIN_FREE_MB":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				problems = append(problems, fmt.Sprintf("%s: erwartet eine ganze Zahl ab 0, war %q", f.Env, v))
+			}
+			c.AttachMinFreeMB = n
 		}
 	}
 	if u, err := url.Parse(c.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
@@ -242,17 +303,22 @@ func readEnvFile(path string) (map[string]string, error) {
 // Redacted liefert eine Beschreibung der Konfiguration ohne Geheimnisse (für das Startprotokoll).
 func (c *Config) Redacted() map[string]string {
 	return map[string]string{
-		"server_name":      c.ServerName,
-		"public_base_url":  c.PublicBaseURL,
-		"data_dir":         c.DataDir,
-		"listen":           c.Listen,
-		"log_level":        c.LogLevel,
-		"database":         "gesetzt",
-		"session_days":     strconv.Itoa(c.SessionDays),
-		"proxy_header":     c.ProxyHeader,
-		"trusted_proxies":  strconv.Itoa(len(c.TrustedProxies)) + " Eintrag/Einträge (leer: nur Loopback)",
-		"media_port":       strconv.Itoa(c.MediaPort),
-		"media_public_ips": strings.Join(c.MediaPublicIPs, ","),
+		"server_name":        c.ServerName,
+		"public_base_url":    c.PublicBaseURL,
+		"data_dir":           c.DataDir,
+		"listen":             c.Listen,
+		"log_level":          c.LogLevel,
+		"database":           "gesetzt",
+		"session_days":       strconv.Itoa(c.SessionDays),
+		"proxy_header":       c.ProxyHeader,
+		"trusted_proxies":    strconv.Itoa(len(c.TrustedProxies)) + " Eintrag/Einträge (leer: nur Loopback)",
+		"media_port":         strconv.Itoa(c.MediaPort),
+		"media_public_ips":   strings.Join(c.MediaPublicIPs, ","),
+		"rate_messages":      fmt.Sprintf("%g/s Puffer %d", c.RateMessagesPerSec, c.RateMessagesBurst),
+		"rate_calls":         fmt.Sprintf("%g/s Puffer %d", c.RateCallsPerSec, c.RateCallsBurst),
+		"rate_uploads":       fmt.Sprintf("%g/s Puffer %d", c.RateUploadsPerSec, c.RateUploadsBurst),
+		"attach_quota_mb":    strconv.Itoa(c.AttachQuotaMB),
+		"attach_min_free_mb": strconv.Itoa(c.AttachMinFreeMB),
 	}
 }
 

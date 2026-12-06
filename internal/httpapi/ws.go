@@ -472,6 +472,13 @@ func (w *wsConn) send(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
 		return
 	}
+	// Drosselung je Konto (Prüfbericht M1): ohne Grenze konnte ein Konto beliebig viele Nachrichten
+	// in kurzer Zeit senden (gemessen 300 in 346 ms). Der Fehlercode ist stabil (`rate_limited`),
+	// anders als bei HTTP gibt es hier kein Retry-After (WebSocket-Nachrichten tragen keine Kopfzeilen).
+	if ok, _ := w.s.rates.messages.Allow(w.actor.UserID); !ok {
+		w.fail(in.ID, "rate_limited", "Zu viele Nachrichten in kurzer Zeit. Bitte warte kurz.")
+		return
+	}
 	ap, err := w.s.rooms.Send(w.ctx, w.actor, in.RoomID, in.EventType, in.Content, in.TxnID)
 	if err != nil {
 		w.roomErr(in.ID, err)

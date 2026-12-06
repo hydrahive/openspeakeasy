@@ -54,6 +54,7 @@ type Server struct {
 	// eines älteren Tests las sie noch, während ein neuerer Test sie änderte (Datenrennen, von -race
 	// gemeldet). Jeder Server hat jetzt seinen eigenen Wert; das Verhalten je Verbindung ist unverändert.
 	wsSessionCheckEvery time.Duration
+	rates               *rateLimiters // Drosselung je Konto (Prüfbericht M1)
 }
 
 // defaultWSSessionCheckEvery ist der Standardwert außerhalb von Tests.
@@ -90,7 +91,36 @@ func NewServer(d Deps) *Server {
 	s.mediaParts = newMediaParticipants()
 	s.callsEnv = &callsEnv{log: l, conns: s.callConns, media: d.Media, now: now}
 	s.calls = calls.New(s.callsEnv, d.CallsCfg)
+	s.rates = newRateLimiters(
+		rateLimiterConfig{Interval: perSecToInterval(orDefault(cfg.RateMessagesPerSec, 5)), Burst: orDefaultInt(cfg.RateMessagesBurst, 20)},
+		rateLimiterConfig{Interval: perSecToInterval(orDefault(cfg.RateCallsPerSec, 1.0/3)), Burst: orDefaultInt(cfg.RateCallsBurst, 3)},
+		rateLimiterConfig{Interval: perSecToInterval(orDefault(cfg.RateUploadsPerSec, 2)), Burst: orDefaultInt(cfg.RateUploadsBurst, 10)},
+		now,
+	)
 	return s
+}
+
+// orDefault/orDefaultInt liefern v, außer es ist der Nullwert (0): Dann gilt def. So braucht
+// NewServer(Deps{}) (Dokumentationserzeugung, Tests ohne eigene Config) keine eigene Config mit
+// allen Rate-Feldern — dieselbe Technik wie calls.New für RingTimeout/GoneTimeout.
+func orDefault(v, def float64) float64 {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
+func orDefaultInt(v, def int) int {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
+// perSecToInterval wandelt eine Rate (Ereignisse je Sekunde) in das Nachfüll-Intervall eines
+// Token-Bucket um (Zeit, nach der genau ein Token nachwächst).
+func perSecToInterval(perSec float64) time.Duration {
+	return time.Duration(float64(time.Second) / perSec)
 }
 
 type nopWriter struct{}
