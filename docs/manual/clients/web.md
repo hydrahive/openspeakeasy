@@ -32,7 +32,7 @@ Ein Konto bekommst du nur mit einem **Einladungslink**. Er sieht so aus: `https:
 1. Öffne den Einladungslink. Es erscheint die Seite **Konto anlegen**.
 2. Wähle einen **Benutzernamen**: 3 bis 32 Zeichen, nur `a–z`, `0–9`, Punkt, Unterstrich und Bindestrich, am Anfang ein Buchstabe oder eine Ziffer. Groß- und Kleinschreibung wird nicht unterschieden (`Anna` wird `anna`). Darunter siehst du sofort deine Kennung, zum Beispiel `@anna:chat.example.org`.
 3. Wähle einen **Anzeigenamen** (1 bis 64 Zeichen) und ein **Passwort** (mindestens 10 Zeichen, höchstens 256 Bytes). Es gibt keine Pflicht zu Sonderzeichen; ein langer Satz ist besser als ein kurzes kompliziertes Passwort. Das Passwort darf nicht aus einem einzigen wiederholten Zeichen bestehen und nicht dem Benutzernamen ähneln.
-4. Wiederhole das Passwort und wähle **Konto anlegen**. Du bist danach angemeldet und siehst die Startseite („Hallo …“).
+4. Wiederhole das Passwort und wähle **Konto anlegen**. Du bist danach angemeldet und siehst die Startseite („Willkommen“).
 
 Der Code verschwindet danach aus der Adresszeile des Browsers, damit er nicht im Verlauf oder in einer Bildschirmfreigabe stehen bleibt.
 
@@ -46,15 +46,15 @@ Nach **10 Fehlversuchen innerhalb von 10 Minuten** (je Benutzername und je Adres
 
 ## Bedienung
 
-Das Menü oben enthält: **Geräte**, **Passwort**, **Abmelden** und, nur für Besitzer, **Einladungen**.
+Es gibt **keine Kopfleiste und keine Fußzeile** mehr. Geräte, Passwort, Abmelden (und, nur für Besitzer, Einladungen) sowie die Serverversion stehen im **Menü hinter dem Zahnrad** in der Nutzerleiste unten links (Klick auf ⚙ neben deinem Namen).
 
 ### Aufbau der Seite
 
 Angemeldet zeigt der Client vier Bereiche nebeneinander (an Discord und TeamSpeak angelehnt, Entwurf abgenommen):
 
 - **Server-Leiste** (ganz links, schmal): zeigt den Namen deines Servers als Kürzel. Es gibt heute nur den eigenen Server; mehrere Serverkonten in einem Client sind geplant (M7).
-- **Kanalliste** (links daneben): deine **Räume** und **Direktnachrichten** in zwei Kategorien, mit Zähler-Abzeichen für Ungelesenes und Erwähnungen, dem gerade offenen Raum hervorgehoben. Unten steht eine **Nutzerleiste** mit deinem Namen.
-- **Hauptbereich** (Mitte): Verlauf und Eingabefeld des gerade offenen Raums, oder — ohne offenen Raum — die Begrüßung mit der Suche nach Direktnachrichten und (als Besitzer) dem Formular zum Anlegen eines Raums.
+- **Kanalliste** (links daneben): deine **Räume** und **Direktnachrichten** in zwei Kategorien, mit Zähler-Abzeichen für Ungelesenes und Erwähnungen, dem gerade offenen Raum hervorgehoben. Ein **„+“ neben der Kategorie** öffnet einen Dialog: bei „Räume“ zum Anlegen eines Raums (nur Besitzer), bei „Direktnachrichten“ zur Suche nach einer Person. Unten steht die **Nutzerleiste** mit deinem Namen, deiner Anwesenheit und dem Zahnrad-Menü.
+- **Hauptbereich** (Mitte): Verlauf und Eingabefeld des gerade offenen Raums. Ohne offenen Raum zeigt er eine schlichte Begrüßung im selben Rahmen; das Anlegen eines Raums oder einer Direktnachricht läuft über die „+“-Knöpfe der Kanalliste. Der Hinweis „Nicht Ende-zu-Ende verschlüsselt“ steht hier (und während eines Gesprächs in der Anrufleiste), nicht mehr in einer app-weiten Fußzeile.
 - **Mitgliederliste** (rechts, nur bei Räumen, nicht bei Direktnachrichten): wer den Raum lesen darf, getrennt nach **Online** und **Offline**, mit Avatar (Initialen auf farbigem Grund) und Anwesenheitspunkt.
 
 In einem schmalen Fenster (Smartphone-Breite) wird die Mitgliederliste ausgeblendet, damit Verlauf und Eingabe nutzbar bleiben; die übrige Bedienung ändert sich nicht.
@@ -100,11 +100,11 @@ Ruft dich jemand an, während du selbst gerade bei ihm anklingelst, gilt das als
 
 ### Räume anlegen und Mitglieder verwalten (nur Besitzer)
 
-Ohne offenen Raum (Begrüßungsseite) legst du mit **Raum anlegen** einen Raum an (Name 1 bis 64 Zeichen, offen oder privat). Wer einen privaten Raum anlegt, ist dessen Mitglied. In einem privaten Raum steht **Mitglieder verwalten**: Benutzername eingeben und **Hinzufügen** oder **Entfernen**. Das wirkt sofort: Ein entfernter Nutzer verliert in seinem offenen Fenster den Zugriff und bekommt nichts Neues mehr. **Ein Besitzer ist nicht automatisch Mitglied privater Räume**, die er nicht selbst angelegt hat; er muss sich eintragen, um dort zu lesen.
+Mit dem **„+“ neben der Kategorie „Räume“** in der Kanalliste (nur Besitzer) öffnest du den Dialog **Raum anlegen** (Name 1 bis 64 Zeichen, offen oder privat). Wer einen privaten Raum anlegt, ist dessen Mitglied. In einem privaten Raum steht **Mitglieder verwalten**: Benutzername eingeben und **Hinzufügen** oder **Entfernen**. Das wirkt sofort: Ein entfernter Nutzer verliert in seinem offenen Fenster den Zugriff und bekommt nichts Neues mehr. **Ein Besitzer ist nicht automatisch Mitglied privater Räume**, die er nicht selbst angelegt hat; er muss sich eintragen, um dort zu lesen.
 
 ### Geräte ansehen und abmelden
 
-Unter **Geräte** siehst du alle Geräte, auf denen du angemeldet bist, mit Anmelde- und letzter Aktivitätszeit. Das aktuelle Gerät ist mit „dieses Gerät“ markiert.
+Im Menü der Nutzerleiste (Zahnrad) unter **Geräte** siehst du alle Geräte, auf denen du angemeldet bist, mit Anmelde- und letzter Aktivitätszeit. Das aktuelle Gerät ist mit „dieses Gerät“ markiert.
 
 - **Abmelden** bei einem anderen Gerät beendet dessen Anmeldung **sofort**; das Gerät muss sich neu anmelden.
 - **Hier abmelden** beendet die Anmeldung auf dem Gerät, an dem du sitzt, und führt zur Anmeldeseite.
@@ -113,13 +113,13 @@ Kennst du ein Gerät nicht, melde es ab und ändere danach dein Passwort.
 
 ### Passwort ändern
 
-Unter **Passwort**: aktuelles Passwort, neues Passwort, Wiederholung. Bei Erfolg erscheint „Dein Passwort wurde geändert.“ **Alle anderen Geräte werden abgemeldet**, das aktuelle bleibt angemeldet. Ein falsches aktuelles Passwort wird am Feld gemeldet; dann ändert sich nichts.
+Im Menü der Nutzerleiste unter **Passwort**: aktuelles Passwort, neues Passwort, Wiederholung. Bei Erfolg erscheint „Dein Passwort wurde geändert.“ **Alle anderen Geräte werden abgemeldet**, das aktuelle bleibt angemeldet. Ein falsches aktuelles Passwort wird am Feld gemeldet; dann ändert sich nichts.
 
 Hast du dein Passwort vergessen, kann der Betreiber ein neues setzen ([Server betreiben](../server/betrieb.md)); dabei werden alle deine Geräte abgemeldet. Eine Funktion „Passwort per E-Mail zurücksetzen“ gibt es nicht.
 
 ### Einladungen erstellen (nur Besitzer)
 
-Unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, **wie viele Tage** sie gilt und optional eine **Notiz** (nur für dich sichtbar). Nach **Einladung erstellen** erscheint der Einladungslink **genau einmal**; kopiere ihn sofort. Der Server speichert nur einen Hash, deshalb lässt sich der Link später nicht mehr anzeigen. In der Liste siehst du den Zustand jeder Einladung (offen, verbraucht, abgelaufen, zurückgezogen). **Zurückziehen** macht eine offene Einladung unbrauchbar; schon angelegte Konten bleiben bestehen. Mitglieder (keine Besitzer) sehen diesen Menüpunkt nicht und werden beim Aufruf der Seite abgewiesen („Kein Zugriff“).
+Im Menü der Nutzerleiste unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, **wie viele Tage** sie gilt und optional eine **Notiz** (nur für dich sichtbar). Nach **Einladung erstellen** erscheint der Einladungslink **genau einmal**; kopiere ihn sofort. Der Server speichert nur einen Hash, deshalb lässt sich der Link später nicht mehr anzeigen. In der Liste siehst du den Zustand jeder Einladung (offen, verbraucht, abgelaufen, zurückgezogen). **Zurückziehen** macht eine offene Einladung unbrauchbar; schon angelegte Konten bleiben bestehen. Mitglieder (keine Besitzer) sehen diesen Menüpunkt nicht und werden beim Aufruf der Seite abgewiesen („Kein Zugriff“).
 
 ### Noch nicht gebaut (geplant)
 
@@ -131,7 +131,7 @@ Der Web-Client hat in dieser Version **keine Einstellungsseite**. Das **Mikrofon
 
 ## Berechtigungen und Datenschutz
 
-- **Nicht Ende-zu-Ende verschlüsselt:** Die Fußzeile jeder Seite sagt es: Der Betreiber dieses Servers kann Inhalte technisch lesen. Ende-zu-Ende folgt mit M2. Im Browser vertraust du außerdem dem Betreiber, dass er ehrlichen Client-Code ausliefert.
+- **Nicht Ende-zu-Ende verschlüsselt:** Der Hinweis steht in jedem Raum über der Eingabe und während eines Gesprächs in der Anrufleiste: Der Betreiber dieses Servers kann Inhalte technisch lesen. Ende-zu-Ende folgt mit M2. Im Browser vertraust du außerdem dem Betreiber, dass er ehrlichen Client-Code ausliefert.
 - **Anmeldung:** Der Browser bekommt ein Cookie, das für Skripte der Seite **nicht lesbar** ist (`HttpOnly`, im Test geprüft: `document.cookie` ist leer), nur über `https` gesendet wird und nicht an fremde Seiten mitgeschickt wird (`SameSite=Strict`). Es gilt standardmäßig 30 Tage (`SHIPIT_SESSION_DAYS`).
 - **Was der Server speichert:** dein Passwort nur als Argon2id-Hash, Anmelde- und Einladungscodes nur als SHA-256-Hash. Ein Abzug der Datenbank enthält keine nutzbaren Codes. **Nachrichten stehen im Klartext in der Datenbank.** Löschst du eine Nachricht, entfernt der Server ihren Text und den aller Bearbeitungen aus der Datenbank (am laufenden Server geprüft); Datenbanksicherungen von vorher behalten ihn. Jede Nachricht trägt die Signatur des Servers; sie macht nachträgliche Änderungen an gespeicherten Nachrichten sichtbar (Näheres im [Protokoll](../konzepte/protokoll.md)). Zu jedem Gerät speichert er einen Namen wie „Chrome auf Linux“ (aus der Browserkennung geraten) und die Zeiten.
 - **Schutz der Seite:** Der Server sendet strenge Sicherheits-Kopfzeilen (u. a. Content-Security-Policy ohne eingebettete Skripte, keine Einbettung in fremde Seiten). Im Browser-Test gab es keine Verstöße.

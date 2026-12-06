@@ -108,8 +108,43 @@ function Dot({ online, asIcon }: { online: boolean; asIcon?: boolean }) {
   );
 }
 
-export function RoomList({ user, unread, onCall, callBusy }: { user: User; unread: UnreadApi; onCall?: StartCall; callBusy: boolean }) {
+/** Startseite ohne gewählten Raum: im Rahmen der abgenommenen Vorschau (leerer Hauptbereich statt
+ * Formularseite). Raum anlegen und Direktnachricht beginnen laufen über die „+“-Knöpfe der Kanalliste
+ * (Sidebar), nicht mehr über Formulare auf dieser Seite. */
+export function RoomList({ user, unread }: { user: User; unread: UnreadApi }) {
   const { rooms, error } = useRoomsState(unread);
+  return (
+    <section className="welcome">
+      <div className="room-head">
+        <h1>Willkommen</h1>
+      </div>
+      <div className="welcome-content">
+        <ErrorBox error={error} />
+        <p className="hint">
+          Angemeldet als <code>{user.id}</code>.
+        </p>
+        {rooms === null ? (
+          <p>Lade …</p>
+        ) : (
+          <>
+            {rooms.filter((r) => r.kind !== "dm").length === 0 && (
+              <p className="hint">
+                {user.role === "owner" ? "Noch kein Raum. Lege links bei „Räume“ mit + den ersten an." : "Es gibt noch keinen Raum, den du sehen kannst."}
+              </p>
+            )}
+            {rooms.filter((r) => r.kind === "dm").length === 0 && (
+              <p className="hint">Noch keine Direktnachricht. Beginne links bei „Direktnachrichten“ mit + eine Unterhaltung.</p>
+            )}
+          </>
+        )}
+        <p className="hint">Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann Inhalte technisch lesen.</p>
+      </div>
+    </section>
+  );
+}
+
+/** Formular „Raum anlegen“ im Dialog hinter dem „+“ neben der Kategorie „Räume“. */
+function CreateRoomDialogContent({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
   const [vis, setVis] = useState<"community" | "private">("community");
   const [busy, setBusy] = useState(false);
@@ -121,6 +156,7 @@ export function RoomList({ user, unread, onCall, callBusy }: { user: User; unrea
     try {
       const { room } = await api.createRoom(name, vis);
       setName("");
+      onDone();
       navigate("/raum/" + encodeURIComponent(room.room_id));
     } catch (e) {
       setCreateErr(errorText(e));
@@ -130,58 +166,72 @@ export function RoomList({ user, unread, onCall, callBusy }: { user: User; unrea
   }
 
   return (
-    <section className="card">
-      <h1>Hallo {user.display_name}</h1>
-      <p className="lead">
-        Du bist angemeldet als <code>{user.id}</code>.
-      </p>
-      {/* Die Listen der Räume und Direktnachrichten selbst stehen dauerhaft in der Kanalliste links
-          (Sidebar, Discord/TeamSpeak-Stil); hier nur der leere Zustand, die Suche und das Anlegen. */}
-      <ErrorBox error={error} />
-      {rooms === null ? (
-        <p>Lade …</p>
-      ) : (
-        <>
-          {rooms.filter((r) => r.kind !== "dm").length === 0 && (
-            <p className="hint">{user.role === "owner" ? "Noch kein Raum. Lege unten den ersten an." : "Es gibt noch keinen Raum, den du sehen kannst."}</p>
-          )}
-          {rooms.filter((r) => r.kind === "dm").length === 0 && <p className="hint">Noch keine Direktnachricht. Suche unten ein Konto.</p>}
-        </>
-      )}
-      <DirectSearch me={user.username} onCall={onCall} callBusy={callBusy} />
-      {user.role === "owner" && (
-        <Form label="Raum anlegen" onSubmit={() => void create()}>
-          <h2>Raum anlegen</h2>
-          <Field name="room_name" label="Raumname" value={name} onChange={setName} />
-          <div className="field">
-            <label htmlFor="room_vis">Sichtbarkeit</label>
-            <select id="room_vis" value={vis} onChange={(ev) => setVis(ev.target.value as "community" | "private")}>
-              <option value="community">Offen: jedes Konto auf diesem Server</option>
-              <option value="private">Privat: nur eingetragene Mitglieder</option>
-            </select>
-          </div>
-          <ErrorBox error={createErr} />
+    <>
+      <h2>Raum anlegen</h2>
+      <Form label="Raum anlegen" onSubmit={() => void create()}>
+        <Field name="room_name" label="Raumname" value={name} onChange={setName} />
+        <div className="field">
+          <label htmlFor="room_vis">Sichtbarkeit</label>
+          <select id="room_vis" value={vis} onChange={(ev) => setVis(ev.target.value as "community" | "private")}>
+            <option value="community">Offen: jedes Konto auf diesem Server</option>
+            <option value="private">Privat: nur eingetragene Mitglieder</option>
+          </select>
+        </div>
+        <ErrorBox error={createErr} />
+        <div className="row end">
           <Button type="submit" kind="primary" busy={busy}>
             Raum anlegen
           </Button>
-        </Form>
-      )}
-    </section>
+          <Button onClick={onDone}>Abbrechen</Button>
+        </div>
+      </Form>
+    </>
   );
 }
 
-/** Schmale Kanalliste links (Discord/TeamSpeak-Stil der abgenommenen Vorschau): Räume und
+/** Schmale Kanalliste links (Discord/TeamSpeak-Stil der abgenommenen Vorschau, Klasse "side"): Räume und
  * Direktnachrichten in eigenen Kategorien, mit Zähler-Abzeichen; die aktuell offene Seite ist markiert.
- * Zeigt dieselben Daten wie RoomList, nur als dauerhaft sichtbare Leiste statt als eigene Seite. */
-export function Sidebar({ user, unread, online, activeRoomId, serverName }: { user: User; unread: UnreadApi; online: Online; activeRoomId: string | null; serverName: string }) {
+ * „+“ neben der Kategorie öffnet den passenden Dialog (Raum anlegen bzw. Direktnachricht beginnen). Die
+ * Nutzerleiste unten (Klasse "me") trägt das Menü mit den Kontoseiten (Geräte, Einladungen, Passwort,
+ * Abmelden) und der Serverversion, das früher in der Kopfleiste stand. */
+export function Sidebar({
+  user,
+  unread,
+  online,
+  activeRoomId,
+  serverName,
+  serverVersion,
+  onSignOut,
+  onCall,
+  callBusy,
+}: {
+  user: User;
+  unread: UnreadApi;
+  online: Online;
+  activeRoomId: string | null;
+  serverName: string;
+  serverVersion: string;
+  onSignOut: () => void;
+  onCall?: StartCall;
+  callBusy: boolean;
+}) {
   const { rooms } = useRoomsState(unread);
   const roomsOnly = (rooms ?? []).filter((r) => r.kind !== "dm");
   const dms = (rooms ?? []).filter((r) => r.kind === "dm");
+  const [dialog, setDialog] = useState<"room" | "dm" | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
     <nav className="side" aria-label="Kanäle">
       <h2>{serverName || "Server"}</h2>
       <div className="scroll">
-        <div className="cat">Räume</div>
+        <div className="cat">
+          <span>Räume</span>
+          {user.role === "owner" && (
+            <button type="button" className="linklike add" aria-label="Raum anlegen" title="Raum anlegen" onClick={() => setDialog("room")}>
+              +
+            </button>
+          )}
+        </div>
         <ul className="ch-list" aria-label="Räume">
           {roomsOnly.map((r) => {
             const c = countFor(r, unread.map);
@@ -203,7 +253,12 @@ export function Sidebar({ user, unread, online, activeRoomId, serverName }: { us
             );
           })}
         </ul>
-        <div className="cat">Direktnachrichten</div>
+        <div className="cat">
+          <span>Direktnachrichten</span>
+          <button type="button" className="linklike add" aria-label="Direktnachricht beginnen" title="Direktnachricht beginnen" onClick={() => setDialog("dm")}>
+            +
+          </button>
+        </div>
         <ul className="ch-list" aria-label="Direktnachrichten">
           {dms.map((r) => {
             const c = countFor(r, unread.map);
@@ -225,20 +280,58 @@ export function Sidebar({ user, unread, online, activeRoomId, serverName }: { us
           })}
         </ul>
       </div>
-      <div className="me-bar">
+      <div className="me">
         <Avatar name={user.display_name} size={32} />
         <div>
           <div className="lead-name">{user.display_name}</div>
           <p className="hint">online</p>
         </div>
+        <span className="sp" />
+        <button type="button" aria-haspopup="menu" aria-expanded={menuOpen} aria-label="Konto-Menü" title="Konto-Menü" onClick={() => setMenuOpen((o) => !o)}>
+          ⚙
+        </button>
+        {menuOpen && (
+          <nav aria-label="Hauptmenü" className="me-menu">
+            <a href="#/geraete" onClick={() => setMenuOpen(false)}>
+              Geräte
+            </a>
+            {user.role === "owner" && (
+              <a href="#/einladungen" onClick={() => setMenuOpen(false)}>
+                Einladungen
+              </a>
+            )}
+            <a href="#/passwort" onClick={() => setMenuOpen(false)}>
+              Passwort
+            </a>
+            <button type="button" className="linklike" onClick={onSignOut}>
+              Abmelden
+            </button>
+            <div className="me-version">Serverversion {serverVersion}</div>
+          </nav>
+        )}
       </div>
+      {dialog === "room" && (
+        <dialog open aria-label="Raum anlegen">
+          <CreateRoomDialogContent onDone={() => setDialog(null)} />
+        </dialog>
+      )}
+      {dialog === "dm" && (
+        <dialog open aria-label="Direktnachricht beginnen">
+          <h2>Direktnachricht beginnen</h2>
+          <DirectSearch me={user.username} onCall={onCall} callBusy={callBusy} onDone={() => setDialog(null)} />
+          <div className="row end">
+            <Button onClick={() => setDialog(null)}>Schließen</Button>
+          </div>
+        </dialog>
+      )}
     </nav>
   );
 }
 
 /** Sucht ein Konto und öffnet die Direktnachricht mit ihm. Dies ist zugleich die Mitgliederliste des
- * Plans (Abschnitt M1 Nr. 7: „aus DM oder Mitgliederliste“ anrufen). */
-function DirectSearch({ me, onCall, callBusy }: { me: string; onCall?: StartCall; callBusy: boolean }) {
+ * Plans (Abschnitt M1 Nr. 7: „aus DM oder Mitgliederliste“ anrufen). Läuft im Dialog hinter dem „+“ der
+ * Kategorie „Direktnachrichten“. */
+function DirectSearch({ me, onCall, callBusy, onDone }: { me: string; onCall?: StartCall; callBusy: boolean; onDone?: () => void }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Peer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -259,6 +352,7 @@ function DirectSearch({ me, onCall, callBusy }: { me: string; onCall?: StartCall
     setError(null);
     try {
       const { room } = await api.openDM(p.username);
+      onDone?.();
       navigate("/raum/" + encodeURIComponent(room.room_id));
     } catch (e) {
       setError(errorText(e));
@@ -884,6 +978,8 @@ function MessageView(props: {
 
   return (
     <article className={"msg" + (mine ? " mine" : "") + (msg.deleted ? " deleted" : "")} data-seq={root.seq} data-event={root.event_id}>
+      <Avatar name={shortName(root.sender)} size={32} />
+      <div className="msg-main">
       <header>
         <strong>{shortName(root.sender)}</strong> <time dateTime={new Date(root.ts).toISOString()}>{timeOf(root.ts)}</time>
         {msg.edited && !msg.deleted && <span className="badge">bearbeitet</span>}
@@ -967,6 +1063,7 @@ function MessageView(props: {
           )}
         </footer>
       )}
+      </div>
     </article>
   );
 }
@@ -987,7 +1084,7 @@ function Members({ roomId }: { roomId: string }) {
     }
   }
   return (
-    <details className="members">
+    <details className="member-list-manage">
       <summary>Mitglieder verwalten</summary>
       <Form label="Mitglied ändern" onSubmit={() => void act(true)}>
         <Field name="member_name" label="Benutzername" value={name} onChange={setName} />
@@ -1024,11 +1121,11 @@ export function MemberPanel({ roomId, online }: { roomId: string; online: Online
       alive = false;
     };
   }, [roomId]);
-  if (members === null) return <aside className="member-list" aria-label="Mitglieder" />;
+  if (members === null) return <aside className="members" aria-label="Mitglieder" />;
   const on = members.filter((m) => isOnline(online, m.username));
   const off = members.filter((m) => !isOnline(online, m.username));
   return (
-    <aside className="member-list" aria-label="Mitglieder">
+    <aside className="members" aria-label="Mitglieder">
       {on.length > 0 && <div className="cat">Online — {on.length}</div>}
       {on.map((m) => (
         <MemberRow key={m.id} m={m} online />
@@ -1045,7 +1142,7 @@ function MemberRow({ m, online }: { m: Member; online: boolean }) {
   return (
     <div className="mem">
       <span className="av-wrap">
-        <Avatar name={m.display_name || m.username} size={28} />
+        <Avatar name={m.display_name || m.username} size={32} />
         <Dot online={online} asIcon />
       </span>
       <div>

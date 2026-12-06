@@ -23,7 +23,8 @@ describe("App", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Anmelden" })).toBeTruthy();
     expect(screen.getByText("chat.example.org", { selector: "strong" })).toBeTruthy();
-    expect(screen.getByText(/Nicht Ende-zu-Ende verschlüsselt/)).toBeTruthy();
+    // Der E2E-Hinweis steht wie in der Vorschau im Hauptbereich (Startseite/Raum/Anruf), nicht mehr in
+    // einer app-weiten Fußzeile; auf der Anmeldeseite (noch kein Raum möglich) erscheint er darum nicht.
   });
 
   it("zeigt Fehler beim Anmelden und verrät nicht, ob der Benutzer existiert", async () => {
@@ -57,6 +58,7 @@ describe("App", () => {
     await user.type(screen.getByLabelText("Passwort"), "korrektes pferd batterie");
     await user.click(screen.getByRole("button", { name: "Anmelden" }));
     expect(await screen.findByText("@anna:chat.example.org")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Konto-Menü" }));
     const menu = screen.getByRole("navigation", { name: "Hauptmenü" });
     expect(within(menu).queryByRole("link", { name: "Einladungen" })).toBeNull(); // Mitglied sieht keine Einladungsverwaltung
     expect(screen.queryByRole("link", { name: "Einladungen" })).toBeNull(); // und auch keinen Hinweis im Text
@@ -69,7 +71,9 @@ describe("App", () => {
       return json(200, { user: { id: "@chef:chat.example.org", username: "chef", display_name: "Chef", role: "owner" } });
     });
     render(<App />);
-    const menu = await screen.findByRole("navigation", { name: "Hauptmenü" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Konto-Menü" }));
+    const menu = screen.getByRole("navigation", { name: "Hauptmenü" });
     expect(within(menu).getByRole("link", { name: "Einladungen" })).toBeTruthy();
   });
 

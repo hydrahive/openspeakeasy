@@ -104,18 +104,6 @@ export function App() {
 
   return (
     <>
-      <header className="top">
-        <a href="#/" className="brand">shipit-connect</a>
-        <span className="server" title="Servername">{serverName}</span>
-        {user && (
-          <nav aria-label="Hauptmenü">
-            <a href="#/geraete">Geräte</a>
-            {user.role === "owner" && <a href="#/einladungen">Einladungen</a>}
-            <a href="#/passwort">Passwort</a>
-            <button className="linklike" onClick={() => void api.logout().then(signedOut)}>Abmelden</button>
-          </nav>
-        )}
-      </header>
       {user && callsEnabled && (
         <IncomingCallBanner view={callSession.view} me={me} nameFor={callSession.nameFor} onAccept={callSession.accept} onDecline={callSession.decline} />
       )}
@@ -157,15 +145,23 @@ export function App() {
       {user && (route.name === "home" || route.name === "login" || route.name === "invite" || route.name === "room") && (
         <div className="app-shell with-members">
           <nav className="servers" aria-label="Server">
-            <span className="srv" title={serverName}>
+            <span className="srv act" title={serverName}>
               {(serverName || "SC").slice(0, 2).toUpperCase()}
             </span>
           </nav>
-          <Sidebar user={user} unread={unread} online={online} activeRoomId={route.name === "room" ? route.id : null} serverName={serverName} />
+          <Sidebar
+            user={user}
+            unread={unread}
+            online={online}
+            activeRoomId={route.name === "room" ? route.id : null}
+            serverName={serverName}
+            serverVersion={cfg?.server_version ?? ""}
+            onSignOut={() => void api.logout().then(signedOut)}
+            onCall={callsEnabled ? callSession.startCall : undefined}
+            callBusy={callSession.view.call !== null}
+          />
           <main className="room-main">
-            {(route.name === "home" || route.name === "login" || route.name === "invite") && (
-              <RoomList user={user} unread={unread} onCall={callsEnabled ? callSession.startCall : undefined} callBusy={callSession.view.call !== null} />
-            )}
+            {(route.name === "home" || route.name === "login" || route.name === "invite") && <RoomList user={user} unread={unread} />}
             {route.name === "room" && rt && (
               <RoomView
                 key={route.id}
@@ -182,10 +178,6 @@ export function App() {
           </main>
         </div>
       )}
-      <footer>
-        <span>Serverversion {cfg?.server_version}</span>
-        <span>Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann Inhalte technisch lesen.</span>
-      </footer>
     </>
   );
 }
