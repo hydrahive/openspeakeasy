@@ -272,3 +272,28 @@ Sonst lautet das Ergebnis „abgelehnt“ mit dem passenden `E2EError.code`. Es 
 - **Testvektoren in der CI:** Die offiziellen MLS-WG-Vektoren (`mlswg/mls-implementations`, Ordner `test-vectors/`,
   Commit fest gepinnt, Lizenz vor Übernahme prüfen) laufen als Vitest gegen `ts-mls` 2.0.0. Mindestens für
   `crypto-basics`, `key-schedule`, `message-protection`, `welcome` und `tree-validation`, beschränkt auf Ciphersuite 1.
+
+  **Ergebnis (geprüft 2026-12-07):** Das Quell-Repository hat keine erkennbare Lizenzdatei (siehe
+  [`THIRD_PARTY.md`](../../THIRD_PARTY.md)); die Dateien liegen deshalb nicht im Repository, sondern werden von
+  `tools/mls-vectors/fetch.sh` zur Laufzeit vom gepinnten Commit geladen und per SHA-256 geprüft
+  (`clients/web/src/e2e/vectors/*.test.ts`). `ts-mls` 2.0.0 exportiert aus seinem öffentlichen Einstiegspunkt
+  (`"ts-mls"`) keine der Low-Level-Funktionen, die die Vektoren eigentlich verlangen (z. B. `SignWithLabel`,
+  `DeriveSecret`, `RefHash`, `protect`/`unprotectPrivateMessage`, `initializeEpoch`, `resolution`, `treeHash`,
+  `verifyLeafNodeSignature` sind alle intern). Echt geprüft wird deshalb, was mit der öffentlichen API möglich
+  ist, der Rest steht als `it.skip` mit einer Zeile Begründung:
+  - `crypto-basics`: HPKE-Schlüssel aus `encrypt_with_label` import-/exportieren und damit roh ver-/entschlüsseln
+    (1 geprüft, 6 übersprungen: SignWithLabel/VerifyWithLabel, DeriveSecret, DeriveTreeSecret, ExpandWithLabel,
+    EncryptWithLabel/DecryptWithLabel, RefHash sind nicht öffentlich).
+  - `key-schedule`: `exporter.secret` (`mlsExporter`) und `external_pub` (`HPKE.DeriveKeyPair`) für jede Epoche
+    nachgerechnet (2 geprüft, 1 übersprungen: die vollständige Schlüsselplan-Kette braucht `initializeEpoch`,
+    nicht öffentlich).
+  - `message-protection`: alle 5 Wire-Formate (`proposal_pub/_priv`, `commit_pub/_priv`, `application_priv`)
+    dekodiert und byte-genau wieder encodiert (5 geprüft, 3 übersprungen: die eigentliche Ver-/Entschlüsselung
+    braucht `protect`/`unprotectPrivateMessage`, nicht öffentlich).
+  - `welcome`: Welcome- und KeyPackage-Nachricht dekodiert/re-encodiert, `KeyPackageRef` passt zu einem Eintrag
+    in `welcome.secrets` (3 geprüft, 1 übersprungen: das Entschlüsseln der Gruppeninfo und die
+    Signatur-/Tag-Prüfung brauchen `decryptGroupSecrets`/`decryptGroupInfo`/`verifyGroupInfoSignature`, nicht
+    öffentlich).
+  - `tree-validation`: nur Formprüfung der geladenen Datei (gültiges Hex, passende Längen); kein öffentlicher
+    Decoder für den TLS-serialisierten `RatchetTree` vorhanden, daher alle 3 eigentlichen Prüfungen
+    (`resolution`, `treeHash`, `verifyParentHashes`/`verifyLeafNodeSignature`) übersprungen.

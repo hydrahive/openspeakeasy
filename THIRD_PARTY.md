@@ -87,7 +87,23 @@ Diese Bausteine sind im Plan vorgeschlagen. **Die Lizenz ist vor der Aufnahme zu
 |---|---|---|---|
 | Yjs | Zusammenführung gemeinsamer Texte | MIT (Datei `LICENSE` im Repository gelesen) | ja, 2026-12-05 |
 | `y-protocols` | Cursor und Anwesenheit im Editor | nach Wissen MIT | **nein** |
-| MLS-Testvektoren (`mlswg/mls-implementations`, `test-vectors/`) | nur Tests (CI, M2 Scheibe 1) | **offen**: Das Repository hat keine erkannte Lizenzdatei, vor der Übernahme klären | **nein** |
+
+## MLS-WG-Testvektoren: nur zur Laufzeit geladen, nicht im Repo (geprüft 2026-12-07)
+
+Die offizielle Testvektor-Suite der MLS-Arbeitsgruppe (`mlswg/mls-implementations`, Ordner `test-vectors/`,
+Abnahme-Abschnitt in [`docs/entwicklung/m2-s1-vertrag.md`](docs/entwicklung/m2-s1-vertrag.md)) hat **keine
+erkennbare Lizenzdatei**: GitHub meldet für das Repository `"license": null`, und die üblichen Pfade
+(`LICENSE`, `LICENSE.md`, `LICENSE.txt`, `NOTICE`, `COPYING`) liefern alle HTTP 404 (geprüft 2026-12-07). Laut
+`CONTRIBUTING.md` wird kein Quelltext aus anderen Projekten übernommen; dasselbe gilt hier für Daten ohne
+geklärte Lizenz. Die 5 Dateien, die `clients/web/src/e2e/vectors/*.test.ts` braucht (`crypto-basics.json`,
+`key-schedule.json`, `message-protection.json`, `welcome.json`, `tree-validation.json`), stehen deshalb **nicht
+im Repository** (`.gitignore`: `clients/web/.mls-vectors/`), sondern werden von `tools/mls-vectors/fetch.sh`
+von einem fest gepinnten Commit (`66e31c515528f7e69c4ad440fcedb733f4b0bf33`) geladen und vor jeder Verwendung
+gegen eine im Skript hinterlegte SHA-256-Summe geprüft (bei Abweichung bricht das Skript ab, ohne die Datei zu
+verwenden). Lokal ruft man das Skript einmal selbst auf; die CI tut es vor jedem Lauf
+(`.github/workflows/check.yml`, mit `actions/cache` auf den Commit als Schlüssel). Die Vektoren selbst sind
+reine Testdaten (Eingabe/Ausgabe-Zahlenwerte für kryptografische Funktionen), kein ausführbarer Code und
+landen nie im gebauten Client.
 
 ## Projektgrafiken (kein Material von Dritten)
 

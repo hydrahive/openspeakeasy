@@ -19,6 +19,9 @@ node_modules/
 !/internal/webui/dist/.gitkeep
 /clients/web/test-results/
 /clients/web/playwright-report/
+# Offizielle MLS-WG-Testvektoren: Lizenz ungeklärt (kein LICENSE in mlswg/mls-implementations), deshalb
+# nicht im Repo. tools/mls-vectors/fetch.sh lädt sie vom gepinnten Commit und prüft SHA-256.
+/clients/web/.mls-vectors/
 *.test
 coverage.out
 # Arbeitsbereich des Agenten (Scratch, Referenzklone, Logs): nicht Teil des Projekts

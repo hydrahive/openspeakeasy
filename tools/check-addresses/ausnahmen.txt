@@ -55,3 +55,9 @@ deploy/update.sh | http://127.0.0.1:8080 | Standardwert der lokalen /healthz-Pr�
 # überschreibbar) - das ist der Verteilweg des Projekts, keine Betreiberadresse eines laufenden Servers.
 deploy/update.sh | github.com | Verteilweg des Projekts selbst (GitHub-Release, REPO überschreibbar), keine Betreiberadresse
 deploy/update.sh | https://github.com | Verteilweg des Projekts selbst (GitHub-Release, REPO überschreibbar), keine Betreiberadresse
+
+# tools/mls-vectors/fetch.sh lädt die offiziellen MLS-WG-Testvektoren von einem fest gepinnten Commit
+# (mlswg/mls-implementations hat keine erkennbare Lizenzdatei, siehe THIRD_PARTY.md: deshalb nur
+# Laufzeitladen mit SHA-256-Prüfung statt Übernahme ins Repo). Quelle der Testvektoren, keine Betreiberadresse.
+tools/mls-vectors/fetch.sh | raw.githubusercontent.com | Quelle der offiziellen MLS-WG-Testvektoren (gepinnter Commit, SHA-256-geprüft), keine Betreiberadresse
+tools/mls-vectors/fetch.sh | https://raw.githubusercontent.com | Quelle der offiziellen MLS-WG-Testvektoren (gepinnter Commit, SHA-256-geprüft), keine Betreiberadresse
