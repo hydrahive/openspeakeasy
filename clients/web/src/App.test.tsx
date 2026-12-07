@@ -65,7 +65,7 @@ describe("App", () => {
     expect(screen.queryByRole("link", { name: "Einladungen" })).toBeNull(); // und auch keinen Hinweis im Text
   });
 
-  it("zeigt Besitzern den Menüpunkt Einladungen", async () => {
+  it("zeigt Besitzern den Menüpunkt Einladungen und Verwaltung, Mitgliedern keinen von beiden", async () => {
     stub((url) => {
       if (url === "/config") return json(200, cfg);
       if (url === "/api/v1/rooms") return json(200, { rooms: [] });
@@ -76,6 +76,20 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: "Konto-Menü" }));
     const menu = screen.getByRole("navigation", { name: "Hauptmenü" });
     expect(within(menu).getByRole("link", { name: "Einladungen" })).toBeTruthy();
+    expect(within(menu).getByRole("link", { name: "Verwaltung" })).toBeTruthy();
+  });
+
+  it("Mitglieder sehen keinen Menüpunkt Verwaltung", async () => {
+    stub((url) => {
+      if (url === "/config") return json(200, cfg);
+      if (url === "/api/v1/rooms") return json(200, { rooms: [] });
+      return json(200, { user: { id: "@anna:chat.example.org", username: "anna", display_name: "Anna", role: "member" } });
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Konto-Menü" }));
+    const menu = screen.getByRole("navigation", { name: "Hauptmenü" });
+    expect(within(menu).queryByRole("link", { name: "Verwaltung" })).toBeNull();
   });
 
   it("prüft bei der Registrierung, dass beide Passwörter gleich sind, ohne den Server zu fragen", async () => {

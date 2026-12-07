@@ -2,7 +2,7 @@
 titel: Web-Client (Desktopbrowser)
 zielgruppe: Nutzer
 stand: aktuell
-geprüft: 2026-12-06
+geprüft: 2026-12-07
 seit: M1
 vorlage: client
 ---
@@ -11,7 +11,7 @@ vorlage: client
 
 Der Web-Client läuft im Browser und wird vom Server selbst ausgeliefert. Es gibt keinen zentralen Server: Jeder Betreiber liefert den Client von seiner eigenen Adresse aus, und der Client spricht immer nur mit dem Server, von dem er geladen wurde.
 
-> **Umfang heute (M1, Scheiben 1 bis 6):** Du kannst ein Konto anlegen, dich anmelden, deine Geräte verwalten, dein Passwort ändern, Räume sehen, **Textnachrichten schreiben und in Echtzeit lesen**, eigene Nachrichten bearbeiten und löschen, in Fäden antworten, Code teilen, **Direktnachrichten führen, ungelesene Nachrichten gezählt sehen und Personen erwähnen**, **Dateien anhängen und sehen, wer online ist**, **ein privates Sprachgespräch mit einer Person führen**, und (als Besitzer) Einladungen erstellen und Räume anlegen. **Kamera, Gruppenanrufe, Bildschirmfreigabe und Editor gibt es noch nicht.** Sie sind weiter unten ausdrücklich als *geplant* gekennzeichnet. Das Sprachgespräch ist bisher nur zwischen zwei Browsern **auf einem Rechner** geprüft, nicht aus getrennten Netzen (siehe [Bekannte Grenzen](#bekannte-grenzen)).
+> **Umfang heute (M1, Scheiben 1 bis 6):** Du kannst ein Konto anlegen, dich anmelden, deine Geräte verwalten, dein Passwort ändern, Räume sehen, **Textnachrichten schreiben und in Echtzeit lesen**, eigene Nachrichten bearbeiten und löschen, in Fäden antworten, Code teilen, **Direktnachrichten führen, ungelesene Nachrichten gezählt sehen und Personen erwähnen**, **Dateien anhängen und sehen, wer online ist**, **ein privates Sprachgespräch mit einer Person führen**, eine **Nutzerkarte** mit Konto-Angaben öffnen, und (als Besitzer) Einladungen erstellen, Räume anlegen und **Konten über eine Verwaltungsseite sperren, entsperren und ihre Passwörter zurücksetzen**. **Kamera, Gruppenanrufe, Bildschirmfreigabe und Editor gibt es noch nicht.** Sie sind weiter unten ausdrücklich als *geplant* gekennzeichnet. Das Sprachgespräch ist bisher nur zwischen zwei Browsern **auf einem Rechner** geprüft, nicht aus getrennten Netzen (siehe [Bekannte Grenzen](#bekannte-grenzen)).
 
 ## Voraussetzungen
 
@@ -73,7 +73,7 @@ Nach **10 Fehlversuchen innerhalb von 10 Minuten** (je Benutzername und je Adres
 
 ## Bedienung
 
-Es gibt **keine Kopfleiste und keine Fußzeile** mehr. Geräte, Passwort, Abmelden (und, nur für Besitzer, Einladungen) sowie die Serverversion stehen im **Menü hinter dem Zahnrad** in der Nutzerleiste unten links (Klick auf ⚙ neben deinem Namen).
+Es gibt **keine Kopfleiste und keine Fußzeile** mehr. Geräte, Passwort, Abmelden (und, nur für Besitzer, Einladungen und Verwaltung) sowie die Serverversion stehen im **Menü hinter dem Zahnrad** in der Nutzerleiste unten links (Klick auf ⚙ neben deinem Namen).
 
 ### Aufbau der Seite
 
@@ -82,7 +82,7 @@ Angemeldet zeigt der Client vier Bereiche nebeneinander (an Discord und TeamSpea
 - **Server-Leiste** (ganz links, schmal): zeigt den Namen deines Servers als Kürzel. Es gibt heute nur den eigenen Server; mehrere Serverkonten in einem Client sind geplant (M7) und erscheinen hier gedämpft als Vorschau, siehe [Vorschau geplanter Funktionen](#vorschau-geplanter-funktionen).
 - **Kanalliste** (links daneben): deine **Räume** und **Direktnachrichten** in zwei Kategorien, mit Zähler-Abzeichen für Ungelesenes und Erwähnungen, dem gerade offenen Raum hervorgehoben. Ein **„+“ neben der Kategorie** öffnet einen Dialog: bei „Räume“ zum Anlegen eines Raums (nur Besitzer), bei „Direktnachrichten“ zur Suche nach einer Person. Darunter stehen, falls eingeschaltet, die gedämpften Einträge der [Vorschau geplanter Funktionen](#vorschau-geplanter-funktionen). Unten steht die **Nutzerleiste** mit deinem Namen, deiner Anwesenheit und dem Zahnrad-Menü.
 - **Hauptbereich** (Mitte): Verlauf und Eingabefeld des gerade offenen Raums. Ohne offenen Raum zeigt er eine schlichte Begrüßung im selben Rahmen; das Anlegen eines Raums oder einer Direktnachricht läuft über die „+“-Knöpfe der Kanalliste. Der Hinweis „Nicht Ende-zu-Ende verschlüsselt“ steht hier (und während eines Gesprächs in der Anrufleiste), nicht mehr in einer app-weiten Fußzeile.
-- **Mitgliederliste** (rechts, nur bei Räumen, nicht bei Direktnachrichten): wer den Raum lesen darf, getrennt nach **Online** und **Offline**, mit Avatar (Initialen auf farbigem Grund) und Anwesenheitspunkt.
+- **Mitgliederliste** (rechts, nur bei Räumen, nicht bei Direktnachrichten): wer den Raum lesen darf, getrennt nach **Online** und **Offline**, mit Avatar (Initialen auf farbigem Grund) und Anwesenheitspunkt. Ein **Klick (oder Enter)** auf einen Eintrag öffnet die **Nutzerkarte** daneben: Name, Kennung, Anwesenheit und **Nachricht senden** (öffnet die Direktnachricht); bist du Besitzer, zusätzlich **Anrufen** (sofern dein Server das anbietet) und ein Bereich **Verwaltung** mit denselben Aktionen wie auf der [Verwaltungsseite](#verwaltung-nur-besitzer). Über dein **eigenes** Konto zeigt die Karte stattdessen die Ziele des Zahnrad-Menüs (Geräte, Passwort, Abmelden). **Escape** oder ein Klick daneben schließt die Karte.
 
 In einem schmalen Fenster (Smartphone-Breite) wird die Mitgliederliste ausgeblendet, damit Verlauf und Eingabe nutzbar bleiben; die übrige Bedienung ändert sich nicht.
 
@@ -147,6 +147,17 @@ Hast du dein Passwort vergessen, kann der Betreiber ein neues setzen ([Server be
 ### Einladungen erstellen (nur Besitzer)
 
 Im Menü der Nutzerleiste unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, **wie viele Tage** sie gilt und optional eine **Notiz** (nur für dich sichtbar). Nach **Einladung erstellen** erscheint der Einladungslink **genau einmal**; kopiere ihn sofort. Der Server speichert nur einen Hash, deshalb lässt sich der Link später nicht mehr anzeigen. In der Liste siehst du den Zustand jeder Einladung (offen, verbraucht, abgelaufen, zurückgezogen). **Zurückziehen** macht eine offene Einladung unbrauchbar; schon angelegte Konten bleiben bestehen. Mitglieder (keine Besitzer) sehen diesen Menüpunkt nicht und werden beim Aufruf der Seite abgewiesen („Kein Zugriff“).
+
+### Verwaltung (nur Besitzer)
+
+Im Menü der Nutzerleiste unter **Verwaltung** (Adresse `#/verwaltung`) siehst du eine Tabelle aller Konten dieses Servers: Name, Rolle, Status (**aktiv**, **gesperrt** oder **Anmeldesperre bis …**), letzte Anmeldung und Zahl aktiver Sitzungen. Je Konto stehen Aktionen zur Verfügung:
+
+- **Sperren** (mit Rückfrage „Wirklich sperren“) meldet sofort alle Geräte des Kontos ab; es kann sich danach nicht mehr anmelden. **Entsperren** hebt das wieder auf.
+- **Anmeldesperre aufheben** erscheint nur, solange eine ansteht (10 Fehlversuche in 10 Minuten), und löscht sie, ohne Passwort oder Sitzungen zu ändern.
+- **Passwort zurücksetzen** vergibt ein neues Zufallspasswort und meldet alle Geräte ab. Das neue Passwort erscheint **einmalig** in der Tabelle mit einer Schaltfläche **Passwort kopieren**; der Server zeigt es danach nie wieder.
+- **Sitzungen beenden** (mit Rückfrage) meldet alle Geräte eines Kontos ab, ohne es zu sperren oder das Passwort zu ändern.
+
+Ein Besitzer kann **sich selbst nicht sperren**, und der **letzte aktive Besitzer** lässt sich nicht sperren (Meldung erklärt den Grund). Über der Tabelle steht ein kurzer **Serverstatus** (Version, ob die Datenbank erreichbar ist, Zahl der Konten und Räume, freier Speicher, laufende Gespräche). Dieselben Sperren/Entsperren-Aktionen stehen auch direkt in der [Nutzerkarte](#aufbau-der-seite) eines fremden Kontos, mit einem Verweis zurück auf diese Seite. Mitglieder (keine Besitzer) sehen den Menüpunkt nicht und werden beim Aufruf der Seite abgewiesen („Kein Zugriff“).
 
 ### Noch nicht gebaut (geplant)
 

@@ -259,12 +259,23 @@ export function IconCopy(props: IconProps) {
   );
 }
 
-/** Schloss (nicht Ende-zu-Ende verschlüsselt, Hinweis im Raumkopf) */
+/** Geschlossenes Schloss */
 export function IconLock(props: IconProps) {
   return (
     <Base {...props}>
       <rect x="5" y="10.5" width="14" height="9.5" rx="1.8" />
       <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" />
+    </Base>
+  );
+}
+
+/** Offenes Schloss (nicht Ende-zu-Ende verschlüsselt, Hinweis im Raumkopf): der Bügel hängt seitlich
+ * offen, statt den Körper zu schließen – anders als IconLock, nicht nur optisch leicht variiert. */
+export function IconLockOpen(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="5" y="10.5" width="14" height="9.5" rx="1.8" />
+      <path d="M8 10.5V7.8a4 4 0 0 1 7.3-2.3" />
     </Base>
   );
 }

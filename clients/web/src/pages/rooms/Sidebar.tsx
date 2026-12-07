@@ -206,6 +206,11 @@ export function Sidebar({
                 Einladungen
               </a>
             )}
+            {user.role === "owner" && (
+              <a href="#/verwaltung" onClick={() => setMenuOpen(false)}>
+                Verwaltung
+              </a>
+            )}
             <a href="#/passwort" onClick={() => setMenuOpen(false)}>
               Passwort
             </a>

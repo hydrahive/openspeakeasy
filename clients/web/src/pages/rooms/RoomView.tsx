@@ -8,7 +8,7 @@ import { derive } from "../../timeline";
 import { resolveMentions } from "../../mentions";
 import { nextMark, type UnreadApi } from "../../unread";
 import { isOnline, type Online } from "../../presence";
-import { IconDirectMessage, IconLock, IconRoom } from "../../icons/Icons";
+import { IconDirectMessage, IconLockOpen, IconRoom } from "../../icons/Icons";
 import { CallButton, Dot, EmptyState, newTxn, type StartCall, useSenderNames } from "./shared";
 import { Composer } from "./Composer";
 import { MessageView, OutgoingView, type Outgoing } from "./MessageView";
@@ -261,14 +261,15 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
         )}
         <span className="sp" />
         {/* Wie in der Vorschau: ein kurzer Hinweis, dass der Server die Nachrichten technisch lesen kann,
-            jetzt als Schloss-Symbol mit Tooltip statt als lose Zeile unter dem Verlauf. */}
+            jetzt als OFFENES Schloss-Symbol mit Tooltip (nicht geschlossen: es ist ja nicht Ende-zu-Ende
+            verschlüsselt) statt als lose Zeile unter dem Verlauf. */}
         <span
           className="e2e-note"
           role="img"
           aria-label="Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."
           title="Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."
         >
-          <IconLock aria-hidden="true" size={15} />
+          <IconLockOpen aria-hidden="true" size={15} />
         </span>
         {room.kind === "dm" && room.peer && <CallButton username={room.peer.username} displayName={room.peer.display_name || room.peer.username} me={user.username} onCall={onCall} busy={callBusy} />}
         {conn !== "online" && (

@@ -17,6 +17,39 @@ export interface SessionInfo {
   current: boolean;
 }
 
+/** Sicht der Verwaltung auf ein Konto (GET /api/v1/admin/users); ohne "current", das gibt es dort nicht. */
+export interface AdminSessionInfo {
+  id: number;
+  device_name: string;
+  user_agent: string;
+  created_at: string;
+  last_seen_at: string;
+}
+
+export interface AdminUser {
+  id: string;
+  username: string;
+  display_name: string;
+  owner: boolean;
+  disabled: boolean;
+  locked_until?: string;
+  created_at: string;
+  last_login_at?: string;
+  active_sessions: number;
+}
+
+export interface AdminStatus {
+  version: string;
+  commit: string;
+  api_version: string;
+  go_version: string;
+  database_ok: boolean;
+  users?: number;
+  rooms?: number;
+  data_dir_free_bytes?: number;
+  media?: { sessions: number; participants: number };
+}
+
 export interface Invite {
   id: number;
   role: "owner" | "member";
@@ -260,4 +293,16 @@ export const api = {
   members: (room: string) => request<{ members: Member[] }>("GET", `/api/v1/rooms/${encodeURIComponent(room)}/members`),
   addMember: (room: string, username: string) => request<void>("PUT", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
   removeMember: (room: string, username: string) => request<void>("DELETE", `/api/v1/rooms/${encodeURIComponent(room)}/members/${encodeURIComponent(username)}`),
+};
+
+/** Verwaltungs-Schnittstelle (Admin-Konsole Stufe 1, schon im Server vorhanden): nur für Besitzer. */
+export const adminApi = {
+  users: () => request<{ users: AdminUser[] }>("GET", "/api/v1/admin/users"),
+  unlock: (username: string) => request<void>("POST", `/api/v1/admin/users/${encodeURIComponent(username)}/unlock`),
+  disable: (username: string) => request<void>("POST", `/api/v1/admin/users/${encodeURIComponent(username)}/disable`),
+  enable: (username: string) => request<void>("POST", `/api/v1/admin/users/${encodeURIComponent(username)}/enable`),
+  resetPassword: (username: string) => request<{ password: string }>("POST", `/api/v1/admin/users/${encodeURIComponent(username)}/reset-password`),
+  sessions: (username: string) => request<{ sessions: AdminSessionInfo[] }>("GET", `/api/v1/admin/users/${encodeURIComponent(username)}/sessions`),
+  endSessions: (username: string) => request<void>("DELETE", `/api/v1/admin/users/${encodeURIComponent(username)}/sessions`),
+  status: () => request<AdminStatus>("GET", "/api/v1/admin/status"),
 };

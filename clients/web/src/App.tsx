@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, type ServerConfig, type User } from "./api";
 import { navigate, replace, useRoute } from "./route";
+import { Admin } from "./pages/Admin";
 import { Devices } from "./pages/Devices";
 import { Invites } from "./pages/Invites";
 import { Login } from "./pages/Login";
@@ -159,6 +160,7 @@ export function App() {
           <PasswordPage />
         </main>
       )}
+      {user && route.name === "admin" && <main className="standalone wide">{user.role === "owner" ? <Admin /> : <Forbidden />}</main>}
       {user && (route.name === "home" || route.name === "login" || route.name === "invite" || route.name === "room") && (
         <div className="app-shell with-members">
           <nav className="servers" aria-label="Server">
@@ -193,7 +195,15 @@ export function App() {
               />
             )}
           </main>
-          <MembersColumn roomId={route.name === "room" ? route.id : null} unread={unread} online={online} />
+          <MembersColumn
+            roomId={route.name === "room" ? route.id : null}
+            unread={unread}
+            online={online}
+            user={user}
+            onCall={callsEnabled ? callSession.startCall : undefined}
+            callBusy={callSession.view.call !== null}
+            onSignOut={() => void api.logout().then(signedOut)}
+          />
         </div>
       )}
     </>
