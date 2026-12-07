@@ -36,6 +36,17 @@ jobs:
           cache-dependency-path: clients/web/package-lock.json
       - name: Browser für die Ende-zu-Ende-Tests installieren
         run: cd clients/web && npm ci && npm exec -- playwright install --with-deps chromium
+      # Offizielle MLS-WG-Testvektoren: keine erkennbare Lizenzdatei im Quell-Repository, deshalb nicht im
+      # Repo (siehe THIRD_PARTY.md), sondern hier vor den Tests vom gepinnten Commit geladen und per
+      # SHA-256 geprüft (tools/mls-vectors/fetch.sh). Der Cache-Schlüssel hängt am Skriptinhalt (Commit +
+      # Hashes stehen dort): Ändert sich der Pin, lädt die CI automatisch neu statt einen alten Stand zu behalten.
+      - name: MLS-WG-Testvektoren zwischenspeichern
+        uses: actions/cache@v4
+        with:
+          path: clients/web/.mls-vectors
+          key: mls-vectors-${{ hashFiles('tools/mls-vectors/fetch.sh') }}
+      - name: MLS-WG-Testvektoren laden (gepinnter Commit, SHA-256-geprüft)
+        run: tools/mls-vectors/fetch.sh
       - name: Alles prüfen (Format, vet, Go-Tests, Web-Tests, Browser-Tests, Adressregel, erzeugte Dokumentation, Handbuch)
         run: make check
       - name: Handbuch-Abdeckung (Codeänderung braucht Handbuchänderung)
