@@ -11,7 +11,7 @@ import type { E2E } from "./e2e";
 
 declare global {
   interface Window {
-    /** Diagnose-Zugriff auf die E2E-Sitzung des angemeldeten Kontos, NUR für Playwright-Tests gesetzt
+    /** Diagnose-Zugriff auf die E2E-Sitzung des angemeldeten Kontos, nur unter Browser-Automatisierung (navigator.webdriver) gesetzt, für Playwright-Tests
      * (e2e/m2-geraete.spec.ts): echte Krypto-Schicht im Browser, gegen den echten Server, inklusive
      * Signaturprüfung. Kein Teil der eigentlichen Oberfläche, kein Ersatz für ein UI. */
     __e2e?: E2E;
@@ -61,7 +61,9 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): void {
         entry.e2e = e2e;
         entry.deviceId = result.deviceId;
         session.current = entry as { userId: string; e2e: E2E; deviceId: string | null; failed: boolean };
-        window.__e2e = e2e; // nur für Playwright-Diagnose, siehe Deklaration oben
+        // Nur unter Browser-Automatisierung (Playwright setzt navigator.webdriver) für die Diagnose freigeben,
+        // im normalen Betrieb hängt die Sitzung nicht am window-Objekt.
+        if (navigator.webdriver) window.__e2e = e2e;
       } catch (e) {
         if (cancelled) return;
         // Zweitgerät eines bestehenden Kontos (Server antwortet account_key_mismatch, in src/e2e/api.ts auf
