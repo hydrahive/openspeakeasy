@@ -32,4 +32,6 @@ Es liest `go.mod` (jedes `require`, auch indirekte) und `clients/web/package.jso
 
 ## Offen
 
+- **Ab M2 (ADR 0016):** `ts-mls` 2.0.0 braucht außer `@hpke/core` auch `@noble/hashes` und `@noble/ciphers`. Ohne `@noble/hashes` scheitert schon der Import, obwohl das README es für Ciphersuite 1 nicht nennt. Alle exakt pinnen (ohne `^`) und in `THIRD_PARTY.md` unter npm-Pakete übernehmen, sobald sie in `package.json` stehen.
+
 Ob die gebündelte Datei `internal/webui/dist/assets/*.js` die Lizenzhinweise von React enthält, ist **nicht geprüft**.
