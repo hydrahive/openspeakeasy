@@ -12,7 +12,7 @@
 import type { ReactNode } from "react";
 import speakeasy960 from "../assets/speakeasy-960.webp";
 import speakeasy1672 from "../assets/speakeasy-1672.webp";
-import { Logo } from "../icons/Logo";
+import { Logo, Wordmark } from "../icons/Logo";
 
 export function AuthScreen({ children }: { children: ReactNode }) {
   return (
@@ -22,8 +22,9 @@ export function AuthScreen({ children }: { children: ReactNode }) {
         <img className="auth-bg" src={speakeasy1672} alt="" aria-hidden="true" />
       </picture>
       <div className="auth-wrap">
-        <div className="auth-logo-sm" aria-hidden="true">
+        <div className="auth-logo-sm">
           <Logo size={32} />
+          <Wordmark />
         </div>
         {children}
       </div>
