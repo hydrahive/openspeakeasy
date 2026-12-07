@@ -196,12 +196,75 @@ export function IconHangup(props: IconProps) {
   );
 }
 
-/** Uhr fürs Schild „geplant“ */
-export function IconClock(props: IconProps) {
+/** Passwort anzeigen (offenes Auge) */
+export function IconEye(props: IconProps) {
   return (
     <Base {...props}>
-      <circle cx="12" cy="12" r="8.4" />
-      <path d="M12 7.2V12l3.4 2" />
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </Base>
+  );
+}
+
+/** Passwort verbergen (durchgestrichenes Auge) */
+export function IconEyeOff(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M2.5 12S6 5.5 12 5.5c2 0 3.6.6 4.9 1.4M21.5 12S18 18.5 12 18.5c-2 0-3.6-.6-4.9-1.4" />
+      <path d="M9.5 9.8a3 3 0 0 0 4.2 4.2" />
+      <path d="M3 3l18 18" />
+    </Base>
+  );
+}
+
+/** Bearbeiten (Stift) */
+export function IconEdit(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M4 20l.9-4L15.4 5.5a2 2 0 0 1 2.8 0l.3.3a2 2 0 0 1 0 2.8L8 19.1 4 20z" />
+      <path d="M13.6 7.3l3.1 3.1" />
+    </Base>
+  );
+}
+
+/** Antworten (Faden beginnen) */
+export function IconReply(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M3 10l5-5M3 10l5 5" />
+      <path d="M3 10h11a5 5 0 0 1 5 5v2" />
+    </Base>
+  );
+}
+
+/** Löschen (Papierkorb) */
+export function IconTrash(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M4 7h16" />
+      <path d="M9 7V4.8A1.8 1.8 0 0 1 10.8 3h2.4A1.8 1.8 0 0 1 15 4.8V7" />
+      <path d="M6 7l1 13a2 2 0 0 0 2 1.8h6a2 2 0 0 0 2-1.8L18 7" />
+      <path d="M10 11v6M14 11v6" />
+    </Base>
+  );
+}
+
+/** Kopieren (zwei Blätter) */
+export function IconCopy(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="9" y="9" width="11" height="11" rx="1.6" />
+      <path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1" />
+    </Base>
+  );
+}
+
+/** Schloss (nicht Ende-zu-Ende verschlüsselt, Hinweis im Raumkopf) */
+export function IconLock(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="5" y="10.5" width="14" height="9.5" rx="1.8" />
+      <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" />
     </Base>
   );
 }

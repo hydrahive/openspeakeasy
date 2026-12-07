@@ -14,7 +14,8 @@ test.describe.serial("Räume und Nachrichten im echten Browser", () => {
     const b = await person(browser, "member", "ben");
     await expect(b.getByText("Es gibt noch keinen Raum, den du sehen kannst.")).toBeVisible();
     await createRoom(a, "Allgemein", "community");
-    await expect(a.getByText("Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen.")).toBeVisible();
+    // Hinweis zur Verschlüsselung steht im Raum als Schloss-Symbol mit Tooltip im Raumkopf.
+    await expect(a.getByTitle("Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen.")).toBeVisible();
 
     await b.reload();
     await openRoom(b, "Allgemein");

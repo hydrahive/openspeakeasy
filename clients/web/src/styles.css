@@ -52,6 +52,12 @@ h2 { font-size: 1.05rem; margin: 1.5rem 0 .5rem; }
 .lead { color: var(--mu); margin-top: 0; }
 .hint { color: var(--mu); font-size: 12.5px; margin: .25rem 0 0; }
 .field { margin-bottom: 1rem; display: flex; flex-direction: column; }
+/* Knopf „Passwort anzeigen“ im Feld selbst (rechts, überlappend), statt eines zweiten Feldes daneben. */
+.field-reveal-wrap { position: relative; display: flex; }
+.field-reveal-wrap input { padding-right: 2.4rem; }
+.field-reveal { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 2.1rem; display: grid; place-items: center; background: none; border: none; color: var(--mu); }
+.field-reveal:hover { color: var(--tx); background: none; border-color: transparent; }
+.full-width { width: 100%; }
 .field label { font-weight: 600; margin-bottom: .25rem; }
 input, select, textarea { font: inherit; padding: .5rem .65rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); color: var(--tx); width: 100%; }
 input[aria-invalid="true"] { border-color: var(--bad); }
@@ -88,14 +94,6 @@ main.standalone .card { width: 100%; }
 .srv { width: 44px; height: 44px; border-radius: 14px; background: var(--bg3); display: grid; place-items: center; font-weight: 700; border: 2px solid transparent; position: relative; }
 .srv.act { border-color: var(--ac); background: #2a3552; }
 
-/* Geplante Server-Kacheln (Punkt 9, M7): gedämpft, mit Meilenstein-Schild oben rechts, kein Link, kein
-   zweiter Server – ein Klick zeigt nur einen Hinweis darunter. */
-.srv-plan-wrap { position: relative; display: flex; flex-direction: column; align-items: center; }
-.srv.plan { opacity: .55; filter: grayscale(.5); font: inherit; color: inherit; cursor: pointer; }
-.srv.plan[aria-pressed="false"] { background: var(--bg3); }
-.srv.plan .badge.tag { position: absolute; top: -6px; right: -10px; }
-.srv-plan-hint { position: absolute; left: calc(100% + 8px); top: 0; z-index: 20; width: 14rem; background: var(--bg3); border: 1px solid var(--line); border-radius: 8px; padding: .4rem .6rem; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
-
 .side { background: var(--bg2); display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
 .side h2 { margin: 0; padding: 12px; font-size: 15px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; display: flex; align-items: center; gap: 6px; }
 .side .scroll { overflow: auto; flex: 1; padding: 6px; }
@@ -110,17 +108,6 @@ main.standalone .card { width: 100%; }
 .ch .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-item .n { margin-left: auto; background: var(--bad); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; display: inline-flex; gap: 3px; align-items: center; margin-right: 8px; }
 .ch-item .n:empty { display: none; }
-
-/* Geplante Kanäle (Punkt 9): gedämpfte Schrift, kein Link (button statt a), Meilenstein-Schild am
-   Zeilenende, kein Klick-Ziel außer dem Hinweistext darunter. */
-.ch-item-plan { flex-wrap: wrap; }
-/* Bewusst ohne Element-Präfix vor den Klassen: ein Punkt zwischen zwei Buchstabenfolgen, von denen die
-   zweite "ch" ist, sieht für das Adress-Prüfwerkzeug wie eine Domain mit Schweizer Endung aus
-   (tools/check-addresses). Die Klassen allein reichen, da im Markup ohnehin nur ein Knopf beide trägt. */
-.ch.plan { opacity: .55; filter: grayscale(.4); background: none; border: none; text-align: left; font: inherit; }
-.ch.plan:hover { opacity: .85; background: var(--bg3); color: var(--tx); }
-.ch-item-plan .badge.plan { margin-right: 8px; flex: none; }
-.plan-hint { flex-basis: 100%; margin: 0 8px .4rem 34px; }
 
 .me { border-top: 1px solid var(--line); padding: 8px; display: flex; align-items: center; gap: 8px; background: #14151a; position: relative; }
 .me .lead-name { font-weight: 600; font-size: .85rem; }
@@ -146,6 +133,9 @@ main.room-main { flex: 1; width: 100%; max-width: none; margin: 0; padding: 0; d
 .head h1 { font-size: 16px; margin: 0; display: flex; align-items: center; gap: 6px; line-height: 1; }
 .head h1 .ic { display: inline-flex; align-items: center; }
 .head .sp { flex: 1; }
+/* Hinweis "nicht Ende-zu-Ende verschlüsselt" im Raumkopf: Schloss-Symbol mit Tooltip (title) statt
+   loser Textzeile unter dem Verlauf. Bleibt für Bildschirmleser über role="img" + aria-label benannt. */
+.e2e-note { display: inline-flex; align-items: center; color: var(--mu); cursor: help; }
 
 .room-body { display: flex; gap: 0; align-items: stretch; flex: 1; min-height: 0; }
 .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0; min-height: 0; }
@@ -161,6 +151,19 @@ main.room-main { flex: 1; width: 100%; max-width: none; margin: 0; padding: 0; d
 .msg header strong { color: var(--tx); font-weight: 700; }
 .msg header time { color: var(--mu); font-size: 12px; margin-left: 6px; }
 .msg .body { margin: .1rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; }
+
+/* Nachrichten-Aktionen (Bearbeiten/Löschen) als kleine Icon-Leiste oben rechts an der Nachricht: per
+   Voreinstellung unsichtbar, erscheint beim Überfahren der ganzen Nachricht mit der Maus oder wenn ein
+   Knopf darin den Fokus hat (Tastatur). Auf Geräten ohne Maus (Touch, "coarse pointer") bleibt sie dezent
+   sichtbar, da es dort kein Hover gibt. */
+.msg header { position: relative; }
+.msg-actions { margin-left: auto; display: inline-flex; gap: 2px; opacity: 0; transition: opacity .1s; }
+.msg:hover .msg-actions, .msg:focus-within .msg-actions { opacity: 1; }
+@media (pointer: coarse) { .msg-actions { opacity: .7; } }
+.icon-action { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-radius: 5px; background: none; border: 1px solid transparent; color: var(--mu); }
+.icon-action:hover { background: var(--bg3); border-color: var(--line); color: var(--tx); }
+.thread-link { display: inline-flex; align-items: center; gap: 4px; }
+.codeblock-copy { display: inline-flex; align-items: center; gap: 6px; }
 .msg.mine header strong { color: var(--ac); }
 .msg.sending { opacity: .6; }
 .msg.failed { border-left: 3px solid var(--bad); padding-left: .5rem; }
@@ -168,6 +171,15 @@ main.room-main { flex: 1; width: 100%; max-width: none; margin: 0; padding: 0; d
 
 .composer { border-top: 1px solid var(--line); padding: 10px; display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
 textarea { flex: 1; resize: vertical; }
+/* Büroklammer, Textfeld und Senden in einem gemeinsamen Rahmen statt einzelner Kästen: wirkt wie ein
+   einziges Eingabefeld (Discord-Stil). Der Rahmen bekommt den Fokusring, wenn das Textfeld innen den
+   Fokus hat (focus-within), statt dass jedes Teil einzeln einen eigenen Rand zeigt. */
+.composer-box { flex: 1; display: flex; align-items: flex-end; gap: 6px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); padding: 4px; }
+.composer-box:focus-within { border-color: var(--ac); }
+.composer-box .icon-btn, .composer-box button.send-btn { border: none; background: transparent; }
+.composer-box .icon-btn:hover, .composer-box button.send-btn:hover { background: var(--bg3); }
+.composer-box textarea { border: none; background: transparent; resize: none; max-height: 116px; overflow-y: auto; }
+.composer-box textarea:focus-visible { outline: none; }
 .member-list-manage { margin: .5rem 14px; }
 .room-body .thread { width: 20rem; max-width: 45%; border-left: 1px solid var(--line); padding: 0 1rem; display: flex; flex-direction: column; background: var(--bg2); }
 .thread header { display: flex; justify-content: space-between; align-items: center; padding-top: .75rem; }
@@ -193,8 +205,8 @@ textarea { flex: 1; resize: vertical; }
 .d-hunk { color: var(--ac); }
 .d-meta { color: var(--mu); font-weight: 600; }
 
-.mention { background: #2a3552; color: #9cb8ff; border-radius: 4px; padding: 0 3px; }
-.mention-self { background: color-mix(in srgb, var(--bad) 20%, transparent); color: var(--bad); font-weight: 600; }
+.mention { background: #2a3552; color: #9cb8ff; border-radius: 10px; padding: 1px 7px; font-weight: 600; }
+.mention-self { background: var(--ac); color: #fff; }
 .count { display: inline-block; min-width: 1.1rem; text-align: center; font-size: 11px; font-weight: 700; border-radius: 9px; padding: 0 6px; background: var(--bad); color: #fff; }
 .count.mention-count { background: var(--bad); color: #fff; }
 .composer-wrap { position: relative; }
@@ -213,17 +225,17 @@ textarea { flex: 1; resize: vertical; }
 .attachments figure.image { margin: 0; }
 .attachments figure.image img { display: block; max-width: min(100%, 24rem); max-height: 18rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .attachments figure.image figcaption { font-size: .85rem; margin-top: .15rem; }
-.composer.dragover { outline: 2px dashed var(--ac); outline-offset: 2px; border-radius: 8px; }
+.composer.dragover .composer-box { outline: 2px dashed var(--ac); outline-offset: 2px; }
 .composer .pending { flex-basis: 100%; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
 .composer .pending li.failed { color: var(--bad); }
 .composer .pending progress { width: 8rem; vertical-align: middle; }
-.composer .icon-btn { align-self: flex-end; width: 30px; height: 38px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg3); color: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; }
-.composer .icon-btn:hover { border-color: var(--ac); }
-.composer button.primary { align-self: flex-end; height: 38px; }
-/* Senden-Knopf: nur Symbol (wie im Entwurf, dort ebenfalls Icon-only mit title statt Text), damit die
-   Breite exakt 71x38 bleibt (wörtlich aus der Vorschau gemessen). Der zugängliche Name "Senden" kommt über
-   aria-label an <Button>, nicht über sichtbaren Text. */
-.composer button.send-btn { width: 71px; display: grid; place-items: center; }
+.composer .icon-btn { align-self: flex-end; width: 32px; height: 32px; border-radius: 6px; color: inherit; line-height: 1; cursor: pointer; }
+.composer button.primary { align-self: flex-end; height: 32px; }
+/* Senden-Knopf: nur Symbol (wie im Entwurf, dort ebenfalls Icon-only mit title statt Text). Der
+   zugängliche Name "Senden" kommt über aria-label an <Button>, nicht über sichtbaren Text. Deutlicher
+   Kontrast über die Primärfarbe; disabled wirkt nur dann gedämpft, wenn wirklich nichts sendbar ist
+   (.btn:disabled in den Grundbausteinen). */
+.composer button.send-btn { width: 44px; display: grid; place-items: center; }
 
 /* Anwesenheit (ADR 0008) */
 .presence { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; vertical-align: middle; }
@@ -239,11 +251,13 @@ textarea { flex: 1; resize: vertical; }
 .members .mem small { color: var(--mu); }
 
 /* Startseite ohne gewählten Raum: derselbe Rahmen wie ein Raum (head/body), ohne Formulare — die liegen
-   hinter den "+"-Knöpfen der Kategorien in der Seitenleiste. */
+   hinter den "+"-Knöpfen der Kategorien in der Seitenleiste. Die Kopfleiste hat dieselbe Höhe wie .head
+   im Raum und wie die Server-Leiste (44px, box-sizing: border-box), damit die waagerechten Linien über
+   Server-Leiste, Seitenleiste und Hauptbereich durchgehen, statt an einer Stelle abzubrechen. */
 .welcome { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.welcome .room-head { min-height: 44px; }
-.welcome .room-head h1 { font-size: 16px; }
-.welcome-content { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .5rem; color: var(--mu); }
+.welcome .room-head { min-height: 44px; padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; box-sizing: border-box; }
+.welcome .room-head h1 { font-size: 16px; margin: 0; }
+.welcome-content { flex: 1; overflow: auto; padding: 24px 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .5rem; color: var(--mu); }
 
 /* Dialoge (Raum anlegen, Direktnachricht beginnen) im Stil der Vorschau. */
 dialog { background: var(--bg3); color: var(--tx); border: 1px solid var(--line); border-radius: 12px; max-width: 520px; width: 90vw; padding: 18px; }
@@ -287,7 +301,6 @@ button:has(svg.icon), .btn:has(svg.icon), .linklike:has(svg.icon) { display: inl
    stehen (optisch etwas edler als nur Text, siehe Grafik-Entwurf Punkt 6). */
 .badge:has(svg.icon) { display: inline-flex; align-items: center; gap: 3px; }
 .ch .ic svg, .head .ic svg { display: block; }
-.srv-plan-wrap .badge.tag svg { width: 10px; height: 10px; }
 
 /* ---------- Logo (Platzhalter, src/icons/Logo.tsx) ----------
    Server-Kachel: Logo zentriert, etwas kleiner als die Kachel selbst (28px in 44px). */

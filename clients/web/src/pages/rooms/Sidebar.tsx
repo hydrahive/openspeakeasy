@@ -1,59 +1,11 @@
-import { useState, type ComponentType } from "react";
+import { useState } from "react";
 import { api, type Peer, type User } from "../../api";
 import { Avatar, Button, ErrorBox, errorText, Field, Form } from "../../components/ui";
 import { navigate } from "../../route";
 import { countFor, type UnreadApi } from "../../unread";
 import { isOnline, type Online } from "../../presence";
-import { plannedHint, PLANNED_CHANNELS, type PlannedChannel, type PlannedIcon } from "../../planned";
-import {
-  IconAssist,
-  IconClock,
-  IconDirectMessage,
-  IconEditor,
-  IconForum,
-  IconGear,
-  IconModeration,
-  IconPlus,
-  IconRoom,
-  IconScreen,
-  IconVoiceChannel,
-  type IconProps,
-} from "../../icons/Icons";
+import { IconDirectMessage, IconGear, IconPlus, IconRoom } from "../../icons/Icons";
 import { CallButton, Counts, Dot, EmptyState, type StartCall, useRoomsState } from "./shared";
-
-/** Bildet den Symbol-Schlüssel aus src/planned.ts auf das gezeichnete Symbol ab. */
-const PLANNED_ICONS: Record<PlannedIcon, ComponentType<IconProps>> = {
-  forum: IconForum,
-  voice: IconVoiceChannel,
-  screen: IconScreen,
-  editor: IconEditor,
-  assist: IconAssist,
-  moderation: IconModeration,
-};
-
-/** Ein geplanter, noch nicht gebauter Kanal (siehe src/planned.ts): gedämpfte Schrift, Meilenstein-Schild,
- * kein Link. Ein Klick zeigt nur einen kurzen Hinweis direkt darunter, ohne Navigation und ohne jede
- * Attrappe der eigentlichen Funktion. Kein `<a href>`, damit nichts davon versehentlich für navigierbar
- * gehalten oder von Tests als Link gefunden wird. */
-function PlannedRow({ c }: { c: PlannedChannel }) {
-  const [showHint, setShowHint] = useState(false);
-  const hint = plannedHint(c.milestone, c.hint);
-  const Icon = PLANNED_ICONS[c.icon];
-  return (
-    <li className="ch-item ch-item-plan">
-      <button type="button" className="ch plan" aria-pressed={showHint} title={hint} onClick={() => setShowHint((v) => !v)}>
-        <span className="ic">
-          <Icon aria-hidden="true" />
-        </span>
-        <span className="label">{c.name}</span>
-      </button>
-      <span className="badge plan" aria-label={`Geplant, Meilenstein M${c.milestone}`}>
-        <IconClock aria-hidden="true" size={11} /> M{c.milestone}
-      </span>
-      {showHint && <p className="hint plan-hint">{hint}</p>}
-    </li>
-  );
-}
 
 /** Startseite ohne gewählten Raum: im Rahmen der abgenommenen Vorschau (leerer Hauptbereich statt
  * Formularseite). Raum anlegen und Direktnachricht beginnen laufen über die „+“-Knöpfe der Kanalliste
@@ -156,8 +108,6 @@ export function Sidebar({
   onSignOut,
   onCall,
   callBusy,
-  showPlanned,
-  onTogglePlanned,
 }: {
   user: User;
   unread: UnreadApi;
@@ -168,17 +118,12 @@ export function Sidebar({
   onSignOut: () => void;
   onCall?: StartCall;
   callBusy: boolean;
-  /** Schalter „Geplante Funktionen anzeigen“ (Punkt 9): Zustand kommt von App, damit Server-Leiste und
-   * Seitenleiste übereinstimmen. */
-  showPlanned: boolean;
-  onTogglePlanned: () => void;
 }) {
   const { rooms } = useRoomsState(unread);
   const roomsOnly = (rooms ?? []).filter((r) => r.kind !== "dm");
   const dms = (rooms ?? []).filter((r) => r.kind === "dm");
   const [dialog, setDialog] = useState<"room" | "dm" | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const plannedByCat = (cat: PlannedChannel["cat"]) => PLANNED_CHANNELS.filter((p) => p.cat === cat);
   return (
     <nav className="side" aria-label="Kanäle">
       <h2>{serverName || "Server"}</h2>
@@ -213,7 +158,6 @@ export function Sidebar({
               </li>
             );
           })}
-          {showPlanned && plannedByCat("Räume").map((p) => <PlannedRow key={p.id} c={p} />)}
         </ul>
         <div className="cat">
           <span>Direktnachrichten</span>
@@ -241,26 +185,6 @@ export function Sidebar({
             );
           })}
         </ul>
-        {showPlanned && (
-          <>
-            {(["Sprache", "Zusammenarbeit", "Verwaltung"] as const).map((cat) => {
-              const items = plannedByCat(cat);
-              if (items.length === 0) return null;
-              return (
-                <div key={cat}>
-                  <div className="cat">
-                    <span>{cat}</span>
-                  </div>
-                  <ul className="ch-list" aria-label={cat}>
-                    {items.map((p) => (
-                      <PlannedRow key={p.id} c={p} />
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </>
-        )}
       </div>
       <div className="me">
         <Avatar name={user.display_name} size={32} />
@@ -285,9 +209,6 @@ export function Sidebar({
             <a href="#/passwort" onClick={() => setMenuOpen(false)}>
               Passwort
             </a>
-            <button type="button" className="linklike" aria-pressed={showPlanned} onClick={onTogglePlanned}>
-              Geplante Funktionen anzeigen {showPlanned ? "(ein)" : "(aus)"}
-            </button>
             <button type="button" className="linklike" onClick={onSignOut}>
               Abmelden
             </button>

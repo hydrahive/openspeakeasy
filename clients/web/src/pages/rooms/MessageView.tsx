@@ -4,6 +4,7 @@ import { Rich } from "../../components/Rich";
 import { Attachments } from "../../components/Attachments";
 import { type AttachmentRef } from "../../attachments";
 import { type Message } from "../../timeline";
+import { IconEdit, IconReply, IconTrash } from "../../icons/Icons";
 import { shortName, timeOf } from "./shared";
 
 export interface Outgoing {
@@ -47,9 +48,14 @@ export function OutgoingView({ o, retry }: { o: Outgoing; retry: (o: Outgoing) =
   );
 }
 
+/** Anzeigename aus der Mitgliederliste des Raums (Kennung → Name), Fallback Benutzername aus der Kennung
+ * selbst, falls die Liste (noch) nicht geladen ist oder die Person nicht mehr Mitglied ist. */
+export type NameFor = (sender: string) => string;
+
 export function MessageView(props: {
   msg: Message;
   me: string;
+  nameFor?: NameFor;
   change: (type: "chat.edit.v1" | "chat.delete.v1", target: string, body?: string) => Promise<string | null>;
   onThread: (() => void) | undefined;
   inThread?: boolean;
@@ -57,6 +63,7 @@ export function MessageView(props: {
   const { msg, me } = props;
   const root = msg.root;
   const mine = root.sender.startsWith("@" + me + ":");
+  const senderName = props.nameFor ? props.nameFor(root.sender) : shortName(root.sender);
   const [mode, setMode] = useState<"view" | "edit" | "confirm">("view");
   const [draft, setDraft] = useState(msg.body);
   const [err, setErr] = useState<string | null>(null);
@@ -71,93 +78,100 @@ export function MessageView(props: {
     else setMode("view");
   }
 
+  const showThread = props.onThread && !props.inThread && (!msg.deleted || msg.replyCount > 0);
+  const showEditDelete = mine && !msg.deleted && mode === "view";
+
   return (
     <article className={"msg" + (mine ? " mine" : "") + (msg.deleted ? " deleted" : "")} data-seq={root.seq} data-event={root.event_id}>
-      <Avatar name={shortName(root.sender)} size={32} />
+      <Avatar name={senderName} size={32} />
       <div className="msg-main">
-      <header>
-        <strong>{shortName(root.sender)}</strong> <time dateTime={new Date(root.ts).toISOString()}>{timeOf(root.ts)}</time>
-        {msg.edited && !msg.deleted && <span className="badge">bearbeitet</span>}
-      </header>
-      {msg.deleted ? (
-        <p className="body gone">Diese Nachricht wurde gelöscht.</p>
-      ) : mode === "edit" ? (
-        <form
-          aria-label="Nachricht bearbeiten"
-          className="editor"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (draft.trim()) void run("chat.edit.v1", draft);
-          }}
-        >
-          <label htmlFor={"edit-" + root.seq} className="sr-only">
-            Neuer Text
-          </label>
-          <textarea id={"edit-" + root.seq} value={draft} rows={3} maxLength={16000} onChange={(event) => setDraft(event.target.value)} />
-          <p className="hint">Der bisherige Text bleibt gespeichert und abrufbar, bis die Nachricht gelöscht wird. Zum Entfernen eines Geheimnisses: Nachricht löschen.</p>
-          <div className="row">
-            <Button type="submit" kind="primary" busy={busy} disabled={!draft.trim()}>
-              Speichern
-            </Button>
-            <Button
-              onClick={() => {
-                setMode("view");
-                setDraft(msg.body);
-                setErr(null);
-              }}
-            >
-              Abbrechen
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <>
-          {msg.body.trim() !== "" && <Rich body={msg.body} mentions={msg.mentions} me={me} />}
-          <Attachments items={msg.attachments} />
-        </>
-      )}
-      {err && (
-        <p className="error-box" role="alert">
-          {err}
-        </p>
-      )}
-      {!msg.deleted && mode === "confirm" && (
-        <div className="confirm" role="alertdialog" aria-label="Löschen bestätigen">
-          <p>Diese Nachricht wirklich löschen? Der Text wird endgültig entfernt, auch frühere Fassungen. Wer ihn schon gelesen hat, behält ihn.</p>
-          <div className="row">
-            <Button kind="danger" busy={busy} onClick={() => void run("chat.delete.v1")}>
-              Endgültig löschen
-            </Button>
-            <Button onClick={() => setMode("view")}>Abbrechen</Button>
-          </div>
-        </div>
-      )}
-      {mode === "view" && (
-        <footer className="actions">
-          {props.onThread && !props.inThread && (!msg.deleted || msg.replyCount > 0) && (
-            <button type="button" className="linklike" onClick={props.onThread}>
-              {msg.replyCount === 0 ? "Antworten" : msg.replyCount === 1 ? "1 Antwort" : `${msg.replyCount} Antworten`}
-            </button>
+        <header>
+          <strong>{senderName}</strong> <time dateTime={new Date(root.ts).toISOString()}>{timeOf(root.ts)}</time>
+          {msg.edited && !msg.deleted && <span className="badge">bearbeitet</span>}
+          {mode === "view" && (showEditDelete || showThread) && (
+            <span className="msg-actions">
+              {showEditDelete && (
+                <>
+                  <button
+                    type="button"
+                    className="icon-action"
+                    title="Bearbeiten"
+                    aria-label="Bearbeiten"
+                    onClick={() => {
+                      setDraft(msg.body);
+                      setMode("edit");
+                    }}
+                  >
+                    <IconEdit aria-hidden="true" size={15} />
+                  </button>
+                  <button type="button" className="icon-action" title="Löschen" aria-label="Löschen" onClick={() => setMode("confirm")}>
+                    <IconTrash aria-hidden="true" size={15} />
+                  </button>
+                </>
+              )}
+            </span>
           )}
-          {mine && !msg.deleted && (
-            <>
-              <button
-                type="button"
-                className="linklike"
+        </header>
+        {msg.deleted ? (
+          <p className="body gone">Diese Nachricht wurde gelöscht.</p>
+        ) : mode === "edit" ? (
+          <form
+            aria-label="Nachricht bearbeiten"
+            className="editor"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (draft.trim()) void run("chat.edit.v1", draft);
+            }}
+          >
+            <label htmlFor={"edit-" + root.seq} className="sr-only">
+              Neuer Text
+            </label>
+            <textarea id={"edit-" + root.seq} value={draft} rows={3} maxLength={16000} onChange={(event) => setDraft(event.target.value)} />
+            <p className="hint">Der bisherige Text bleibt gespeichert und abrufbar, bis die Nachricht gelöscht wird. Zum Entfernen eines Geheimnisses: Nachricht löschen.</p>
+            <div className="row">
+              <Button type="submit" kind="primary" busy={busy} disabled={!draft.trim()}>
+                Speichern
+              </Button>
+              <Button
                 onClick={() => {
+                  setMode("view");
                   setDraft(msg.body);
-                  setMode("edit");
+                  setErr(null);
                 }}
               >
-                Bearbeiten
-              </button>
-              <button type="button" className="linklike" onClick={() => setMode("confirm")}>
-                Löschen
-              </button>
-            </>
-          )}
-        </footer>
-      )}
+                Abbrechen
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <>
+            {msg.body.trim() !== "" && <Rich body={msg.body} mentions={msg.mentions} me={me} />}
+            <Attachments items={msg.attachments} />
+          </>
+        )}
+        {err && (
+          <p className="error-box" role="alert">
+            {err}
+          </p>
+        )}
+        {!msg.deleted && mode === "confirm" && (
+          <div className="confirm" role="alertdialog" aria-label="Löschen bestätigen">
+            <p>Diese Nachricht wirklich löschen? Der Text wird endgültig entfernt, auch frühere Fassungen. Wer ihn schon gelesen hat, behält ihn.</p>
+            <div className="row">
+              <Button kind="danger" busy={busy} onClick={() => void run("chat.delete.v1")}>
+                Endgültig löschen
+              </Button>
+              <Button onClick={() => setMode("view")}>Abbrechen</Button>
+            </div>
+          </div>
+        )}
+        {showThread && (
+          <footer className="actions">
+            <button type="button" className="linklike thread-link" onClick={props.onThread}>
+              <IconReply aria-hidden="true" size={14} /> {msg.replyCount === 0 ? "Antworten" : msg.replyCount === 1 ? "1 Antwort" : `${msg.replyCount} Antworten`}
+            </button>
+          </footer>
+        )}
       </div>
     </article>
   );

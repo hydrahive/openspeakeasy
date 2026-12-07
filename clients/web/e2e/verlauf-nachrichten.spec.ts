@@ -246,7 +246,11 @@ test.describe.serial("Bearbeiten, Löschen, Fäden und Code im echten Browser", 
     const evil = '<script>alert(1)</script><img src=x onerror="alert(2)"><a href="javascript:alert(3)">klick</a>';
     await write(a, "Text " + evil + "\n```html\n" + evil + "\n```\nund `" + evil + "`");
     await a.waitForTimeout(300);
-    expect(await log(a).locator("script, img, iframe, svg, a, b").count()).toBe(0);
+    // Echtes HTML aus Nutzereingabe darf nie entstehen. Die eigenen Bedienungs-Symbole (Bearbeiten/Löschen/
+    // Antworten/Kopieren) sind SVGs mit aria-hidden="true" und zählen hier bewusst nicht mit; ein über die
+    // Nachricht eingeschleustes <svg> hätte dieses Attribut nicht.
+    const injected = "script, img, iframe, svg:not([aria-hidden='true']), a, b";
+    expect(await msgOf(a, "Text ").locator(injected).count()).toBe(0);
     await expect(log(a).locator("figure.codeblock pre code")).toHaveText(evil);
     await expect(log(a).locator("code.inline")).toHaveText(evil);
     // auch in einer Bearbeitung
@@ -254,7 +258,7 @@ test.describe.serial("Bearbeiten, Löschen, Fäden und Code im echten Browser", 
     await a.getByLabel("Neuer Text").fill("neu " + evil);
     await a.getByRole("button", { name: "Speichern" }).click();
     await expect(msgOf(a, "neu ").getByText("bearbeitet")).toBeVisible();
-    expect(await log(a).locator("script, img, iframe, svg, a, b").count()).toBe(0);
+    expect(await msgOf(a, "neu ").locator(injected).count()).toBe(0);
     await a.waitForTimeout(300);
     expect(dialogs).toEqual([]);
   });

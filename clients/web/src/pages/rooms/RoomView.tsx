@@ -8,8 +8,8 @@ import { derive } from "../../timeline";
 import { resolveMentions } from "../../mentions";
 import { nextMark, type UnreadApi } from "../../unread";
 import { isOnline, type Online } from "../../presence";
-import { IconDirectMessage, IconRoom } from "../../icons/Icons";
-import { CallButton, Dot, EmptyState, newTxn, type StartCall } from "./shared";
+import { IconDirectMessage, IconLock, IconRoom } from "../../icons/Icons";
+import { CallButton, Dot, EmptyState, newTxn, type StartCall, useSenderNames } from "./shared";
 import { Composer } from "./Composer";
 import { MessageView, OutgoingView, type Outgoing } from "./MessageView";
 import { Members } from "./Members";
@@ -31,6 +31,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   const [error, setError] = useState<string | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
   const view = useMemo(() => derive(evs), [evs]);
+  const nameFor = useSenderNames(roomId);
   const bottom = useRef<HTMLDivElement>(null);
   const seen = useRef(new Set<number>());
 
@@ -259,6 +260,16 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
           <span className="hint">{room.visibility === "private" ? "privat" : "offen"}</span>
         )}
         <span className="sp" />
+        {/* Wie in der Vorschau: ein kurzer Hinweis, dass der Server die Nachrichten technisch lesen kann,
+            jetzt als Schloss-Symbol mit Tooltip statt als lose Zeile unter dem Verlauf. */}
+        <span
+          className="e2e-note"
+          role="img"
+          aria-label="Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."
+          title="Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."
+        >
+          <IconLock aria-hidden="true" size={15} />
+        </span>
         {room.kind === "dm" && room.peer && <CallButton username={room.peer.username} displayName={room.peer.display_name || room.peer.username} me={user.username} onCall={onCall} busy={callBusy} />}
         {conn !== "online" && (
           <span className="badge warn" role="status">
@@ -290,7 +301,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
                   {it.text}
                 </p>
               ) : (
-                <MessageView key={it.msg.root.seq} msg={it.msg} me={user.username} change={change} onThread={() => setOpenThread(it.msg.root.event_id)} />
+                <MessageView key={it.msg.root.seq} msg={it.msg} me={user.username} nameFor={nameFor} change={change} onThread={() => setOpenThread(it.msg.root.event_id)} />
               ),
             )}
             {out
@@ -299,9 +310,6 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
                 <OutgoingView key={o.txn} o={o} retry={retry} />
               ))}
             <div ref={bottom} />
-            {/* Wie in der Vorschau: der E2E-Hinweis steht als letztes Element im scrollenden Nachrichtenbereich,
-                direkt über der Eingabe (nicht in einer Fußzeile). */}
-            <p className="hint">Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen.</p>
           </div>
           {canSend ? (
             <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} files={files} onFiles={addFiles} onDropFile={dropFile} />
@@ -317,10 +325,10 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
                 Faden schließen
               </button>
             </header>
-            <MessageView msg={threadRoot} me={user.username} change={change} onThread={undefined} inThread />
+            <MessageView msg={threadRoot} me={user.username} nameFor={nameFor} change={change} onThread={undefined} inThread />
             <div className="replies" role="log" aria-label="Antworten">
               {(view.threads.get(threadRoot.root.event_id) ?? []).map((m) => (
-                <MessageView key={m.root.seq} msg={m} me={user.username} change={change} onThread={undefined} inThread />
+                <MessageView key={m.root.seq} msg={m} me={user.username} nameFor={nameFor} change={change} onThread={undefined} inThread />
               ))}
               {out
                 .filter((o) => o.thread === threadRoot.root.event_id)
