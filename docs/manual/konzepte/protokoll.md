@@ -220,6 +220,14 @@ Eine Datei wird in zwei Schritten gesendet ([ADR 0009](../../adr/0009-anhaenge.m
 - **Auslieferung:** Nicht-Bilder mit `Content-Disposition: attachment` und Typ `application/octet-stream`; jede Datei mit `Content-Security-Policy: default-src 'none'; sandbox`, `X-Content-Type-Options: nosniff` und `Cross-Origin-Resource-Policy: same-origin`. Teilabrufe (`Range`) gehen.
 - **Löschen:** Löscht der Verfasser die Nachricht, entfernt der Server die Anhänge in derselben Transaktion aus der Datenbank und danach die Dateien. Eine noch nicht gesendete Datei nimmt `DELETE /api/v1/attachments/{id}` weg (nur der Hochladende).
 
+## Ende-zu-Ende-Verschlüsselung (M2 Scheibe 1)
+
+Geräte, Kontoschlüssel, signierte Geräteliste und KeyPackages (MLS, RFC 9420) nach [ADR 0016](../../adr/0016-gruppenverschluesselung-mls.md) und dem Vertrag `docs/entwicklung/m2-s1-vertrag.md`. Die Endpunkte stehen in [Schnittstellen](../server/schnittstellen.md) (`/api/v1/e2e/...`). Der Server prüft bei KeyPackages **nur Form und Bindung** (lesbar als `MLSMessage`, `cipher_suite`, `signature_key` = `device_key`, `ref` nach RFC 9420 §5.2), keine MLS-Logik selbst.
+
+Zwei neue Ereignisse im Echtzeit-Kanal (`ws.server.v1.schema.json`):
+- `e2e.key_packages_low`: an die Sitzung, die an das betroffene Gerät gebunden ist, sobald weniger als 10 normale KeyPackages übrig sind.
+- `e2e.device_list_changed`: an alle offenen Sitzungen des Servers, nachdem ein Konto eine neue Geräteliste geschrieben hat (S1: ohne gezielte Auswahl der Betroffenen).
+
 ## Anwesenheit
 
 Der Server zählt die offenen Echtzeit-Verbindungen je Konto im Arbeitsspeicher; **nichts davon wird gespeichert** ([ADR 0008](../../adr/0008-anwesenheit.md)). Ein Konto ist online, solange eine Verbindung offen ist, und danach noch 3 Sekunden (Schonfrist gegen Aufblitzen beim Neuladen). Eine still abgerissene Leitung erkennt der Server am ausbleibenden Ping (Takt 7 Sekunden, Antwort binnen 4 Sekunden): rechnerisch höchstens 14 Sekunden bis „offline“ (**nur gerechnet**, nicht gemessen; gemessen ist das ordentliche Schließen: 3,3 Sekunden im Browser). Die Liste enthält alle Konten des Servers, die online sind; es gibt keine Möglichkeit, unsichtbar zu sein.

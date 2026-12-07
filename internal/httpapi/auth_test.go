@@ -213,7 +213,9 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		// Ende-zu-Ende-Verschlüsselung (M2 S1, ADR 0016): jedes angemeldete Konto; eigene Fehlercodes
 		// (device_required etc.) prüft e2e_test.go im Detail.
 		"POST /api/v1/e2e/devices": false, "GET /api/v1/e2e/users/{user_id}/devices": false,
-		"PUT /api/v1/e2e/users/me/devices": false,
+		"PUT /api/v1/e2e/users/me/devices":                    false,
+		"POST /api/v1/e2e/devices/{device_id}/key-packages":   false,
+		"POST /api/v1/e2e/users/{user_id}/key-packages/claim": false,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/openspeakeasy/server": true,
@@ -236,6 +238,8 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		path = strings.ReplaceAll(path, "{id}", "1")
 		path = strings.ReplaceAll(path, "{room}", "!x:a.example.org")
 		path = strings.ReplaceAll(path, "{username}", "nobody")
+		path = strings.ReplaceAll(path, "{device_id}", "AAAAAAAAAAAAAAAA")
+		path = strings.ReplaceAll(path, "{user_id}", "@nobody:a.example.org")
 		if r := e.do(method, path, map[string]any{}, nil); r.Code != 401 {
 			t.Errorf("%s ohne Anmeldung: %d statt 401", k, r.Code)
 		}

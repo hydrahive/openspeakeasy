@@ -148,7 +148,13 @@ func (s *Server) handleServiceErr(w http.ResponseWriter, r *http.Request, err er
 
 // decode liest einen JSON-Rumpf mit Größenbegrenzung und ohne unbekannte Felder.
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	return decodeWithLimit(w, r, v, 16<<10)
+}
+
+// decodeWithLimit wie decode, aber mit eigener Größenbegrenzung (für Anfragen, die laut Vertrag
+// mehr als 16 KiB brauchen, z. B. bis zu 100 KeyPackages je höchstens 4 KiB).
+func decodeWithLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {

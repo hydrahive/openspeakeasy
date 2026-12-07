@@ -324,6 +324,43 @@
         "type",
         "kind"
       ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "e2e.key_packages_low"
+        },
+        "device_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "device_id"
+      ]
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "e2e.device_list_changed"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "user_id",
+        "version"
+      ]
     }
   ],
   "unevaluatedProperties": false,

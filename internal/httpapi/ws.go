@@ -84,6 +84,11 @@ type wsOut struct {
 	Kind      string    `json:"kind,omitempty"`
 	SDP       string    `json:"sdp,omitempty"`
 	Candidate string    `json:"candidate,omitempty"`
+
+	// Ende-zu-Ende-Verschlüsselung (e2e.key_packages_low, e2e.device_list_changed; M2 S1, Teil B).
+	DeviceID string `json:"device_id,omitempty"`
+	UserID   string `json:"user_id,omitempty"`
+	Version  *int64 `json:"version,omitempty"`
 }
 
 // unreadJSON ist der Zähler eines Raums in der Nachricht `unread`.
@@ -287,6 +292,11 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	// Verbindung?“ diese Verbindung noch mit.
 	defer s.connectionClosed(a.Username)
 	defer unregisterCall()
+
+	// Ende-zu-Ende-Verschlüsselung (M2 S1 Teil B): für e2e.key_packages_low (an die Sitzung) und
+	// e2e.device_list_changed (an alle Sitzungen).
+	unregisterE2E := s.e2eConns.register(a.SessionID, conn)
+	defer unregisterE2E()
 	s.calls.ConnectionBack(a.Username)
 	if cur, ok := s.calls.Current(a.Username); ok {
 		conn.sendCallEvent(calls.Event{To: a.Username, Kind: callEventKindFor(cur, a.Username), Call: cur})
