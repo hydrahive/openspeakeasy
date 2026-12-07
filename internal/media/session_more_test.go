@@ -2,6 +2,7 @@ package media
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,17 +61,29 @@ func TestParticipantConnectsOverTCPOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// route wird im OnRoute-Callback (eigene Goroutine der ICE-Bibliothek) geschrieben und hier im
+	// Test gelesen: ohne Sperre ein Datenrennen, und die Meldung kann durchaus NACH "connected"
+	// eintreffen (asynchron) — beides erklärt das gelegentliche „keine Route gemeldet“ (Buddy-Befund).
+	var mu sync.Mutex
 	var route string
-	p.OnRoute(func(local, remote string) { route = local + "|" + remote })
+	p.OnRoute(func(local, remote string) {
+		mu.Lock()
+		defer mu.Unlock()
+		route = local + "|" + remote
+	})
+	readRoute := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return route
+	}
 	connectSignaling(t, client, p)
 	clientOffers(t, client, p)
 	waitConnected(t, client)
+	waitUntil(t, func() bool { return readRoute() != "" }, 10*time.Second)
 
-	if route == "" {
-		t.Fatal("keine Route gemeldet")
-	}
+	chosen := readRoute()
 	// Bei einer reinen TCP-Verbindung muss die gewählte Route TCP sein (nicht UDP).
-	for _, part := range []string{route} {
+	for _, part := range []string{chosen} {
 		if !contains(part, "tcp") {
 			t.Fatalf("Route sollte TCP sein: %q", part)
 		}
