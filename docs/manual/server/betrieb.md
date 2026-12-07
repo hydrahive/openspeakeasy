@@ -2,7 +2,7 @@
 titel: Server betreiben
 zielgruppe: Server-Betreiber
 stand: aktuell
-geprüft: 2026-12-06
+geprüft: 2026-12-07
 seit: M1
 ---
 
@@ -193,6 +193,10 @@ Einladung 3 zurückgezogen.
 ```
 
 `invites` listet alle Einladungen (neueste zuerst, höchstens 200), `revoke-invite ID` zieht eine davon zurück; bereits angelegte Konten bleiben davon unberührt. Beide nutzen dieselbe Logik wie die Verwaltung **Einladungen** im Web-Client (nur Besitzer sehen sie dort). Bei einer unbekannten oder schon zurückgezogenen ID: `Einladung … gibt es nicht oder ist schon zurückgezogen.` (Exit-Code `1`).
+
+### Verwaltung über HTTP (Admin-Konsole Stufe 1, nur Schnittstelle)
+
+Dieselben Aktionen wie `unlock`, `disable`, `enable`, `reset-password` und die Geräteliste gibt es auch als Schnittstelle für Besitzer, unter `/api/v1/admin/…` (Methode, Pfad und JSON-Felder: [Schnittstellen](schnittstellen.md)). Eine eigene Oberfläche dafür baut der Web-Client erst in einem späteren Schritt; bis dahin lässt sich die Schnittstelle direkt ansprechen (z. B. mit `curl`, mit demselben Sitzungs-Cookie wie der Web-Client). Zusätzlich zur Kommandozeile liefert sie eine Kontoübersicht (`GET /api/v1/admin/users`, mit Anmeldesperre, letzter Anmeldung und Zahl aktiver Sitzungen), Sitzungen eines fremden Kontos ansehen und beenden (`GET`/`DELETE /api/v1/admin/users/{username}/sessions`) und ein Statusbild des Servers (`GET /api/v1/admin/status`: Version, Datenbank, Medienserver, freier Speicher, Zahl der Konten und Räume). Dieselben Schutzregeln wie auf der Kommandozeile gelten auch hier: Ein Besitzer kann sich nicht selbst sperren (409 `self_disable`), der letzte aktive Besitzer kann nicht gesperrt werden (409 `last_owner`), und jede Aktion steht im Server-Log (wer, was, wen). Einladungen bleiben unter `/api/v1/invites` (schon vorhanden, M1).
 
 ### Wie Konten geschützt sind
 

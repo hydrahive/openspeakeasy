@@ -50,6 +50,12 @@ func (f *fakeMedia) CloseSession(sessionID string) {
 	f.closed = append(f.closed, sessionID)
 }
 
+func (f *fakeMedia) Stats() (sessions, participants int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.joined), len(f.joined)
+}
+
 func (f *fakeMedia) Closed() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

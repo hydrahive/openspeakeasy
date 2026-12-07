@@ -517,6 +517,26 @@ func (s *Service) List(ctx context.Context, a Actor) ([]Room, error) {
 	return out, s.fillUnread(ctx, a, out)
 }
 
+// CountRooms liefert die Zahl der Räume (für GET /api/v1/admin/status, Verwaltungs-Schnittstelle).
+func (s *Service) CountRooms(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.Pool.QueryRow(ctx, "SELECT count(*) FROM rooms").Scan(&n)
+	return n, err
+}
+
+// FreeDataBytes liefert den freien Speicherplatz im Datenverzeichnis (derselbe Speicher wie für
+// Anhänge, siehe SetBlobs). Ohne eingerichteten Speicher (Anhänge aus) ok=false.
+func (s *Service) FreeDataBytes() (free uint64, ok bool) {
+	if s.blobs == nil {
+		return 0, false
+	}
+	n, err := s.blobs.FreeBytes()
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
 // AddMember trägt ein Konto in die Mitgliederliste eines privaten Raums ein.
 func (s *Service) AddMember(ctx context.Context, a Actor, roomID, username string) error {
 	return s.changeMember(ctx, a, roomID, username, true)

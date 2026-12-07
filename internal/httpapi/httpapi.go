@@ -173,7 +173,8 @@ func (s *Server) routes() []Route {
 			},
 		},
 	}
-	return append(append(append(base, s.routesAuth()...), s.routesRooms()...), append(s.routesAttachments(), s.routesWS()...)...)
+	all := append(append(append(base, s.routesAuth()...), s.routesRooms()...), append(s.routesAttachments(), s.routesWS()...)...)
+	return append(all, s.routesAdmin()...)
 }
 
 // Doc ist die für das Handbuch nötige Sicht auf eine Route.

@@ -49,6 +49,9 @@ type MediaServer interface {
 	Join(token string, send func(MediaSignal), onClosed func()) (MediaParticipant, error)
 	// CloseSession beendet eine Medien-Sitzung (alle Teilnehmer, falls noch welche verbunden sind).
 	CloseSession(sessionID string)
+	// Stats liefert die Zahl laufender Medien-Sitzungen und ihrer Teilnehmer (Verwaltungs-Schnittstelle,
+	// GET /api/v1/admin/status). Einfach abzufragen: internal/media.Server zählt das schon mit (Stats()).
+	Stats() (sessions, participants int)
 }
 
 // mediaParticipants hält höchstens einen Medien-Teilnehmer je Benutzer (Auftrag: „Pro Benutzer
