@@ -235,11 +235,11 @@ func (s *Service) GetDeviceList(ctx context.Context, userID int64, userIDStr str
 // kanonische Form — die vom Client gesendeten Bytes bleiben wörtlich erhalten und werden so (und nur
 // so) signiert geprüft und gespeichert.
 type canonicalDeviceList struct {
-	AccountKey string                   `json:"account_key"`
+	AccountKey string                    `json:"account_key"`
 	Devices    []canonicalDeviceListItem `json:"devices"`
-	Type       string                   `json:"type"`
-	UserID     string                   `json:"user_id"`
-	Version    int64                    `json:"version"`
+	Type       string                    `json:"type"`
+	UserID     string                    `json:"user_id"`
+	Version    int64                     `json:"version"`
 }
 
 type canonicalDeviceListItem struct {
