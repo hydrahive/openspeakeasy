@@ -17,3 +17,4 @@ internal/webui/dist/assets/*.js | https://react.dev | Verweis in Reacts Fehlerme
 internal/webui/dist/assets/*.js | react.dev         | Derselbe Verweis, als Name ohne Schema gemeldet
 internal/webui/dist/assets/*.js | e.info | Fehlalarm: Eigenschaft `info` einer minimierten Variable (e.info === "react-transition" in React Router), kein Domainname
 internal/webui/dist/assets/*.js | t.online | Fehlalarm: Eigenschaft `online` einer minimierten Variable, kein Domainname
+internal/webui/dist/assets/*.js | n.info | Fehlalarm: Eigenschaft `info` einer minimierten Variable im HPKE-Code von @hpke/core (RFC 9180, der `info`-Parameter von Context, nicht Domain-Namespace-Objekt), gebündelt über ts-mls in clients/web/src/e2e/. Kein Domainname
