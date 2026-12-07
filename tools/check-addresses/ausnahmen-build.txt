@@ -18,3 +18,9 @@ internal/webui/dist/assets/*.js | react.dev         | Derselbe Verweis, als Name
 internal/webui/dist/assets/*.js | e.info | Fehlalarm: Eigenschaft `info` einer minimierten Variable (e.info === "react-transition" in React Router), kein Domainname
 internal/webui/dist/assets/*.js | t.online | Fehlalarm: Eigenschaft `online` einer minimierten Variable, kein Domainname
 internal/webui/dist/assets/*.js | n.info | Fehlalarm: Eigenschaft `info` einer minimierten Variable im HPKE-Code von @hpke/core (RFC 9180, der `info`-Parameter von Context, nicht Domain-Namespace-Objekt), gebündelt über ts-mls in clients/web/src/e2e/. Kein Domainname
+
+# Tills Speakeasy-Illustration (Hintergrund der Anmelde-/Registrierungs-/Einrichtungsseite, AuthScreen.tsx):
+# gebündelte Bilddatei (webp), lässt sich nicht als Text lesen. Eigene Projektgrafik, siehe THIRD_PARTY.md.
+# Der Dateiname trägt einen von Vite vergebenen Hash, der sich mit jedem Build ändert, deshalb ein Glob.
+internal/webui/dist/assets/speakeasy-1672-*.webp | <binär> | Eigene Projektgrafik (Till, mit ChatGPT erzeugt), Hintergrundbild, keine Adresse enthalten
+internal/webui/dist/assets/speakeasy-960-*.webp | <binär> | Dieselbe Grafik, kleinere Fassung für schmale Geräte

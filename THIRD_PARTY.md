@@ -89,6 +89,12 @@ Diese Bausteine sind im Plan vorgeschlagen. **Die Lizenz ist vor der Aufnahme zu
 | `y-protocols` | Cursor und Anwesenheit im Editor | nach Wissen MIT | **nein** |
 | MLS-Testvektoren (`mlswg/mls-implementations`, `test-vectors/`) | nur Tests (CI, M2 Scheibe 1) | **offen**: Das Repository hat keine erkannte Lizenzdatei, vor der Übernahme klären | **nein** |
 
+## Projektgrafiken (kein Material von Dritten)
+
+| Datei | Herkunft | Zweck |
+|---|---|---|
+| `clients/web/src/assets/speakeasy-1672.webp`, `speakeasy-960.webp` | Von Till (Auftraggeber) selbst mit ChatGPT erzeugt; eigene Erstellung, keine Lizenzfrage | Hintergrund-Illustration der Anmelde-/Registrierungs-/Einrichtungsseite (`AuthScreen`) |
+
 ## Lizenz dieses Projekts
 
 Eigener Code: **AGPL-3.0-or-later** ([LICENSE](LICENSE)). Schemata und Bot-SDK (später): **Apache-2.0** ([LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)).
