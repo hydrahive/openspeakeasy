@@ -18,6 +18,7 @@ import (
 	"openspeakeasy/internal/buildinfo"
 	"openspeakeasy/internal/calls"
 	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/presence"
 	"openspeakeasy/internal/rooms"
 )
@@ -37,6 +38,7 @@ type Server struct {
 	cfg      *config.Config
 	accounts *accounts.Service
 	rooms    *rooms.Service
+	e2e      *e2e.Service
 	wsc      wsConns
 	presence *presence.Registry
 	log      *slog.Logger
@@ -65,6 +67,7 @@ type Deps struct {
 	Config   *config.Config
 	Accounts *accounts.Service
 	Rooms    *rooms.Service
+	E2E      *e2e.Service // optional; nil erlaubt (siehe Server.e2e), /api/v1/e2e/* liefert dann 501
 	Log      *slog.Logger
 	UI       fs.FS
 	Media    MediaServer      // optional; nil erlaubt (siehe Server.media)
@@ -86,7 +89,7 @@ func NewServer(d Deps) *Server {
 	if now == nil {
 		now = time.Now
 	}
-	s := &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, log: l, ui: d.UI, presence: presence.New(presenceGrace), media: d.Media, wsSessionCheckEvery: defaultWSSessionCheckEvery}
+	s := &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, e2e: d.E2E, log: l, ui: d.UI, presence: presence.New(presenceGrace), media: d.Media, wsSessionCheckEvery: defaultWSSessionCheckEvery}
 	s.callConns = newCallConns()
 	s.mediaParts = newMediaParticipants()
 	s.callsEnv = &callsEnv{log: l, conns: s.callConns, media: d.Media, now: now}
@@ -174,7 +177,8 @@ func (s *Server) routes() []Route {
 		},
 	}
 	all := append(append(append(base, s.routesAuth()...), s.routesRooms()...), append(s.routesAttachments(), s.routesWS()...)...)
-	return append(all, s.routesAdmin()...)
+	all = append(all, s.routesAdmin()...)
+	return append(all, s.routesE2E()...)
 }
 
 // Doc ist die für das Handbuch nötige Sicht auf eine Route.

@@ -15,6 +15,7 @@ import (
 	"openspeakeasy/internal/config"
 	"openspeakeasy/internal/db"
 	"openspeakeasy/internal/db/dbtest"
+	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/password"
 	"openspeakeasy/internal/rooms"
 )
@@ -31,6 +32,7 @@ type env struct {
 	rooms *rooms.Service
 	srv   *Server
 	db    *db.DB
+	e2e   *e2e.Service
 }
 
 func newEnv(t *testing.T) *env {
@@ -57,8 +59,9 @@ func newEnvWith(t *testing.T, mod func(*config.Config)) *env {
 	rms.SetBlobs(store)
 	cfg := &config.Config{ServerName: "a.example.org", PublicBaseURL: base, SessionDays: 30, DataDir: "/x", Listen: ":0", LogLevel: "info"}
 	mod(cfg)
-	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms})
-	return &env{t, srv.Handler(), acc, rms, srv, d}
+	e2eSvc := e2e.New(d)
+	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms, E2E: e2eSvc})
+	return &env{t, srv.Handler(), acc, rms, srv, d, e2eSvc}
 }
 
 type resp struct{ *httptest.ResponseRecorder }
@@ -207,6 +210,10 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"POST /api/v1/admin/users/{username}/reset-password": true,
 		"GET /api/v1/admin/users/{username}/sessions":        true, "DELETE /api/v1/admin/users/{username}/sessions": true,
 		"GET /api/v1/admin/status": true,
+		// Ende-zu-Ende-Verschlüsselung (M2 S1, ADR 0016): jedes angemeldete Konto; eigene Fehlercodes
+		// (device_required etc.) prüft e2e_test.go im Detail.
+		"POST /api/v1/e2e/devices": false, "GET /api/v1/e2e/users/{user_id}/devices": false,
+		"PUT /api/v1/e2e/users/me/devices": false,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/openspeakeasy/server": true,
