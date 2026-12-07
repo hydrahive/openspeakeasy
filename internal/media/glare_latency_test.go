@@ -42,7 +42,10 @@ func TestLatencyReordersOfferAndCandidateLosesAudio(t *testing.T) {
 	// Je WS-Nachricht eine EIGENE, unabhängige Verzögerung aus [300ms,800ms] -- wie im Auftrag vorgeschlagen.
 	// Feste Seed: deterministisch (kein Flake), aber realistisch unabhängig pro Nachricht.
 	rng := rand.New(rand.NewSource(1))
+	var rngMu sync.Mutex // rand.Rand ist nicht nebenläufig sicher; randomLatency läuft auch in Pion-Callbacks
 	randomLatency := func() time.Duration {
+		rngMu.Lock()
+		defer rngMu.Unlock()
 		return 300*time.Millisecond + time.Duration(rng.Intn(501))*time.Millisecond
 	}
 
