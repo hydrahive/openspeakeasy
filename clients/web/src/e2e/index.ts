@@ -151,8 +151,13 @@ class E2EImpl implements E2E {
     const res = await this.api.getDeviceList(userId);
     const seenMeta = await store.getMeta<SeenMeta>("seen:" + userId);
     const accountKey = fromBase64Url(res.account_key);
+    // Bugfix (Playwright-Test gegen den echten Server, siehe Bericht): GET liefert `list` WÖRTLICH als
+    // UTF-8-Text der kanonischen Bytes (Vertrag: "Die Bytes werden wörtlich geliefert"; Server-Test
+    // internal/httpapi/e2e_test.go prüft `m["list"] != string(canon)`), NICHT base64url — anders als beim
+    // PUT-Endpunkt, der `list` base64url-kodiert erwartet. Nur UTF-8-Kodierung, kein fromBase64Url hier.
+    const listBytes = new TextEncoder().encode(res.list);
     const verified = await verifyDeviceList(
-      { userId: res.user_id, accountKey, version: res.version, list: fromBase64Url(res.list), signature: fromBase64Url(res.signature) },
+      { userId: res.user_id, accountKey, version: res.version, list: listBytes, signature: fromBase64Url(res.signature) },
       { version: seenMeta?.maxVersion ?? null, accountKey: seenMeta ? fromBase64Url(seenMeta.accountKey) : null },
     );
     await store.putMeta<SeenMeta>("seen:" + userId, { accountKey: res.account_key, maxVersion: Math.max(seenMeta?.maxVersion ?? 0, res.version) });

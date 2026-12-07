@@ -13,6 +13,10 @@ import type { MediaSignal } from "./media";
 
 export type ConnState = "connecting" | "online" | "offline";
 
+/** `e2e.key_packages_low` (an die Sitzung des betroffenen Geräts) bzw. `e2e.device_list_changed` (an alle
+ * Sitzungen), siehe Vertrag M2 Scheibe 1 und protocol/schemas/ws.server.v1.schema.json. */
+export type E2EMessage = { type: "e2e.key_packages_low"; deviceId: string } | { type: "e2e.device_list_changed"; userId: string; version: number };
+
 export interface Ack {
   seq: number;
   duplicate: boolean;
@@ -84,6 +88,7 @@ export class Realtime {
   private presenceCbs = new Set<(online: string[]) => void>();
   private callCbs = new Set<(m: CallMessage) => void>();
   private mediaSignalCbs = new Set<(sig: MediaSignal) => void>();
+  private e2eCbs = new Set<(m: E2EMessage) => void>();
   private state: ConnState = "offline";
   private ready = false;
   private closed = false;
@@ -212,6 +217,16 @@ export class Realtime {
     this.mediaSignalCbs.add(cb);
     return () => {
       this.mediaSignalCbs.delete(cb);
+    };
+  }
+
+  /** Meldet `e2e.key_packages_low` und `e2e.device_list_changed` (M2 Scheibe 1). Braucht keine eigene
+   * Anforderung: Der Server liefert von sich aus, sobald die Sitzung verbunden ist. */
+  watchE2E(cb: (m: E2EMessage) => void): () => void {
+    this.e2eCbs.add(cb);
+    this.start();
+    return () => {
+      this.e2eCbs.delete(cb);
     };
   }
 
@@ -406,6 +421,19 @@ export class Realtime {
       case "media_signal": {
         const sig: MediaSignal = { kind: m.kind as MediaSignal["kind"], sdp: typeof m.sdp === "string" ? m.sdp : undefined, candidate: typeof m.candidate === "string" ? m.candidate : undefined };
         for (const cb of [...this.mediaSignalCbs]) cb(sig);
+        return;
+      }
+      case "e2e.key_packages_low": {
+        const deviceId = typeof m.device_id === "string" ? m.device_id : "";
+        if (!deviceId) return;
+        for (const cb of [...this.e2eCbs]) cb({ type: "e2e.key_packages_low", deviceId });
+        return;
+      }
+      case "e2e.device_list_changed": {
+        const userId = typeof m.user_id === "string" ? m.user_id : "";
+        const version = Number(m.version);
+        if (!userId || !Number.isFinite(version)) return;
+        for (const cb of [...this.e2eCbs]) cb({ type: "e2e.device_list_changed", userId, version });
         return;
       }
       case "error": {

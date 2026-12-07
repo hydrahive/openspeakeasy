@@ -15,6 +15,7 @@ import { useOnline } from "./presence";
 import { CallBar, CallEndedNotice, IncomingCallBanner, useCallSession, useMicDevices } from "./components/Calls";
 import { AuthScreen } from "./components/AuthScreen";
 import { Logo } from "./icons/Logo";
+import { useE2EDevice } from "./e2eDevice";
 
 type Auth = { state: "loading" } | { state: "anonymous" } | { state: "user"; user: User } | { state: "error"; message: string };
 
@@ -75,6 +76,10 @@ export function App() {
   useEffect(() => {
     document.title = titleFor("OpenSpeakeasy", unreadTotal);
   }, [unreadTotal]);
+
+  // M2 Scheibe 1 (ADR 0016): stille Geräteregistrierung samt KeyPackages, siehe e2eDevice.ts. Noch keine
+  // verschlüsselten Nachrichten, kein UI — nur der Hintergrundvorgang nach erfolgreicher Anmeldung.
+  useE2EDevice(rt, auth.state === "user" ? auth.user : null);
 
   // Anrufe (Scheibe 6): nur, wenn der Server sie anbietet (calls_enabled). Eine Sitzung je App, über
   // alle Seiten hinweg gültig — das Klingeln und die Anrufleiste müssen sichtbar bleiben, egal welche

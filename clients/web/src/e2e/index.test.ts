@@ -102,7 +102,11 @@ function makeFakeServer() {
       const acc = account(sessionUserId);
       const expectedVersion = (acc.deviceList?.version ?? 0) + 1;
       if (body.version !== expectedVersion) return json(409, { error: { code: "version_conflict", message: "falsche Version" } });
-      acc.deviceList = { version: body.version, list: body.list, signature: body.signature, updated_at: new Date().toISOString() };
+      // Wie der echte Server: list kommt beim PUT base64url-kodiert an (internal/httpapi/e2e.go: decodeB64),
+      // wird aber beim GET wörtlich als UTF-8-Text der kanonischen Bytes zurückgegeben (string(rec.List)) —
+      // KEIN erneutes base64url. Siehe Bugfix-Begründung im Bericht/Commit.
+      const listUtf8 = new TextDecoder().decode(fromBase64Url(body.list as string));
+      acc.deviceList = { version: body.version, list: listUtf8, signature: body.signature, updated_at: new Date().toISOString() };
       return json(200, { version: body.version });
     }
 
