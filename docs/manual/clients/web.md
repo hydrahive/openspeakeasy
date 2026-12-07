@@ -71,6 +71,8 @@ Kennt der Server das Token gar nicht (Tippfehler im Link, Link abgeschnitten), m
 
 Nach **10 Fehlversuchen innerhalb von 10 Minuten** (je Benutzername und je Adresse) sperrt der Server die Anmeldung zeitweise und nennt, wie lange du warten musst. Dasselbe gilt für ein falsch eingegebenes **aktuelles Passwort** beim Ändern des Passworts.
 
+Anmeldung, Registrierung und die Einrichtung (oben) zeigen dieselbe Hintergrund-Illustration (rein dekorativ, eine Projektgrafik, siehe `THIRD_PARTY.md`): Auf breiten Bildschirmen als Vollbild-Hintergrund mit dem Formular links darüber, auf schmalen/hochkantigen Geräten als schmalerer Streifen oben, darunter das Formular.
+
 ## Bedienung
 
 Es gibt **keine Kopfleiste und keine Fußzeile** mehr. Geräte, Passwort, Abmelden (und, nur für Besitzer, Einladungen und Verwaltung) sowie die Serverversion stehen im **Menü hinter dem Zahnrad** in der Nutzerleiste unten links (Klick auf ⚙ neben deinem Namen).
