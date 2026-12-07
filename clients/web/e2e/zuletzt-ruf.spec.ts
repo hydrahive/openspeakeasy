@@ -46,11 +46,17 @@ test.describe.serial("Privates 1:1-Gespräch im echten Browser (T11, Phase 1)", 
     await expect(banner(b2)).toContainText("owru1");
     // A (Anrufer) sieht in der Anrufleiste "Ruft an …"; der Angerufene sieht "Klingelt …" (Calls.tsx).
     await expect(bar(a)).toContainText("Ruft an");
+    // Klingelton/Freizeichen (Auftrag d8c498f1): das Merkmal an der Anrufleiste, kein Ton im Test hörbar.
+    await expect(bar(a)).toHaveAttribute("data-ringing", "outgoing");
+    await expect(bar(b1)).toHaveAttribute("data-ringing", "incoming");
 
     // Annehmen in Tab 1: Tab 2 soll binnen höchstens 1 s nicht mehr klingeln (answered_elsewhere).
     const t0 = Date.now();
     await banner(b1).getByRole("button", { name: "Annehmen" }).click();
     await expect(banner(b2)).toBeHidden({ timeout: 1_000 });
+    // Das Merkmal verschwindet sofort bei beiden, sobald der Anruf aktiv ist (kein hängender Ton).
+    await expect(bar(a)).not.toHaveAttribute("data-ringing");
+    await expect(bar(b1)).not.toHaveAttribute("data-ringing");
     const dauer = (Date.now() - t0) / 1000;
     console.log(`T11: Tab 2 hörte nach ${dauer.toFixed(2)} s auf zu klingeln`);
     expect(dauer).toBeLessThanOrEqual(1);

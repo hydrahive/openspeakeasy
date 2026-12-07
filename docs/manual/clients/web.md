@@ -116,7 +116,7 @@ Anmeldung, Registrierung, Geräte, Einladungen und Passwort stehen in eigenen, e
 Ein Gespräch gibt es nur **zu zweit** und nur mit jemandem, der gerade online ist.
 
 1. **Anrufen:** Öffne die Direktnachricht mit der Person (oder suche sie über „Konto suchen“) und wähle **Anrufen**. Die Schaltfläche steht auch in der Liste der Direktnachrichten und bei den Suchergebnissen. Sie erscheint nur, wenn dein Server Anrufe anbietet.
-2. **Klingeln:** Bei dir steht in der Anrufleiste **„Ruft an …“**. Bei der angerufenen Person erscheint auf **jedem ihrer offenen Tabs und Geräte** ein Fenster **„Eingehender Anruf“** mit **Annehmen** und **Ablehnen**. Es gibt **keinen Klingelton und keine Systembenachrichtigung**: Wer den Tab nicht ansieht, merkt es nicht.
+2. **Klingeln:** Bei dir (dem Anrufer) läuft hörbar ein **Freizeichen**, in der Anrufleiste steht **„Ruft an …“**. Bei der angerufenen Person erscheint auf **jedem ihrer offenen Tabs und Geräte** ein Fenster **„Eingehender Anruf“** mit **Annehmen** und **Ablehnen**, dazu ein **hörbarer Klingelton** (Zweiklang) und, wo vorhanden, eine Vibration. Beide Töne entstehen direkt im Browser (keine Audiodatei) und brauchen vorher eine Interaktion mit der Seite (Klick, Tipp, Taste) — sonst klingelt es nur sichtbar, und der Tab-Titel blinkt zusätzlich mit „📞 Anruf von …“, bis du reagierst. Es gibt **keine Systembenachrichtigung** außerhalb des Tabs.
 3. **Annehmen:** Nimmt die Person auf einem Tab an, verschwindet das Klingeln auf ihren anderen Tabs sofort. Der Browser fragt beim ersten Mal nach dem **Mikrofon**; du musst es erlauben. Danach zeigt die Anrufleiste **„Verbunden“**, die **Dauer** und die **Route** („direkt (UDP)“, „direkt (TCP)“ oder „Relay“).
 4. **Während des Gesprächs:** Die Anrufleiste bleibt oben sichtbar. Sie hat **Stummschalten**, die Auswahl **Mikrofon** und **Auflegen**. Ist die Gegenseite stumm, steht dort „… ist stumm“.
 5. **Beenden:** **Auflegen** beendet das Gespräch für beide. Danach steht kurz ein Hinweis mit dem Grund („Anruf beendet.“, „Anruf abgelehnt.“, „Anruf nicht angenommen.“, „Anruf zurückgenommen.“ oder „Verbindung zur Gegenseite verloren.“), den du mit **Verstanden** schließt.
@@ -161,7 +161,7 @@ Ein Besitzer kann **sich selbst nicht sperren**, und der **letzte aktive Besitze
 
 ### Noch nicht gebaut (geplant)
 
-Töne und Systembenachrichtigungen für Neues (auch kein Klingelton beim Anruf); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
+Töne und Systembenachrichtigungen für Neues in Räumen und Direktnachrichten (Klingelton und Freizeichen beim Anruf gibt es schon, siehe oben); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
 
 ### Vorschau geplanter Funktionen
 
