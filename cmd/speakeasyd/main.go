@@ -22,6 +22,7 @@ import (
 	"openspeakeasy/internal/blobs"
 	"openspeakeasy/internal/buildinfo"
 	"openspeakeasy/internal/config"
+	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/httpapi"
 	"openspeakeasy/internal/media"
 	"openspeakeasy/internal/rooms"
@@ -131,6 +132,7 @@ func run() int {
 		log.Error("Räume", "fehler", err)
 		return 2
 	}
+	e2eSvc := e2e.New(database)
 	store, err := blobs.NewFS(filepath.Join(cfg.DataDir, "anhaenge"))
 	if err != nil {
 		log.Error("Anhänge", "fehler", err)
@@ -186,7 +188,7 @@ func run() int {
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           httpapi.NewServer(httpapi.Deps{Config: cfg, Accounts: acc, Rooms: rms, Log: log, UI: webui.FS(), Media: mediaDep}).Handler(),
+		Handler:           httpapi.NewServer(httpapi.Deps{Config: cfg, Accounts: acc, Rooms: rms, E2E: e2eSvc, Log: log, UI: webui.FS(), Media: mediaDep}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		TLSConfig:         tset.config,

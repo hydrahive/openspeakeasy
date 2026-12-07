@@ -12,6 +12,7 @@ import (
 	"openspeakeasy/internal/config"
 	"openspeakeasy/internal/db"
 	"openspeakeasy/internal/db/dbtest"
+	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/password"
 	"openspeakeasy/internal/rooms"
 )
@@ -110,8 +111,9 @@ func newCallEnv(t *testing.T, cc calls.Config) (*callTestEnv, *fakeMedia) {
 	rms.SetBlobs(store)
 	cfg := &config.Config{ServerName: "a.example.org", PublicBaseURL: base, SessionDays: 30, DataDir: "/x", Listen: ":0", LogLevel: "info"}
 	fm := &fakeMedia{}
-	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms, Media: fm, CallsCfg: cc})
-	e := &env{t, srv.Handler(), acc, rms, srv, d}
+	e2eSvc := e2e.New(d)
+	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms, E2E: e2eSvc, Media: fm, CallsCfg: cc})
+	e := &env{t, srv.Handler(), acc, rms, srv, d, e2eSvc}
 	ws := newWSEnvFromServer(t, e)
 	return &callTestEnv{ws, d}, fm
 }
