@@ -179,7 +179,7 @@ test.describe.serial("Einrichtungsassistent #/einrichtung (eigene, vom Server ve
 
     // ---- Als der neu angelegte Besitzer anmelden ----
     await page.getByLabel("Benutzername").fill("anna");
-    await page.getByLabel("Passwort").fill("korrektes pferd batterie");
+    await page.getByLabel("Passwort", { exact: true }).fill("korrektes pferd batterie");
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(page.getByRole("button", { name: "Konto-Menü" })).toBeVisible({ timeout: 10_000 });
     await shot("10-angemeldet.png");
@@ -272,7 +272,7 @@ test.describe.serial("Einrichtungsassistent mit selbst erzeugtem Zertifikat", ()
     await page.goto(`${httpsBase}/#/anmelden`);
     await expect(page.getByRole("heading", { name: "Anmelden" })).toBeVisible();
     await page.getByLabel("Benutzername").fill("berta");
-    await page.getByLabel("Passwort").fill("korrektes pferd batterie");
+    await page.getByLabel("Passwort", { exact: true }).fill("korrektes pferd batterie");
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(page.getByRole("button", { name: "Konto-Menü" })).toBeVisible({ timeout: 10_000 });
     // Die Stelle liegt im Datenverzeichnis, ihr Fingerabdruck steht im Protokoll.

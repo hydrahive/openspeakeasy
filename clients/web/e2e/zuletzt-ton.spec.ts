@@ -59,10 +59,10 @@ test.describe.serial("Gespräch mit Ton im echten Browser", () => {
     await expect(bar(a)).toContainText("Verbunden", { timeout: 15_000 });
     await expect(bar(b)).toContainText("Verbunden", { timeout: 15_000 });
 
-    // T14: Der Hinweis „nicht Ende-zu-Ende verschlüsselt“ steht auch während des Gesprächs sichtbar auf beiden
-    // Seiten (im Hauptbereich über der Eingabe, wie in der Vorschau `div.hint`, nicht mehr in einer Fußzeile).
+    // T14: Der Hinweis „nicht Ende-zu-Ende verschlüsselt“ steht auch während des Gesprächs sichtbar auf
+    // beiden Seiten, jetzt als Schloss-Symbol mit Tooltip im Raumkopf statt als Textzeile.
     for (const p of [a, b]) {
-      await expect(p.getByText(/Nicht Ende-zu-Ende verschlüsselt/)).toBeVisible();
+      await expect(p.getByTitle(/Nicht Ende-zu-Ende verschlüsselt/)).toBeVisible();
     }
 
     console.log(`Aufbau: „Verbunden“ nach ${((Date.now() - tAnnahme) / 1000).toFixed(2)} s nach „Annehmen“ (Plan T10: unter 3 s)`);

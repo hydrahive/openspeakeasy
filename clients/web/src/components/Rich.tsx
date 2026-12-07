@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import { blockSource, diffLines, highlight, parseMessage, splitMentions, type Segment } from "../richtext";
+import { IconCopy } from "../icons/Icons";
 
 /**
  * Zeigt den Text einer Nachricht: Absätze, Code im Text, Codeblöcke mit Hervorhebung und Kopieren, Diffs.
@@ -58,9 +59,13 @@ function CodeBlock({ seg }: { seg: Extract<Segment, { kind: "block" }> }) {
     <figure className="codeblock" data-lang={seg.lang || undefined}>
       <figcaption>
         <span className="lang">{seg.lang || "Text"}</span>
-        <button type="button" className="linklike" onClick={() => void copy()} aria-label="Code kopieren">
-          {copied === "ok" ? "Kopiert" : copied === "fail" ? "Kopieren nicht möglich" : "Kopieren"}
-        </button>
+        <span className="codeblock-copy">
+          <button type="button" className="icon-action" onClick={() => void copy()} title="Code kopieren" aria-label="Code kopieren">
+            <IconCopy aria-hidden="true" size={14} />
+          </button>
+          {copied === "ok" && <span className="hint">Kopiert</span>}
+          {copied === "fail" && <span className="hint">Kopieren nicht möglich</span>}
+        </span>
       </figcaption>
       <pre tabIndex={0}>
         <code>

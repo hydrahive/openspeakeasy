@@ -30,6 +30,17 @@ export function Composer(props: {
   const query = token?.query ?? null;
   const listId = props.boxId + "-suggest";
 
+  // Wächst mit dem Inhalt bis etwa 5 Zeilen, danach scrollt das Feld (kein Resize-Griff, siehe CSS
+  // "resize: none"). Höhe wird aus scrollHeight berechnet, darum erst auf 0 zurücksetzen.
+  function autoGrow(el: HTMLTextAreaElement) {
+    el.style.height = "auto";
+    const max = 5 * 20 + 16; // ~5 Zeilen bei 20px Zeilenhöhe plus Innenabstand
+    el.style.height = Math.min(el.scrollHeight, max) + "px";
+  }
+  useEffect(() => {
+    if (area.current) autoGrow(area.current);
+  }, [props.value]);
+
   useEffect(() => {
     if (query === null) {
       setHits([]);
@@ -106,6 +117,7 @@ export function Composer(props: {
           ))}
         </ul>
       )}
+      <div className="composer-box">
       {props.onFiles && (
         <>
           <input
@@ -127,7 +139,7 @@ export function Composer(props: {
       <label htmlFor={props.boxId} className="sr-only">
         {props.boxLabel}
       </label>
-      <div className="composer-wrap" style={{ flex: 1, display: "flex" }}>
+      <div className="composer-wrap">
         {open && (
           <ul className="suggest" id={listId} role="listbox" aria-label="Personen erwähnen">
             {hits.map((p, i) => (
@@ -150,7 +162,7 @@ export function Composer(props: {
           id={props.boxId}
           ref={area}
           value={props.value}
-          rows={2}
+          rows={1}
           maxLength={16000}
           placeholder={props.boxLabel + " schreiben (Enter sendet, Umschalt+Enter macht eine neue Zeile, @ erwähnt jemanden)"}
           role="combobox"
@@ -160,6 +172,7 @@ export function Composer(props: {
           onChange={(event) => {
             props.onChange(event.target.value);
             setCaret(event.target.selectionStart ?? event.target.value.length);
+            autoGrow(event.target);
           }}
           onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
           onPaste={(event) => {
@@ -202,6 +215,7 @@ export function Composer(props: {
       <Button type="submit" kind="primary" className="send-btn" aria-label="Senden" disabled={props.files ? !canSendNow(props.value, props.files) : !props.value.trim()}>
         <IconSend aria-hidden="true" />
       </Button>
+      </div>
     </form>
   );
 }

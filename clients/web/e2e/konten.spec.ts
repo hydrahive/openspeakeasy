@@ -54,7 +54,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     const s = state();
     await page.goto(s.baseURL + "/#/anmelden");
     await page.getByLabel("Benutzername").fill("chef");
-    await page.getByLabel("Passwort").fill(PW);
+    await page.getByLabel("Passwort", { exact: true }).fill(PW);
     await page.getByRole("button", { name: "Anmelden" }).click();
     await (await openAccountMenu(page)).getByRole("link", { name: "Einladungen" }).click();
     await page.getByLabel("Notiz (nur für dich)").fill("für Anna");
@@ -89,7 +89,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     // neue Einladung als Besitzer über die Schnittstelle des Browsers
     await page.goto(s.baseURL + "/#/anmelden");
     await page.getByLabel("Benutzername").fill("chef");
-    await page.getByLabel("Passwort").fill(PW);
+    await page.getByLabel("Passwort", { exact: true }).fill(PW);
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(signedIn(page, "@chef:e2e.example.org")).toBeVisible();
     const link = await page.evaluate(async () => {
@@ -114,7 +114,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
       const p = await ctx.newPage();
       await p.goto(s.baseURL + "/#/anmelden");
       await p.getByLabel("Benutzername").fill("chef");
-      await p.getByLabel("Passwort").fill(PW);
+      await p.getByLabel("Passwort", { exact: true }).fill(PW);
       await p.getByRole("button", { name: "Anmelden" }).click();
       await expect(signedIn(p, "@chef:e2e.example.org")).toBeVisible();
       return { ctx, p };
@@ -144,7 +144,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
       const p = await ctx.newPage();
       await p.goto(s.baseURL + "/#/anmelden");
       await p.getByLabel("Benutzername").fill("anna2");
-      await p.getByLabel("Passwort").fill(pw);
+      await p.getByLabel("Passwort", { exact: true }).fill(pw);
       await p.getByRole("button", { name: "Anmelden" }).click();
       return { ctx, p };
     };
@@ -207,7 +207,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     const s = state();
     await page.goto(s.baseURL + "/#/anmelden");
     await page.getByLabel("Benutzername").fill("anna");
-    await page.getByLabel("Passwort").fill("falsch-falsch-falsch");
+    await page.getByLabel("Passwort", { exact: true }).fill("falsch-falsch-falsch");
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(page.getByRole("alert")).toHaveText("Benutzername oder Passwort falsch.");
     await page.getByLabel("Benutzername").fill("gibtsnicht");

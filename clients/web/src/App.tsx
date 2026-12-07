@@ -14,8 +14,6 @@ import { useOnline } from "./presence";
 import { CallBar, CallEndedNotice, IncomingCallBanner, useCallSession, useMicDevices } from "./components/Calls";
 import { AuthScreen } from "./components/AuthScreen";
 import { Logo } from "./icons/Logo";
-import { IconClock } from "./icons/Icons";
-import { loadShowPlanned, plannedHint, PLANNED_SERVER_MILESTONE, saveShowPlanned } from "./planned";
 
 type Auth = { state: "loading" } | { state: "anonymous" } | { state: "user"; user: User } | { state: "error"; message: string };
 
@@ -72,10 +70,6 @@ export function App() {
 
   const unread = useUnread(rt);
   const online = useOnline(rt);
-  // Schalter „Geplante Funktionen anzeigen“ (Punkt 9, Entscheidung des Auftraggebers): eine Instanz für
-  // die ganze App, damit Server-Leiste und Seitenleiste immer übereinstimmen; Voreinstellung an,
-  // gespeichert in localStorage (src/planned.ts).
-  const [showPlanned, setShowPlanned] = useState(loadShowPlanned);
   const unreadTotal = totals(unread.map).unread;
   useEffect(() => {
     document.title = titleFor("OpenSpeakeasy", unreadTotal);
@@ -91,14 +85,6 @@ export function App() {
   const iceServers = useMemo(() => cfg?.ice_servers ?? [], [cfg]);
   const callSession = useCallSession(callsEnabled ? rt : null, me, iceServers);
   const micDevices = useMicDevices(callSession.media !== "idle");
-
-  const togglePlanned = useCallback(() => {
-    setShowPlanned((v) => {
-      const next = !v;
-      saveShowPlanned(next);
-      return next;
-    });
-  }, []);
 
   const signedIn = (u: User) => {
     setAuth({ state: "user", user: u });
@@ -179,10 +165,6 @@ export function App() {
             <span className="srv act" title={serverName}>
               <Logo size={28} />
             </span>
-            {showPlanned && <PlannedServerTile label="AB" title={`Zweiter Server (M${PLANNED_SERVER_MILESTONE}: mehrere Serverkonten)`} />}
-            {/* Nicht "Server hinzufügen" (wortgleich mit dem echten Knopf "Hinzufügen" im Mitgliederformular,
-                sonst strict-mode-Treffer in e2e/raeume.spec.ts): eigener Wortlaut für die geplante Kachel. */}
-            {showPlanned && <PlannedServerTile label="+" title={`Weiteren Server anschließen (M${PLANNED_SERVER_MILESTONE})`} />}
           </nav>
           <Sidebar
             user={user}
@@ -194,8 +176,6 @@ export function App() {
             onSignOut={() => void api.logout().then(signedOut)}
             onCall={callsEnabled ? callSession.startCall : undefined}
             callBusy={callSession.view.call !== null}
-            showPlanned={showPlanned}
-            onTogglePlanned={togglePlanned}
           />
           <main className="room-main">
             {(route.name === "home" || route.name === "login" || route.name === "invite") && <RoomList user={user} unread={unread} />}
@@ -226,24 +206,5 @@ function Forbidden() {
       <h1>Kein Zugriff</h1>
       <p>Diese Seite ist nur für Besitzer dieses Servers.</p>
     </section>
-  );
-}
-
-/** Zweite Server-Kachel ("AB") und die Kachel „+“ in der Server-Leiste: beide laut Vorgabe geplant (M7,
- * mehrere Serverkonten in einem Client), noch nicht gebaut. Ein Klick zeigt nur einen Hinweis, keine
- * Navigation, kein zweiter Server. */
-function PlannedServerTile({ label, title }: { label: string; title: string }) {
-  const [showHint, setShowHint] = useState(false);
-  const hint = plannedHint(PLANNED_SERVER_MILESTONE, "mehrere Serverkonten in einem Client");
-  return (
-    <span className="srv-plan-wrap">
-      <button type="button" className="srv plan" title={title} aria-label={title} aria-pressed={showHint} onClick={() => setShowHint((v) => !v)}>
-        {label}
-        <span className="badge plan tag">
-          <IconClock aria-hidden="true" size={11} /> M{PLANNED_SERVER_MILESTONE}
-        </span>
-      </button>
-      {showHint && <span className="hint srv-plan-hint">{hint}</span>}
-    </span>
   );
 }

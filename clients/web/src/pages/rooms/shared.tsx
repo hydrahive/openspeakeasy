@@ -5,6 +5,29 @@ import { formatCount, type UnreadApi } from "../../unread";
 import { presenceLabel } from "../../presence";
 import { IconDirectMessage, IconPhone, IconRoom, IconSend, type IconProps } from "../../icons/Icons";
 
+/** Lädt die Mitgliederliste eines Raums (dieselbe Schnittstelle wie die Mitgliederspalte), um aus einer
+ * Konto-Kennung („@name:server“) den Anzeigenamen (Fallback: Benutzername) für die Nachrichtenliste
+ * abzuleiten. Nur lesend, kein neuer Endpunkt. */
+export function useSenderNames(roomId: string): (sender: string) => string {
+  const [names, setNames] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    let alive = true;
+    api
+      .members(roomId)
+      .then((r) => {
+        if (!alive) return;
+        const m = new Map<string, string>();
+        for (const mem of r.members) m.set(mem.id, mem.display_name || mem.username);
+        setNames(m);
+      })
+      .catch(() => alive && setNames(new Map()));
+    return () => {
+      alive = false;
+    };
+  }, [roomId]);
+  return useCallback((sender: string) => names.get(sender) ?? shortName(sender), [names]);
+}
+
 /** Zustand der Raumliste (Scheibe 1): lädt einmal und holt sich neu, wenn ein neuer Raum über die
  * Zähler sichtbar wird (z. B. eine Direktnachricht, die jemand mit dir beginnt). Von der Kanalliste
  * (Sidebar, immer sichtbar) und der Startseite gemeinsam genutzt. */

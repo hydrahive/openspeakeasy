@@ -29,9 +29,9 @@ export function Login({ serverName, onDone }: { serverName: string; onDone: (u: 
       </p>
       <Form label="Anmelden" onSubmit={submit}>
         <Field name="username" label="Benutzername" value={username} onChange={setUsername} autoComplete="username" />
-        <Field name="password" label="Passwort" type="password" value={password} onChange={setPassword} autoComplete="current-password" />
+        <Field name="password" label="Passwort" type="password" value={password} onChange={setPassword} autoComplete="current-password" revealable />
         <ErrorBox error={error} />
-        <Button type="submit" kind="primary" busy={busy}>
+        <Button type="submit" kind="primary" busy={busy} className="full-width">
           Anmelden
         </Button>
       </Form>
