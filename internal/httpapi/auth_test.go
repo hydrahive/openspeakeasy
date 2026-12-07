@@ -201,6 +201,12 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		// Anhänge (ADR 0009): Hochladen, Link holen, Entfernen mit Sitzung; den Raumzugriff prüft T3, zweiter Teil
 		"POST /api/v1/rooms/{room}/attachments": false, "GET /api/v1/attachments/{id}/link": false,
 		"DELETE /api/v1/attachments/{id}": false,
+		// Verwaltungs-Schnittstelle (Admin-Konsole Stufe 1): nur Besitzer
+		"GET /api/v1/admin/users": true, "POST /api/v1/admin/users/{username}/unlock": true,
+		"POST /api/v1/admin/users/{username}/disable": true, "POST /api/v1/admin/users/{username}/enable": true,
+		"POST /api/v1/admin/users/{username}/reset-password": true,
+		"GET /api/v1/admin/users/{username}/sessions":        true, "DELETE /api/v1/admin/users/{username}/sessions": true,
+		"GET /api/v1/admin/status": true,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/openspeakeasy/server": true,

@@ -742,3 +742,93 @@ func (s *Service) Enable(ctx context.Context, username string) error {
 	}
 	return nil
 }
+
+// ---- Verwaltungs-Schnittstelle (nur Besitzer, Plan 5.8 Admin-Konsole Stufe 1) ----
+
+// AdminUser ist die Sicht eines Kontos für die Verwaltungs-Schnittstelle.
+type AdminUser struct {
+	ID             int64
+	Username       string
+	DisplayName    string
+	Role           string
+	Disabled       bool
+	LockedUntil    *time.Time // Anmeldesperre nach Fehlversuchen (login_failures); nil = nicht gesperrt
+	CreatedAt      time.Time
+	LastLoginAt    *time.Time // jüngste Sitzung (angelegt bei Login/Registrierung), nil = noch nie angemeldet
+	ActiveSessions int
+}
+
+// UserByUsername findet ein Konto über den Benutzernamen (für die Verwaltung).
+func (s *Service) UserByUsername(ctx context.Context, username string) (User, error) {
+	username = NormalizeUsername(username)
+	var u User
+	err := s.db.Pool.QueryRow(ctx, "SELECT id, username, display_name, role, created_at FROM users WHERE username = $1", username).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return User{}, ErrNotFound
+		}
+		return User{}, err
+	}
+	return u, nil
+}
+
+// ListAdminUsers liefert alle Konten mit dem Zustand, den die Verwaltungs-Schnittstelle zeigt: Anmeldesperre
+// (abgeleitet aus login_failures, dieselbe Regel wie throttleReserve), letzte Anmeldung (jüngste Sitzung,
+// auch wenn sie inzwischen beendet oder abgelaufen ist) und Zahl der aktiven Sitzungen. Keine eigene
+// Tabelle und keine Migration nötig: alles steht schon in users, sessions und login_failures.
+func (s *Service) ListAdminUsers(ctx context.Context) ([]AdminUser, error) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT u.id, u.username, u.display_name, u.role, u.disabled_at IS NOT NULL, u.created_at,
+		       (SELECT max(se.created_at) FROM sessions se WHERE se.user_id = u.id),
+		       (SELECT count(*) FROM sessions se WHERE se.user_id = u.id AND se.revoked_at IS NULL AND se.expires_at > now()),
+		       (SELECT count(*) FROM login_failures WHERE kind = 'login' AND username = u.username
+		               AND at > now() - make_interval(secs => $1)),
+		       (SELECT min(at) FROM login_failures WHERE kind = 'login' AND username = u.username
+		               AND at > now() - make_interval(secs => $1))
+		FROM users u ORDER BY u.username`, ThrottleWindow.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AdminUser
+	for rows.Next() {
+		var u AdminUser
+		var lastLogin *time.Time
+		var failCount int
+		var oldestFail *time.Time
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.CreatedAt,
+			&lastLogin, &u.ActiveSessions, &failCount, &oldestFail); err != nil {
+			return nil, err
+		}
+		u.LastLoginAt = lastLogin
+		if failCount >= ThrottleMax && oldestFail != nil {
+			until := oldestFail.Add(ThrottleWindow)
+			u.LockedUntil = &until
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// RevokeAllSessions beendet alle aktiven Sitzungen eines Kontos (Verwaltung, nicht an eine aufrufende
+// Sitzung gebunden wie RevokeSession). Gibt zurück, wie viele Sitzungen beendet wurden.
+func (s *Service) RevokeAllSessions(ctx context.Context, userID int64) (int64, error) {
+	tag, err := s.db.Pool.Exec(ctx, "UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", userID)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// CountUsers liefert die Zahl der Konten (für GET /api/v1/admin/status).
+func (s *Service) CountUsers(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.Pool.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&n)
+	return n, err
+}
+
+// Ping prüft die Datenbankverbindung (für GET /api/v1/admin/status).
+func (s *Service) Ping(ctx context.Context) error {
+	return s.db.Pool.Ping(ctx)
+}

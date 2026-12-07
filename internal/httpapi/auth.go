@@ -136,6 +136,8 @@ func (s *Server) handleServiceErr(w http.ResponseWriter, r *http.Request, err er
 		writeJSON(w, http.StatusConflict, map[string]any{"error": apiError{Code: "username_taken", Message: "Dieser Benutzername ist schon vergeben.", Field: "username"}})
 	case errors.Is(err, accounts.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", "Nicht gefunden.")
+	case errors.Is(err, accounts.ErrLastOwner):
+		writeErr(w, http.StatusConflict, "last_owner", "Dieses Konto ist der letzte aktive Besitzer und kann nicht gesperrt werden. Lege zuerst einen weiteren Besitzer an.")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		writeErr(w, http.StatusServiceUnavailable, "unavailable", "Der Server ist gerade ausgelastet. Bitte versuche es gleich noch einmal.")
 	default:

@@ -31,6 +31,8 @@ func (m *mediaAdapter) Join(token string, send func(httpapi.MediaSignal), onClos
 
 func (m *mediaAdapter) CloseSession(sessionID string) { m.srv.CloseSession(sessionID) }
 
+func (m *mediaAdapter) Stats() (sessions, participants int) { return m.srv.Stats() }
+
 type mediaPart struct{ p *media.Participant }
 
 func (m mediaPart) Handle(s httpapi.MediaSignal) error {
