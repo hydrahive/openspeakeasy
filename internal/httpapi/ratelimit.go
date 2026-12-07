@@ -83,18 +83,23 @@ func (r *rateLimiter) Allow(userID int64) (ok bool, retryAfter time.Duration) {
 	return false, wait.Round(time.Second)
 }
 
-// rateLimiters bündelt die drei Drosseln des Servers (Nachrichten, Anrufe, Uploads).
+// rateLimiters bündelt die Drosseln des Servers (Nachrichten, Anrufe, Uploads, KeyPackage-Claims).
 type rateLimiters struct {
 	messages *rateLimiter
 	calls    *rateLimiter
 	uploads  *rateLimiter
+	// e2eClaims drosselt Endpunkt 3 (M2 S1, Vertrag: "30 Abrufe je Minute und Sitzung") - bewusst
+	// über die SITZUNG, nicht das Konto: Mehrere Geräte/Sitzungen desselben Kontos sollen sich nicht
+	// gegenseitig die Claims wegnehmen, anders als bei den übrigen (kontobezogenen) Drosseln.
+	e2eClaims *rateLimiter
 }
 
-func newRateLimiters(msg, call, upload rateLimiterConfig, now func() time.Time) *rateLimiters {
+func newRateLimiters(msg, call, upload, e2eClaims rateLimiterConfig, now func() time.Time) *rateLimiters {
 	return &rateLimiters{
-		messages: newRateLimiter(msg, now),
-		calls:    newRateLimiter(call, now),
-		uploads:  newRateLimiter(upload, now),
+		messages:  newRateLimiter(msg, now),
+		calls:     newRateLimiter(call, now),
+		uploads:   newRateLimiter(upload, now),
+		e2eClaims: newRateLimiter(e2eClaims, now),
 	}
 }
 

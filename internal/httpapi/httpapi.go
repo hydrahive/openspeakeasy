@@ -49,6 +49,7 @@ type Server struct {
 	callsEnv   *callsEnv
 	media      MediaServer // nil: Anrufe sind serverseitig vorhanden, media_join scheitert aber klar (kein Medienserver)
 	mediaParts *mediaParticipants
+	e2eConns   *e2eConns // offene WS-Verbindungen für e2e.key_packages_low/e2e.device_list_changed (M2 S1 Teil B)
 
 	// wsSessionCheckEvery ist der kürzeste Abstand der Sitzungsprüfung bei Weckrufen (ws.go pump). Ein Feld an
 	// dieser Server-Instanz statt einer Paket-Variable (Prüfbericht N5, aus 89cdd5f): Verschiedene Tests liefen
@@ -92,12 +93,15 @@ func NewServer(d Deps) *Server {
 	s := &Server{cfg: cfg, accounts: d.Accounts, rooms: d.Rooms, e2e: d.E2E, log: l, ui: d.UI, presence: presence.New(presenceGrace), media: d.Media, wsSessionCheckEvery: defaultWSSessionCheckEvery}
 	s.callConns = newCallConns()
 	s.mediaParts = newMediaParticipants()
+	s.e2eConns = newE2EConns()
 	s.callsEnv = &callsEnv{log: l, conns: s.callConns, media: d.Media, now: now}
 	s.calls = calls.New(s.callsEnv, d.CallsCfg)
 	s.rates = newRateLimiters(
 		rateLimiterConfig{Interval: perSecToInterval(orDefault(cfg.RateMessagesPerSec, 5)), Burst: orDefaultInt(cfg.RateMessagesBurst, 20)},
 		rateLimiterConfig{Interval: perSecToInterval(orDefault(cfg.RateCallsPerSec, 1.0/3)), Burst: orDefaultInt(cfg.RateCallsBurst, 3)},
 		rateLimiterConfig{Interval: perSecToInterval(orDefault(cfg.RateUploadsPerSec, 2)), Burst: orDefaultInt(cfg.RateUploadsBurst, 10)},
+		// 30 Claims je Minute und Sitzung (Vertrag M2 S1, Endpunkt 3): Burst = 30, Nachfüllrate 30/Minute.
+		rateLimiterConfig{Interval: time.Minute / 30, Burst: 30},
 		now,
 	)
 	return s

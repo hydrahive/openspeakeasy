@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +49,7 @@ func (s *Server) e2eUserID(username string) string { return "@" + username + ":"
 func (s *Server) e2eHandleErr(w http.ResponseWriter, r *http.Request, err error) {
 	var ie e2e.ErrInput
 	var vc e2e.ErrVersionConflictWith
+	var ikp e2e.ErrInvalidKeyPackage
 	switch {
 	case errors.As(err, &ie):
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: ie.Msg, Field: ie.Field}})
@@ -73,6 +75,26 @@ func (s *Server) e2eHandleErr(w http.ResponseWriter, r *http.Request, err error)
 		writeErr(w, http.StatusBadRequest, "user_mismatch", "user_id in den Bytes ist nicht das Konto der Sitzung.")
 	case errors.Is(err, e2e.ErrDeviceRequired):
 		writeErr(w, http.StatusForbidden, "device_required", "Diese Sitzung hat kein registriertes Gerät.")
+	case errors.As(err, &ikp):
+		field := ""
+		if ikp.Index >= 0 {
+			field = strconv.Itoa(ikp.Index)
+		} else {
+			field = "last_resort"
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_key_package", Message: "Dieses KeyPackage lässt sich nicht als MLSMessage mit wire_format mls_key_package lesen.", Field: field}})
+	case errors.Is(err, e2e.ErrNotYourDevice):
+		writeErr(w, http.StatusForbidden, "not_your_device", "Das ist nicht dein Gerät oder nicht das Gerät dieser Sitzung.")
+	case errors.Is(err, e2e.ErrWrongCiphersuite):
+		writeErr(w, http.StatusBadRequest, "wrong_ciphersuite", "cipher_suite muss 0x0001 sein.")
+	case errors.Is(err, e2e.ErrKeyMismatch):
+		writeErr(w, http.StatusBadRequest, "key_mismatch", "signature_key ist nicht gleich device_key.")
+	case errors.Is(err, e2e.ErrDuplicateKeyPackage):
+		writeErr(w, http.StatusConflict, "duplicate_key_package", "Dieses KeyPackage (ref) gibt es schon.")
+	case errors.Is(err, e2e.ErrTooManyKeyPackages):
+		writeErr(w, http.StatusConflict, "too_many_key_packages", "Mehr als 100 nicht abgeholte Pakete für dieses Gerät.")
+	case errors.Is(err, e2e.ErrSelfClaim):
+		writeErr(w, http.StatusBadRequest, "self_claim", "Das eigene Konto kann nicht beansprucht werden.")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		writeErr(w, http.StatusServiceUnavailable, "unavailable", "Der Server ist gerade ausgelastet. Bitte versuche es gleich noch einmal.")
 	default:
@@ -158,7 +180,7 @@ func (s *Server) routesE2E() []Route {
 		},
 		{
 			Method: "PUT", Path: "/api/v1/e2e/users/me/devices", Auth: "Sitzung mit registriertem Gerät", Since: "M2",
-			Summary: "Schreibt eine neue, vom Kontoschlüssel signierte Geräteliste (version muss genau gespeicherte + 1 sein, erste Liste: 1). Jedes Gerät in der Liste muss für dieses Konto registriert und nicht widerrufen sein. Nach Erfolg: Ereignis `e2e.device_list_changed` (folgt in Teil B). ADR 0016, Vertrag M2 S1.",
+			Summary: "Schreibt eine neue, vom Kontoschlüssel signierte Geräteliste (version muss genau gespeicherte + 1 sein, erste Liste: 1). Jedes Gerät in der Liste muss für dieses Konto registriert und nicht widerrufen sein. Nach Erfolg: Ereignis `e2e.device_list_changed` an alle Sitzungen des Servers (ADR 0016, Vertrag M2 S1).",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
@@ -199,9 +221,136 @@ func (s *Server) routesE2E() []Route {
 					return
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"version": version})
+
+				// Ereignis e2e.device_list_changed an alle Sitzungen (S1, Vertrag Punkt 5).
+				s.sendDeviceListChanged(s.e2eUserID(u.Username), version)
+			}),
+		},
+		{
+			Method: "POST", Path: "/api/v1/e2e/devices/{device_id}/key-packages", Auth: "Sitzung, eigenes Gerät und Gerät der Sitzung", Since: "M2",
+			Summary: "Lädt KeyPackages für ein Gerät hoch. Der Server prüft nur Form und Bindung (keine MLS-Logik): lesbar als `MLSMessage` mit `wire_format = mls_key_package`, `cipher_suite = 0x0001`, `signature_key` gleich `device_key`; berechnet `ref` (KeyPackageRef, RFC 9420 §5.2, SHA-256). Ein neues `last_resort` ersetzt das alte. Höchstens 100 nicht abgeholte Pakete je Gerät, je Paket höchstens 4 KiB (ADR 0016, Vertrag M2 S1).",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				if s.e2eUnavailable(w) {
+					return
+				}
+				targetDeviceID, ok := decodeB64(r.PathValue("device_id"))
+				if !ok || len(targetDeviceID) != e2e.DeviceIDLen {
+					writeErr(w, http.StatusForbidden, "not_your_device", "Das ist nicht dein Gerät oder nicht das Gerät dieser Sitzung.")
+					return
+				}
+				sessionDev, err := s.e2e.RequireDeviceForSession(r.Context(), sessionFrom(r).ID)
+				if err != nil {
+					s.e2eHandleErr(w, r, err)
+					return
+				}
+				var in struct {
+					KeyPackages []string `json:"key_packages"`
+					LastResort  string   `json:"last_resort,omitempty"`
+				}
+				// Bis zu 100 KeyPackages je höchstens 4 KiB (Vertrag Punkt 2): base64url macht daraus
+				// ~5.5 KiB, plus JSON-Hülle und last_resort — großzügig mit 640 KiB begrenzt.
+				if !decodeWithLimit(w, r, &in, 640<<10) {
+					return
+				}
+				kps := make([][]byte, 0, len(in.KeyPackages))
+				for i, kp := range in.KeyPackages {
+					b, ok := decodeB64(kp)
+					if !ok {
+						writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_key_package", Message: "Dieses KeyPackage lässt sich nicht als base64url lesen.", Field: strconv.Itoa(i)}})
+						return
+					}
+					kps = append(kps, b)
+				}
+				var lastResort []byte
+				if in.LastResort != "" {
+					lastResort, ok = decodeB64(in.LastResort)
+					if !ok {
+						writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_key_package", Message: "last_resort lässt sich nicht als base64url lesen.", Field: "last_resort"}})
+						return
+					}
+				}
+				res, err := s.e2e.UploadKeyPackages(r.Context(), targetDeviceID, sessionDev.DeviceID, e2e.UploadKeyPackagesInput{
+					KeyPackages: kps, LastResort: lastResort,
+				})
+				if err != nil {
+					s.e2eHandleErr(w, r, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"stored": res.Stored, "available": res.Available})
+			}),
+		},
+		{
+			Method: "POST", Path: "/api/v1/e2e/users/{user_id}/key-packages/claim", Auth: "Sitzung mit registriertem Gerät", Since: "M2",
+			Summary: "Holt je Gerät eines anderen Kontos ein KeyPackage ab. Genau einmal (Transaktion je Gerät, `FOR UPDATE SKIP LOCKED`): das älteste nicht abgeholte normale Paket, bei leerem Vorrat das `last_resort`-Paket (bleibt liegen, RFC 9420 §16.8), fehlt auch das, steht das Gerät in `missing` (kein Fehler). Meldet `e2e.key_packages_low` an ein Gerät, sobald weniger als 10 normale Pakete übrig sind. Höchstens 30 Abrufe je Minute und Sitzung (ADR 0016, Vertrag M2 S1).",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				if s.e2eUnavailable(w) {
+					return
+				}
+				if rateLimitedHTTP(w, s.rates.e2eClaims, sessionFrom(r).ID) {
+					return
+				}
+				if _, err := s.e2e.RequireDeviceForSession(r.Context(), sessionFrom(r).ID); err != nil {
+					s.e2eHandleErr(w, r, err)
+					return
+				}
+				username, ok := e2eUsernameFromPath(r.PathValue("user_id"), s.cfg.ServerName)
+				if !ok {
+					writeErr(w, http.StatusNotFound, "user_not_found", "Dieses Konto gibt es nicht.")
+					return
+				}
+				u := userFrom(r)
+				if username == u.Username {
+					writeErr(w, http.StatusBadRequest, "self_claim", "Das eigene Konto kann nicht beansprucht werden.")
+					return
+				}
+				target, err := s.accounts.UserByUsername(r.Context(), username)
+				if err != nil {
+					writeErr(w, http.StatusNotFound, "user_not_found", "Dieses Konto gibt es nicht.")
+					return
+				}
+				res, err := s.e2e.ClaimKeyPackages(r.Context(), target.ID)
+				if err != nil {
+					// Abweichend von Endpunkt 4 (lesen): hier ist "noch keine Geräteliste" ein 409, kein
+					// 404 (Vertrag Punkt 3) — das Konto existiert ja, es ist nur noch nicht eingerichtet.
+					if errors.Is(err, e2e.ErrNoDeviceList) {
+						writeErr(w, http.StatusConflict, "no_device_list", "Für dieses Konto gibt es noch keine Geräteliste.")
+						return
+					}
+					s.e2eHandleErr(w, r, err)
+					return
+				}
+				kps := make([]map[string]any, 0, len(res.KeyPackages))
+				for _, kp := range res.KeyPackages {
+					kps = append(kps, map[string]any{
+						"device_id": encodeB64(kp.DeviceID), "key_package": encodeB64(kp.KeyPackage), "last_resort": kp.LastResort,
+					})
+				}
+				missing := make([]string, 0, len(res.Missing))
+				for _, m := range res.Missing {
+					missing = append(missing, encodeB64(m))
+				}
+				writeJSON(w, http.StatusOK, map[string]any{
+					"device_list_version": res.DeviceListVersion, "key_packages": kps, "missing": missing,
+				})
+
+				// Nachfüllen (Vertrag Punkt 3): an die Sitzung(en) des betroffenen Geräts, nicht an den
+				// Abholenden.
+				for _, low := range res.NowLow {
+					s.sendKeyPackagesLowForDevice(r.Context(), low.DeviceID)
+				}
 			}),
 		},
 	}
+}
+
+// sendKeyPackagesLowForDevice ermittelt die Sitzung, die an ein Gerät gebunden ist, und meldet ihr
+// e2e.key_packages_low.
+func (s *Server) sendKeyPackagesLowForDevice(ctx context.Context, deviceID []byte) {
+	sessionID, ok, err := s.e2e.SessionIDForDevice(ctx, deviceID)
+	if err != nil || !ok {
+		return
+	}
+	s.sendKeyPackagesLow(sessionID, encodeB64(deviceID))
 }
 
 // e2eUsernameFromPath liest den Benutzernamen aus einer Kontokennung "@name:server" im Pfad.

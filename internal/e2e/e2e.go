@@ -197,6 +197,24 @@ func (s *Service) DeviceForSession(ctx context.Context, sessionID int64) (Device
 	return d, true, nil
 }
 
+// SessionIDForDevice liefert die Sitzung, die aktuell an ein Gerät gebunden ist (für
+// e2e.key_packages_low: an die Sitzung, nicht das Gerät selbst, gesendet). ok=false, wenn gerade
+// keine Sitzung gebunden ist (Gerät abgemeldet, nie online gewesen).
+func (s *Service) SessionIDForDevice(ctx context.Context, deviceID []byte) (int64, bool, error) {
+	var sessionID *int64
+	err := s.db.Pool.QueryRow(ctx, `SELECT session_id FROM e2e_devices WHERE device_id = $1`, deviceID).Scan(&sessionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if sessionID == nil {
+		return 0, false, nil
+	}
+	return *sessionID, true, nil
+}
+
 // DeviceListRecord ist die rohe, gespeicherte Form der Geräteliste (Endpunkt 4 liefert sie wörtlich).
 type DeviceListRecord struct {
 	UserID     string // "@name:server"
