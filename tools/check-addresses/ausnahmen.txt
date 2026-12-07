@@ -45,3 +45,13 @@ clients/web/package-lock.json | * | Paketquellen und Prüfsummen der npm-Abhäng
 # Standardwert und Beispiel müssen deshalb bewusst Loopback zeigen.
 internal/config/register.go | 127.0.0.1 | Standard/Beispiel von SPEAKEASY_SETUP_LISTEN: Sicherheitsgrenze (nur Loopback), keine Betreiberadresse
 deploy/.env.example | 127.0.0.1 | Erzeugt aus internal/config/register.go (SPEAKEASY_SETUP_LISTEN), dieselbe Begründung
+
+# deploy/update.sh läuft auf demselben Rechner wie der zu aktualisierende Dienst (wie deploy/install.sh):
+# Der Standardwert für die Gesundheitsprüfung nach dem Neustart ist deshalb bewusst Loopback, keine
+# Betreiberadresse; per GESUNDHEIT überschreibbar.
+deploy/update.sh | 127.0.0.1 | Standardwert der lokalen /healthz-Prüfung nach dem Neustart (GESUNDHEIT überschreibbar), keine Betreiberadresse
+deploy/update.sh | http://127.0.0.1:8080 | Standardwert der lokalen /healthz-Prüfung nach dem Neustart (GESUNDHEIT überschreibbar), keine Betreiberadresse
+# Das Release selbst liegt im eigenen, öffentlichen Repository (REPO ist Standardwert, per Umgebung
+# überschreibbar) - das ist der Verteilweg des Projekts, keine Betreiberadresse eines laufenden Servers.
+deploy/update.sh | github.com | Verteilweg des Projekts selbst (GitHub-Release, REPO überschreibbar), keine Betreiberadresse
+deploy/update.sh | https://github.com | Verteilweg des Projekts selbst (GitHub-Release, REPO überschreibbar), keine Betreiberadresse

@@ -1,0 +1,57 @@
+name: release-nightly
+# Baut nach jedem grünen "check" auf main eine fertige Programmdatei (linux/amd64, statisch) und
+# veröffentlicht sie als GitHub-Release "nightly" (prerelease, wird bei jedem Lauf überschrieben).
+# Gedacht für deploy/update.sh: ein Befehl aktualisiert einen laufenden Server auf den neuesten main.
+on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # nötig, um das Release "nightly" anzulegen/zu überschreiben
+
+concurrency:
+  group: release-nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: clients/web/package-lock.json
+      - name: Weboberfläche bauen (internal/webui/dist)
+        run: make web
+      - name: Server bauen (linux/amd64, statisch)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: make build
+      - name: Programmdatei benennen und Prüfsumme bilden
+        run: |
+          cp bin/speakeasyd speakeasyd-linux-amd64
+          sha256sum speakeasyd-linux-amd64 > SHA256SUMS
+      - name: Release "nightly" veröffentlichen (überschreibt den letzten Lauf)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse --short HEAD)
+          gh release delete nightly --yes --cleanup-tag || true
+          gh release create nightly speakeasyd-linux-amd64 SHA256SUMS \
+            --title "nightly ($sha)" \
+            --notes "Automatisch aus main gebaut (Commit $sha). Nur für die Entwicklung, keine echten Daten. Aktualisieren: sudo deploy/update.sh" \
+            --prerelease --target "$(git rev-parse HEAD)"
