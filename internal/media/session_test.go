@@ -118,7 +118,7 @@ func waitConnected(t *testing.T, client *webrtc.PeerConnection) {
 	}
 	select {
 	case <-connected:
-	case <-time.After(20 * time.Second): // Race-Detector und mehrfache Läufe (-count) verlangsamen TCP-ICE deutlich
+	case <-time.After(30 * time.Second): // Race-Detector und mehrfache Läufe (-count) verlangsamen TCP-ICE deutlich
 		t.Fatalf("Verbindung kam nicht zustande (Zustand: %v)", client.ConnectionState())
 	}
 }

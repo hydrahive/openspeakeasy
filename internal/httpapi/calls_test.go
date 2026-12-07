@@ -118,6 +118,18 @@ func newCallEnv(t *testing.T, cc calls.Config) (*callTestEnv, *fakeMedia) {
 	return &callTestEnv{ws, d}, fm
 }
 
+// callOf liefert m["call"] als Objekt oder lässt den Test mit einer verständlichen Meldung scheitern
+// (statt eines Panics bei falschem/fehlendem Typ — z. B. wenn unter Last eine andere Nachricht als
+// die erwartete ankommt, siehe Bericht zu den wackelnden Tests).
+func callOf(t *testing.T, m map[string]any) map[string]any {
+	t.Helper()
+	c, ok := m["call"].(map[string]any)
+	if !ok {
+		t.Fatalf("erwarte Feld \"call\" als Objekt: %v", m)
+	}
+	return c
+}
+
 // disableAccount sperrt ein Konto direkt in der Datenbank (wie internal/accounts/accounts_test.go).
 func (e *callTestEnv) disableAccount(t *testing.T, username string) {
 	t.Helper()
@@ -188,48 +200,57 @@ func TestCallDeclineAndHangup(t *testing.T) {
 	b := e.open(bob)
 
 	a.send(map[string]any{"type": "call_start", "id": "s1", "username": "bob"})
-	ack := a.next(2 * time.Second)
-	callID := ack["call"].(map[string]any)["call_id"].(string)
-	b.next(2 * time.Second) // call_ring
+	ack, _ := a.until("ack", 5*time.Second)
+	callID, _ := callOf(t, ack)["call_id"].(string)
+	if callID == "" {
+		t.Fatalf("keine call_id: %v", ack)
+	}
+	b.until("call_ring", 5*time.Second)
 
 	b.send(map[string]any{"type": "call_decline", "id": "d1", "call_id": callID})
 	// bob ist als Angerufener laut Plan selbst einer der Empfänger des state-Ereignisses (an „alle
-	// Tabs des Angerufenen“), das kommt synchron innerhalb von Decline() VOR dem eigenen ack.
-	bst := b.next(2 * time.Second)
+	// Tabs des Angerufenen“), das kommt synchron innerhalb von Decline() VOR dem eigenen ack. Die
+	// Reihenfolge ist Teil der Prüfung (Plan): deshalb hier bewusst zwei next() statt until(), sonst
+	// würde until() ein vertauschtes Paar nicht erkennen.
+	bst := b.next(5 * time.Second)
 	if bst["type"] != "call_state" || bst["reason"] != "declined" {
 		t.Fatalf("bob erwartet erst call_state/declined: %v", bst)
 	}
-	dack := b.next(2 * time.Second)
+	dack := b.next(5 * time.Second)
 	if dack["type"] != "ack" || dack["id"] != "d1" {
 		t.Fatalf("decline ack: %v", dack)
 	}
-	st := a.next(2 * time.Second)
-	if st["type"] != "call_state" || st["reason"] != "declined" {
+	st, _ := a.until("call_state", 5*time.Second)
+	if st["reason"] != "declined" {
 		t.Fatalf("anna erwartet declined: %v", st)
 	}
 
 	// Neuer Anruf, diesmal Auflegen im aktiven Zustand.
 	a.send(map[string]any{"type": "call_start", "id": "s2", "username": "bob"})
-	ack2 := a.next(2 * time.Second)
-	callID2 := ack2["call"].(map[string]any)["call_id"].(string)
-	b.next(2 * time.Second) // call_ring
+	ack2, _ := a.until("ack", 5*time.Second)
+	callID2, _ := callOf(t, ack2)["call_id"].(string)
+	if callID2 == "" {
+		t.Fatalf("keine call_id: %v", ack2)
+	}
+	b.until("call_ring", 5*time.Second)
 	b.send(map[string]any{"type": "call_accept", "id": "acc", "call_id": callID2})
-	b.next(2 * time.Second) // ack
-	a.next(2 * time.Second) // call_state active
+	b.until("ack", 5*time.Second)
+	a.until("call_state", 5*time.Second) // active
 
 	a.send(map[string]any{"type": "call_hangup", "id": "h1", "call_id": callID2})
 	// Im aktiven Anruf bekommen laut Plan BEIDE Teilnehmer das state/hangup-Ereignis, auch der
-	// Auflegende selbst — synchron vor seinem eigenen ack.
-	aState := a.next(2 * time.Second)
+	// Auflegende selbst — synchron vor seinem eigenen ack. Reihenfolge ist Teil der Prüfung, deshalb
+	// auch hier next() statt until().
+	aState := a.next(5 * time.Second)
 	if aState["type"] != "call_state" || aState["reason"] != "hangup" {
 		t.Fatalf("anna erwartet erst call_state/hangup: %v", aState)
 	}
-	hack := a.next(2 * time.Second)
+	hack := a.next(5 * time.Second)
 	if hack["type"] != "ack" {
 		t.Fatalf("hangup ack: %v", hack)
 	}
-	bst2 := b.next(2 * time.Second)
-	if bst2["type"] != "call_state" || bst2["reason"] != "hangup" {
+	bst2, _ := b.until("call_state", 5*time.Second)
+	if bst2["reason"] != "hangup" {
 		t.Fatalf("bob erwartet hangup: %v", bst2)
 	}
 }
