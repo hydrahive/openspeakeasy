@@ -169,6 +169,30 @@ Dienst neu (die Einheit bleibt, wie sie ist). **Probelauf:** `DRY_RUN=1 deploy/i
 Geprüft: Probelauf (Erstinstallation und Update) und der Einrichtungsmodus mit derselben Umgebung wie in der Einheit.
 **Nicht geprüft:** ein echter Lauf als root auf einem frischen Server.
 
+## Aktualisieren ohne eigenen Build (`deploy/update.sh`)
+
+Für einen Server, auf dem nicht selbst gebaut werden soll (zum Beispiel ein gemeinsamer Test-Server,
+siehe [Gegen einen entfernten Server entwickeln](../../entwicklung/client-entwicklung.md)): `deploy/update.sh`
+lädt die neueste fertige Programmdatei aus dem GitHub-Release `nightly` (automatisch aus `main` gebaut,
+`.github/workflows/release-nightly.yml`), prüft ihre SHA-256-Summe, sichert über das vorhandene
+Sicherungsskript, tauscht die Programmdatei (die alte bleibt als `speakeasyd.vor-<commit>-<datum>`
+daneben liegen) und startet den Dienst neu. Schlägt der Neustart oder `/healthz` fehl, geht das
+Skript selbst auf die alte Programmdatei zurück und startet erneut.
+
+```sh
+sudo deploy/update.sh          # aktualisiert auf das neueste "nightly"
+sudo deploy/update.sh -v v0.3.1  # eine bestimmte Version
+deploy/update.sh -n             # Probelauf: lädt und prüft die Summe, verändert aber nichts
+```
+
+Pfade und Dienstname gelten wie bei `deploy/install.sh` (Umgebungsvariablen `ZIEL`, `DIENST`,
+`SPEAKEASY_DATA_DIR`, Einzelheiten im Kopfkommentar des Skripts).
+
+Geprüft (Go-Test mit echter, gebauter Programmdatei, Fake-`curl` statt echtem Netzzugriff,
+Fake-`systemctl`): Laden und Prüfsummenprüfung im Probelauf, Ablehnung bei falscher Prüfsumme.
+**Nicht geprüft:** ein echter Lauf als root gegen einen echten systemd-Dienst (wie bei
+`deploy/install.sh`, kein `root`/`sudo` in der Prüfumgebung verfügbar).
+
 ## Was noch fehlt
 
 | Baustein | Stand |

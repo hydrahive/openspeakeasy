@@ -4,6 +4,7 @@
 
 1. `make hooks` (einmalig): aktiviert die Prüfungen beim Commit.
 2. Lies [Adressregel](docs/entwicklung/adressregel.md) und [Handbuch-Pflege](docs/entwicklung/handbuch-pflege.md). Beide Regeln werden **automatisch** durchgesetzt.
+3. Willst du nur an einem Client arbeiten, ohne selbst einen Server aufzusetzen: [Gegen einen entfernten Server entwickeln](docs/entwicklung/client-entwicklung.md).
 
 ## Jede Änderung
 
