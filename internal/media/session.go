@@ -339,6 +339,14 @@ type participant struct {
 	outTracks    map[*webrtc.TrackLocalStaticRTP]struct{} // alle lokalen Tracks (für andere Teilnehmer bestimmt), die diese PC sendet
 	negotiating  bool                                     // eine Aushandlung läuft bereits (glare-Schutz)
 	pendingRenog bool                                     // während der laufenden Aushandlung kam eine weitere Änderung dazu
+	// pendingCandidates sammelt Trickle-ICE-Kandidaten, die eintreffen, BEVOR eine Remote-Beschreibung
+	// gesetzt ist (T10-Echttest, 07.12.: über den VPS kommt mit echter Latenz regelmäßig ein Kandidat VOR
+	// dem zugehörigen Angebot an, z. B. weil ein Client-Angebot per Glare verworfen wurde und die
+	// Remote-Beschreibung erst mit der späteren Antwort auf das Server-Angebot gesetzt wird — bis dahin
+	// liefe AddICECandidate sonst sofort auf InvalidStateError("remote description is not set") und der
+	// Kandidat wäre für immer verloren, weil ihn der Browser kein zweites Mal von selbst schickt).
+	// flushPendingCandidates wendet sie an, sobald SetRemoteDescription erfolgreich war.
+	pendingCandidates []webrtc.ICECandidateInit
 
 	// Die Handler werden von mehreren Goroutinen gesetzt (Test-/Aufrufer-Code direkt nach Join) und gelesen
 	// (Pion-interne Goroutinen bei Ereignissen wie OnNegotiationNeeded, OnTrack). atomic.Value statt
@@ -588,6 +596,9 @@ func (p *participant) handleOfferLocked(offer webrtc.SessionDescription) (webrtc
 	if err := p.pc().SetRemoteDescription(offer); err != nil {
 		return webrtc.SessionDescription{}, err
 	}
+	// Ab jetzt steht eine Remote-Beschreibung: gepufferte Kandidaten (HandleCandidate), die vor diesem
+	// Angebot eintrafen, nachholen statt verloren zu geben.
+	p.flushPendingCandidates()
 	answer, err := p.pc().CreateAnswer(nil)
 	if err != nil {
 		return webrtc.SessionDescription{}, err
@@ -654,6 +665,11 @@ func (p *participant) HandleAnswer(answer webrtc.SessionDescription) error {
 		p.log.Warn("Antwort des Clients passt nicht zum Zustand (vermutlich doppelt oder verspätet)", "fehler", err, "zustand_vorher", zustandVorher.String(), "zustand_nachher", zustandNachher.String())
 		return err
 	}
+	// Ab jetzt steht (wieder) eine Remote-Beschreibung: gepufferte Kandidaten nachholen (siehe
+	// HandleCandidate). Betrifft z. B. B's Kandidaten, die während einer per Glare verworfenen
+	// Client-Aushandlung ankamen — ihre Remote-Beschreibung existiert erst jetzt, mit der Antwort auf das
+	// gewinnende Server-Angebot.
+	p.flushPendingCandidates()
 	p.finishNegotiation()
 	return nil
 }
@@ -663,9 +679,37 @@ func (p *participant) HandleAnswer(answer webrtc.SessionDescription) error {
 // Rennen zu warten). In Produktion bleibt der Wert nil und der Aufruf ist ein no-op.
 var answerHook func()
 
-// HandleCandidate fügt einen vom Client gemeldeten Trickle-ICE-Kandidaten hinzu.
+// HandleCandidate fügt einen vom Client gemeldeten Trickle-ICE-Kandidaten hinzu. Fehlt noch eine
+// Remote-Beschreibung (häufig unter Latenz, T10-Echttest 07.12.: der Kandidat läuft über eine eigene,
+// unabhängig verzögerte Signalisierungsnachricht und kann das zugehörige Angebot überholen, oder das
+// Angebot wurde per Glare verworfen und die Remote-Beschreibung kommt erst mit der Antwort auf das
+// Server-Angebot), wird der Kandidat gepuffert statt mit Fehler verworfen: flushPendingCandidates wendet
+// ihn an, sobald SetRemoteDescription erfolgreich war (handleOfferLocked, HandleAnswer).
 func (p *participant) HandleCandidate(c webrtc.ICECandidateInit) error {
+	p.mu.Lock()
+	if p.pc().RemoteDescription() == nil {
+		p.pendingCandidates = append(p.pendingCandidates, c)
+		p.mu.Unlock()
+		return nil
+	}
+	p.mu.Unlock()
 	return p.pc().AddICECandidate(c)
+}
+
+// flushPendingCandidates wendet alle seit dem letzten Mal gepufferten Kandidaten an (siehe
+// HandleCandidate). Muss aufgerufen werden, NACHDEM SetRemoteDescription erfolgreich war. Ein Fehler bei
+// einem einzelnen Kandidaten wird protokolliert, aber nicht weitergereicht (so verfährt auch der Client,
+// media.ts: ein einzelner kaputter/verspäteter Kandidat darf die restliche Aushandlung nicht abreißen).
+func (p *participant) flushPendingCandidates() {
+	p.mu.Lock()
+	pending := p.pendingCandidates
+	p.pendingCandidates = nil
+	p.mu.Unlock()
+	for _, c := range pending {
+		if err := p.pc().AddICECandidate(c); err != nil {
+			p.log.Warn("gepufferten ICE-Kandidaten anwenden", "fehler", err)
+		}
+	}
 }
 
 // ICERestart löst serverseitig einen ICE-Neustart aus und schickt ein neues Angebot (Aufgabenstellung B:

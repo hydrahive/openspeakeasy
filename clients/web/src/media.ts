@@ -244,6 +244,25 @@ export class MediaCall {
     return routeFromStats(stats.values());
   }
 
+  /** ICE-Verbindungszustand, roh für die Diagnoseanzeige (Auftrag Punkt 4: „damit Till beim nächsten
+   * Echttest selbst sieht, wo es hängt“). */
+  iceState(): RTCIceConnectionState {
+    return this.pc.iceConnectionState;
+  }
+
+  /** Summe der empfangenen Audio-Pakete aller eingehenden RTP-Ströme (Plan Punkt 4: `getStats` ->
+   * `inboundRtp.packetsReceived`). Steigt die Zahl zwischen zwei Aufrufen nicht, kommt kein Ton an, auch
+   * wenn ICE verbunden ist (T10, 10:42 UTC: „beide verbunden, trotzdem kein Ton“). */
+  async packetsReceived(): Promise<number> {
+    const stats = await this.pc.getStats();
+    let total = 0;
+    stats.forEach((s) => {
+      const r = s as Record<string, unknown>;
+      if (r.type === "inbound-rtp" && r.kind === "audio") total += Number(r.packetsReceived ?? 0);
+    });
+    return total;
+  }
+
   /** Beendet die Verbindung und stoppt die Mikrofon-Tracks. */
   close(): void {
     if (this.closed) return;
