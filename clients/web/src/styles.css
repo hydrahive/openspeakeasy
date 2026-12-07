@@ -328,25 +328,33 @@ button:has(svg.icon), .btn:has(svg.icon), .linklike:has(svg.icon) { display: inl
 /* ---------- Anmeldeseite mit Tills Speakeasy-Illustration als Hintergrund ----------
    Bildaufbau (siehe AuthScreen.tsx): Tür mittig bei ~50% Breite, Schild „OpenSpeakeasy“ bei 30-70%
    Breite/0-28% Höhe eingemalt (ersetzt die große Wortmarke), links ruhiger Hafen bis ~23%. Auf breiten
-   Bildschirmen Vollbild-Hintergrund mit der Karte links über dem Hafen (Tür/Schild bleiben frei rechts
-   der Karte); auf schmalen/Hochformat-Geräten Bildstreifen oben (Ausschnitt Tür+Schild), Karte darunter
-   auf dunklem Grund (kein Platz für ein Seite-an-Seite-Layout). */
-main.standalone.auth-screen { position: relative; overflow: hidden; max-width: none; width: 100%; padding: 0; align-items: stretch; justify-content: flex-start; }
+   Bildschirmen geteilte Ansicht: links eine ruhige Fläche mit der Karte, rechts das Bild (Tür, Schild und
+   Besucher ganz sichtbar); auf schmalen/Hochformat-Geräten Bildstreifen oben (Ausschnitt Tür+Schild),
+   Karte darunter auf dunklem Grund. */
+main.standalone.auth-screen { --auth-panel: clamp(380px, 36vw, 540px); position: relative; overflow: hidden; max-width: none; width: 100%; padding: 0; align-items: stretch; justify-content: flex-start; background: var(--bg2); }
 .auth-screen picture { display: contents; }
-.auth-screen .auth-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; z-index: 0; pointer-events: none; }
-/* Dunkler Verlauf von links, damit Text/Felder der Karte über dem Bild lesbar bleiben (WCAG AA). */
+/* Breit: geteilte Ansicht. Links eine ruhige, deckende Fläche mit der Karte, rechts das Bild. So liegt die
+   Karte nie über einer Figur, und Tür, Schild und Besucher bleiben ganz sichtbar (object-position 35 %:
+   Ausschnitt etwa 13-77 % der Bildbreite, Schild 30-70 % passt immer hinein). */
+.auth-screen .auth-bg { position: absolute; top: 0; bottom: 0; left: var(--auth-panel); width: calc(100% - var(--auth-panel)); height: 100%; object-fit: cover; object-position: 35% center; z-index: 0; pointer-events: none; }
+/* Weicher Übergang von der Fläche ins Bild statt einer harten Kante. */
 .auth-screen::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: linear-gradient(90deg, rgba(23, 24, 29, .93) 0%, rgba(23, 24, 29, .86) 24%, rgba(23, 24, 29, .5) 45%, rgba(23, 24, 29, .08) 65%, transparent 80%);
+  background: linear-gradient(90deg, var(--bg2) 0, var(--bg2) var(--auth-panel), rgba(23, 24, 29, .55) calc(var(--auth-panel) + 90px), rgba(23, 24, 29, 0) calc(var(--auth-panel) + 260px));
   pointer-events: none;
 }
-.auth-wrap { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; width: 100%; padding: 2.5rem clamp(1.25rem, 8vw, 6rem); gap: 14px; }
-.auth-logo-sm { display: flex; align-items: center; opacity: .95; }
+.auth-wrap { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: center; align-items: center; width: var(--auth-panel); padding: 2.5rem clamp(1.25rem, 3vw, 2.5rem); gap: 16px; }
+.auth-logo-sm { display: flex; align-items: center; gap: 10px; opacity: .95; }
+.auth-logo-sm .wordmark { font-size: 18px; text-shadow: 0 1px 6px rgba(0, 0, 0, .6); }
 /* Karte leicht durchscheinend und weichgezeichnet über dem Foto, statt der normalen deckenden Füllung. */
-.auth-screen .card { max-width: 24rem; width: 100%; background: rgba(39, 41, 51, .78); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-color: rgba(255, 255, 255, .1); }
+.auth-screen .card { max-width: 24rem; width: 100%; background: rgba(33, 35, 44, .9); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-color: rgba(255, 255, 255, .14); box-shadow: 0 18px 50px rgba(0, 0, 0, .45); }
+/* Lesbarkeit über dem Bild: Nebentexte heller, Eingabefelder mit deutlicherem Rand. */
+.auth-screen .card .hint { color: #b9bfd0; text-wrap: balance; margin-top: .6rem; }
+.auth-screen .card input { border-color: #585e72; background: rgba(18, 19, 24, .85); }
+.auth-screen .card input:focus { border-color: var(--focus); }
 /* Die Einrichtungskarte (.setup-card, mehr Inhalt: Fortschrittsanzeige, Formulare) bleibt breiter. */
 .auth-screen .card.setup-card { max-width: 34rem; }
 .wordmark { font-size: 17px; font-weight: 700; letter-spacing: .02em; }
@@ -357,10 +365,14 @@ main.standalone.auth-screen { position: relative; overflow: hidden; max-width: n
    darunter auf dunklem Grund (die kleinere Bildvariante lädt per <source> in AuthScreen.tsx). */
 @media (max-width: 720px) {
   main.standalone.auth-screen { flex-direction: column; align-items: stretch; }
-  .auth-screen .auth-bg { position: relative; inset: auto; width: 100%; height: 34vh; min-height: 200px; max-height: 300px; object-position: 50% 22%; display: block; }
+  /* Streifen etwas flacher, damit Passwortfeld und Knopf auch bei offener Bildschirmtastatur erreichbar
+     bleiben; unten weich in den dunklen Grund auslaufend statt harter Kante. */
+  .auth-screen .auth-bg { position: relative; inset: auto; left: auto; width: 100%; height: 28vh; min-height: 170px; max-height: 250px; object-position: 50% 18%; display: block; -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
   .auth-screen::before { display: none; }
-  .auth-wrap { flex: 1; align-items: center; justify-content: flex-start; width: 100%; padding: 1.5rem 1rem 2.5rem; background: var(--bg2); }
+  .auth-wrap { flex: 1; align-items: center; justify-content: flex-start; width: 100%; margin-top: -1.5rem; padding: 0 1rem 2rem; gap: 12px; }
   .auth-logo-sm { justify-content: center; }
+  /* Das Schild im Bildstreifen zeigt den Namen schon, hier reicht das Logo. */
+  .auth-logo-sm .wordmark { display: none; }
   .auth-screen .card { max-width: 26rem; }
 }
 
