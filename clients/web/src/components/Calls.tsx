@@ -1,7 +1,7 @@
 // Oberfläche für private 1:1-Gespräche (Scheibe 6, Phase 1): eingehendes Klingeln auf jedem Tab und
 // die Anrufleiste während des Gesprächs. Die Zustandsmaschine steht in calls.ts (ohne DOM), die
 // WebRTC-Logik in media.ts; hier wird beides mit dem Echtzeit-Kanal (realtime.ts) verbunden und
-// angezeigt. Kein Ton, keine Systembenachrichtigung (Projektregel) — alles rein sichtbar.
+// angezeigt. Klingelton/Freizeichen über ringtone.ts (Auftrag d8c498f1), sonst keine Systembenachrichtigung.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { IceServer } from "../api";
@@ -18,6 +18,7 @@ import {
 } from "../calls";
 import { listInputDevices, MediaCall, microphoneErrorText, MIC_STORAGE_KEY, type InputDevice, type Route } from "../media";
 import { RealtimeError, type Realtime } from "../realtime";
+import { installAutoplayUnlock, isAudioUnlocked, onAudioUnlocked, startRingtone, stopRingtone, type RingtoneKind } from "../ringtone";
 import { Button } from "./ui";
 import { IconHangup, IconMic } from "../icons/Icons";
 
@@ -43,11 +44,62 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
   const [audioBlocked, setAudioBlocked] = useState(false);
   const session = useRef<{ mc: MediaCall; offSignal: () => void; routeTimer: ReturnType<typeof setInterval> } | null>(null);
   const names = useRef(new Map<string, string>()); // Benutzername -> Anzeigename, für Fehlertexte und Anzeige
+  const nameFor = useCallback((username: string): string => names.current.get(username) ?? username, []);
 
   useEffect(() => {
     if (!rt) return;
     return rt.watchCalls((msg) => setView((cur) => reduceCall(cur, msg, me)));
   }, [rt, me]);
+
+  // Klingelton/Freizeichen (Auftrag d8c498f1): rein aus dem Anrufzustand abgeleitet, kein eigener
+  // Zustand nötig. "incoming" (Zweiklang) beim Angerufenen, solange der Anruf klingelt; "outgoing"
+  // (Freizeichen) beim Anrufer, solange die Gegenseite noch nicht angenommen hat. Jeder andere Zustand
+  // (aktiv, beendet, kein Anruf) hat keinen Ton. Die 30-s-Grenze braucht keinen eigenen Timer: Der
+  // Server beendet dann selbst mit reason "timeout", wodurch view.call auf null fällt (siehe calls.ts).
+  const call = view.call;
+  const ringtoneKind: RingtoneKind | null = call && call.state === "ringing" ? (isRingingFor(call, me) ? "incoming" : "outgoing") : null;
+  useEffect(() => {
+    if (ringtoneKind) startRingtone(ringtoneKind);
+    else stopRingtone();
+    // Sicherheitsnetz: bei jedem Unmount/Wechsel sofort stumm, kein hängender Ton (auch über Tabs hinweg
+    // gilt das automatisch, weil jeder Tab sein eigenes Modul mit eigenem AudioContext hat).
+    return () => stopRingtone();
+  }, [ringtoneKind]);
+
+  // Vibration (Auftrag Punkt 3, "wo vorhanden"): nur beim eingehenden Klingeln, im selben Takt wie der
+  // Zweiklang (1 s an, 2 s aus); 10 Wiederholungen entsprechen den höchstens 30 s, die ein Anruf klingelt.
+  useEffect(() => {
+    if (ringtoneKind !== "incoming" || !navigator.vibrate) return;
+    navigator.vibrate(Array<[number, number]>(10).fill([1000, 2000]).flat());
+    return () => {
+      navigator.vibrate?.(0);
+    };
+  }, [ringtoneKind]);
+
+  // Autoplay-Sperre (Auftrag Punkt 3): Die erste Interaktion auf der SEITE (nicht nur in dieser Komponente)
+  // entsperrt den einen gemeinsamen AudioContext. Bis dahin blinkt bei eingehendem Klingeln der Tab-Titel
+  // sichtbar zwischen "📞 Anruf von …" und dem bisherigen Titel; danach steht wieder der bisherige Titel,
+  // der eigentliche Ton übernimmt (jetzt hörbar).
+  useEffect(() => installAutoplayUnlock(), []);
+  useEffect(() => {
+    if (ringtoneKind !== "incoming" || isAudioUnlocked() || !call) return;
+    const previousTitle = document.title;
+    const label = `📞 Anruf von ${nameFor(otherParty(call, me))}`;
+    let on = false;
+    const blink = setInterval(() => {
+      on = !on;
+      document.title = on ? label : previousTitle;
+    }, 1000);
+    const offUnlock = onAudioUnlocked(() => {
+      clearInterval(blink);
+      document.title = previousTitle;
+    });
+    return () => {
+      clearInterval(blink);
+      offUnlock();
+      document.title = previousTitle;
+    };
+  }, [ringtoneKind, call, me, nameFor]);
 
   const closeMedia = useCallback(() => {
     if (!session.current) return;
@@ -166,7 +218,6 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
 
   useEffect(() => () => closeMedia(), [closeMedia]);
 
-  const nameFor = useCallback((username: string): string => names.current.get(username) ?? username, []);
   const rememberName = useCallback((username: string, displayName?: string) => {
     if (displayName) names.current.set(username, displayName);
   }, []);
@@ -338,8 +389,11 @@ export function CallBar(props: {
   const iAmCallee = call.callee === me;
   const otherMuted = isMuted(call, other);
   const stateText = call.state === "ringing" ? (iAmCallee ? "Klingelt …" : "Ruft an …") : mediaStatusText[props.media] || "Verbunden";
+  // Für Tests und Diagnose (Auftrag Punkt 4): "incoming", solange ICH klingle (bin der Angerufene),
+  // "outgoing", solange ICH anrufe und noch niemand angenommen hat; sonst kein Attribut.
+  const ringing = call.state === "ringing" ? (iAmCallee ? "incoming" : "outgoing") : undefined;
   return (
-    <div className="card call-bar" role="region" aria-label="Anrufleiste">
+    <div className="card call-bar" role="region" aria-label="Anrufleiste" data-ringing={ringing}>
       <span className="call-peer">
         <strong>{props.nameFor(other)}</strong>
       </span>

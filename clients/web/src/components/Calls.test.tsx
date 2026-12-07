@@ -49,6 +49,17 @@ describe("CallBar", () => {
     expect(screen.getByRole("button", { name: "Annehmen" })).toBeTruthy();
   });
 
+  it("trägt data-ringing=\"incoming\" beim Angerufenen, \"outgoing\" beim Anrufer, nichts im aktiven Gespräch", () => {
+    const ringing: CallViewState = { call: makeCall(), endedReason: null };
+    const { rerender } = render(<CallBar view={ringing} me="bob" nameFor={(u) => u} media="idle" route="unbekannt" onAccept={noop} onDecline={noop} onHangup={noop} onToggleMute={noop} muted={false} devices={[]} onSelectDevice={noop} />);
+    expect(screen.getByRole("region", { name: "Anrufleiste" }).getAttribute("data-ringing")).toBe("incoming");
+    rerender(<CallBar view={ringing} me="anna" nameFor={(u) => u} media="idle" route="unbekannt" onAccept={noop} onDecline={noop} onHangup={noop} onToggleMute={noop} muted={false} devices={[]} onSelectDevice={noop} />);
+    expect(screen.getByRole("region", { name: "Anrufleiste" }).getAttribute("data-ringing")).toBe("outgoing");
+    const active: CallViewState = { call: makeCall({ state: "active" }), endedReason: null };
+    rerender(<CallBar view={active} me="bob" nameFor={(u) => u} media="connected" route="unbekannt" onAccept={noop} onDecline={noop} onHangup={noop} onToggleMute={noop} muted={false} devices={[]} onSelectDevice={noop} />);
+    expect(screen.getByRole("region", { name: "Anrufleiste" }).hasAttribute("data-ringing")).toBe(false);
+  });
+
   it("zeigt Dauer, Route, Stumm-Zustand beider Seiten während eines aktiven Gesprächs", () => {
     const view: CallViewState = { call: makeCall({ state: "active", muted: { anna: true } }), endedReason: null };
     render(<CallBar view={view} me="bob" nameFor={(u) => u} media="connected" route="direkt (UDP)" onAccept={noop} onDecline={noop} onHangup={noop} onToggleMute={noop} muted={false} devices={[]} onSelectDevice={noop} />);
