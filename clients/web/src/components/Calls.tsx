@@ -30,6 +30,17 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
   const [media, setMedia] = useState<MediaStatus>("idle");
   const [route, setRoute] = useState<Route>("unbekannt");
   const [micError, setMicError] = useState<string | null>(null);
+  // Diagnose für den nächsten Echttest (Auftrag Punkt 4): ICE-Zustand roh (nicht nur media, das ist der
+  // GRÖBERE, vom Projekt interpretierte Status) und ob wirklich Audio-PAKETE ankommen (nicht nur „ICE
+  // verbunden“ — T10, 10:42 UTC: genau das war einmal auseinander).
+  const [iceState, setIceState] = useState<RTCIceConnectionState | "">("");
+  const [audioFlowing, setAudioFlowing] = useState<"unbekannt" | "ja" | "nein">("unbekannt");
+  // T10 (echter VPS-Test, 07.12.): einmal waren beide Seiten verbunden und hatten Audiotracks, trotzdem kam
+  // kein Ton — eine mögliche Ursache ist eine von Browsern blockierte Autoplay-Wiedergabe (vor allem auf
+  // Mobilgeräten: <audio autoplay> ohne vorherige Nutzerinteraktion). audioBlocked wird gesetzt, wenn
+  // el.play() mit genau diesem Fehler scheitert; „Ton aktivieren“ ruft play() aus einem echten Klick heraus
+  // erneut auf (Autoplay-Sperren erlauben Wiedergabe als Reaktion auf eine Nutzerinteraktion).
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const session = useRef<{ mc: MediaCall; offSignal: () => void; routeTimer: ReturnType<typeof setInterval> } | null>(null);
   const names = useRef(new Map<string, string>()); // Benutzername -> Anzeigename, für Fehlertexte und Anzeige
 
@@ -52,6 +63,22 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
     });
     setMedia("idle");
     setRoute("unbekannt");
+    setAudioBlocked(false);
+    setIceState("");
+    setAudioFlowing("unbekannt");
+  }, []);
+
+  // „Ton aktivieren“ (T10): play() aus einer echten Nutzerinteraktion heraus erneut versuchen. Das hebt die
+  // Autoplay-Sperre der meisten Browser auf (Reaktion auf eine Nutzeraktion ist erlaubt).
+  const enableAudio = useCallback(() => {
+    const els = document.querySelectorAll<HTMLAudioElement>("audio[data-speakeasy-call]");
+    let anyFailed = false;
+    els.forEach((el) => {
+      void el.play().catch(() => {
+        anyFailed = true;
+      });
+    });
+    if (!anyFailed) setAudioBlocked(false);
   }, []);
 
   // Aktiver Anruf: dem Medienserver beitreten und die Verbindung aufbauen. Beendet/kein Anruf: aufräumen.
@@ -82,6 +109,19 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
               el.dataset.speakeasyCall = call.call_id;
               document.body.appendChild(el);
               el.addEventListener("emptied", () => el.remove());
+              // T10: `autoplay` allein reicht nicht — manche Browser (vor allem Mobilgeräte) blockieren die
+              // Wiedergabe trotzdem stillschweigend. play() explizit aufrufen und den Fehler auswerten: Bei
+              // einer Autoplay-Sperre (NotAllowedError) zeigt die Anrufleiste den Knopf „Ton aktivieren“.
+              void el.play().catch((err: unknown) => {
+                if (!cancelled) setAudioBlocked(true);
+                const name = err instanceof Error ? err.name : "";
+                if (name !== "NotAllowedError") {
+                  // Ein anderer Fehler (kein Decoder, Stream schon beendet, …) ist kein Autoplay-Problem —
+                  // trotzdem den Knopf anbieten, er ruft play() aus einer echten Nutzerinteraktion heraus
+                  // erneut auf, was die meisten dieser Fälle ebenfalls behebt.
+                  console.warn("Audiowiedergabe fehlgeschlagen:", err);
+                }
+              });
             },
             micError: (err) => {
               if (cancelled) return;
@@ -98,8 +138,18 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
           /* kein Zugriff (privater Modus): ohne gemerktes Gerät starten */
         }
         const offSignal = rt.watchMediaSignal((sig) => void mc.onSignal(sig));
+        // Diagnose für den nächsten Echttest (Auftrag Punkt 4): ICE-Zustand, Route und ob Audiopakete
+        // wirklich ANKOMMEN (nicht nur, ob ICE verbunden ist — T10, 10:42 UTC: beides kann auseinanderfallen).
+        let lastPackets = -1;
         const routeTimer = setInterval(() => {
+          if (cancelled) return;
           void mc.route().then((r) => !cancelled && setRoute(r));
+          setIceState(mc.iceState());
+          void mc.packetsReceived().then((n) => {
+            if (cancelled) return;
+            if (lastPackets >= 0) setAudioFlowing(n > lastPackets ? "ja" : "nein");
+            lastPackets = n;
+          });
         }, 2000);
         session.current = { mc, offSignal, routeTimer };
         await mc.start(saved);
@@ -179,6 +229,10 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
     muted: view.call ? isMuted(view.call, me) : false,
     route,
     micError,
+    audioBlocked,
+    enableAudio,
+    iceState,
+    audioFlowing,
     startCall,
     accept,
     decline,
@@ -264,6 +318,10 @@ export function CallBar(props: {
   nameFor: (u: string) => string;
   media: MediaStatus;
   route: Route;
+  iceState?: string;
+  audioFlowing?: "unbekannt" | "ja" | "nein";
+  audioBlocked?: boolean;
+  onEnableAudio?: () => void;
   onAccept: () => void;
   onDecline: () => void;
   onHangup: () => void;
@@ -296,7 +354,17 @@ export function CallBar(props: {
           <span className="call-route hint" aria-label="Verbindungsroute">
             Route: {props.route}
           </span>
+          {/* Diagnose für den nächsten Echttest (Auftrag Punkt 4): ICE-Zustand und ob wirklich Audiopakete
+              ankommen — klein und nur informativ, kein Bedienelement. */}
+          <span className="call-diag hint" aria-label="Verbindungsdiagnose">
+            ICE: {props.iceState || "…"} · Ton empfangen: {props.audioFlowing ?? "unbekannt"}
+          </span>
         </>
+      )}
+      {call.state === "active" && props.audioBlocked && (
+        <Button kind="primary" onClick={props.onEnableAudio}>
+          Ton aktivieren
+        </Button>
       )}
       {call.state === "active" && otherMuted && <span className="badge">{props.nameFor(other)} ist stumm</span>}
       <div className="row call-actions">

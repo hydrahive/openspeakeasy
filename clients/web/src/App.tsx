@@ -132,6 +132,10 @@ export function App() {
           nameFor={callSession.nameFor}
           media={callSession.media}
           route={callSession.route}
+          iceState={callSession.iceState}
+          audioFlowing={callSession.audioFlowing}
+          audioBlocked={callSession.audioBlocked}
+          onEnableAudio={callSession.enableAudio}
           onAccept={callSession.accept}
           onDecline={callSession.decline}
           onHangup={callSession.hangup}
