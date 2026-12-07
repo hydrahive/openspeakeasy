@@ -422,8 +422,8 @@ func (m *merkLog) Info(msg string, args ...any)  { m.add(msg, args...) }
 func (m *merkLog) Warn(msg string, args ...any)  { m.add(msg, args...) }
 func (m *merkLog) Error(msg string, args ...any) { m.add(msg, args...) }
 
-// Das Startprotokoll nennt den Ordner der benutzten PostgreSQL-Programme. Daran prüft die CI des Linux-Archivs,
-// dass der Server das mitgelieferte PostgreSQL nimmt und nicht eines aus dem System.
+// Das Startprotokoll nennt den Ordner der benutzten PostgreSQL-Programme. So sieht der Betreiber,
+// welches PostgreSQL der Server tatsächlich nimmt.
 func TestStartprotokollNenntProgrammordner(t *testing.T) {
 	bin := echtesPGBin(t)
 	lg := &merkLog{}

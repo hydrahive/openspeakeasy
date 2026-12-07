@@ -27,11 +27,7 @@ func main() {
 		}
 		return b
 	}
-	// deploy/archiv/POSTGRES_VERSION ist optional lesbar (anders als die übrigen Dateien): Fehlt sie, ist
-	// das selbst ein von Pruefen() gemeldetes Problem (Archiv-Version und THIRD_PARTY.md-Version müssen
-	// übereinstimmen), kein harter Abbruch des Werkzeugs.
-	pgVersionFile, _ := os.ReadFile(filepath.Join(root, "deploy/archiv/POSTGRES_VERSION"))
-	probs := Pruefen(read("THIRD_PARTY.md"), read("go.mod"), read("clients/web/package.json"), pgVersionFile)
+	probs := Pruefen(read("THIRD_PARTY.md"), read("go.mod"), read("clients/web/package.json"))
 	if len(probs) == 0 {
 		fmt.Println("check-thirdparty: in Ordnung")
 		return
