@@ -69,6 +69,11 @@ Lizenz laut Feld `license` in der `package.json` des installierten Pakets und vo
 | `@types/node` | 22.20.7 | Typdefinitionen | MIT | nein |
 | `@types/react` | 19.3.3 | Typdefinitionen | MIT | nein |
 | `@types/react-dom` | 19.3.0 | Typdefinitionen | MIT | nein |
+| `ts-mls` 2.0.0, exakt gepinnt ([ADR 0016](docs/adr/0016-gruppenverschluesselung-mls.md)) | Gruppenschlüssel (MLS, ab M2), nur `clients/web/src/e2e/` | MIT (`package.json` und `LICENSE` des Pakets gelesen) | ja, 2026-12-07 |
+| `@hpke/core` 1.10.1 | HPKE für `ts-mls` | MIT (`package.json` und `LICENSE` gelesen) | ja, 2026-12-07 |
+| `@noble/hashes` 2.4.0 | Hashfunktionen für `ts-mls` | MIT (`package.json` und `LICENSE` gelesen) | ja, 2026-12-07 |
+| `@noble/ciphers` 2.4.0 | AES-GCM für `ts-mls` | MIT (`package.json` und `LICENSE` gelesen) | ja, 2026-12-07 |
+| `fake-indexeddb` 6.2.9 | IndexedDB-Nachbildung für Unit-Tests (`e2e`-Speicher) | Apache-2.0 (`package.json` und `LICENSE` gelesen) | ja, 2026-12-07 |
 
 Offen: Ob die gebündelte Datei `internal/webui/dist/assets/*.js` die Lizenzhinweise von React enthält, wurde **nicht geprüft**.
 
@@ -82,10 +87,6 @@ Diese Bausteine sind im Plan vorgeschlagen. **Die Lizenz ist vor der Aufnahme zu
 |---|---|---|---|
 | Yjs | Zusammenführung gemeinsamer Texte | MIT (Datei `LICENSE` im Repository gelesen) | ja, 2026-12-05 |
 | `y-protocols` | Cursor und Anwesenheit im Editor | nach Wissen MIT | **nein** |
-| `ts-mls` 2.0.0 ([ADR 0016](docs/adr/0016-gruppenverschluesselung-mls.md)), exakt gepinnt | Gruppenschlüssel (MLS, ab M2) | MIT (`package.json` und `LICENSE` des Pakets gelesen) | ja, 2026-12-07 |
-| `@hpke/core` 1.10.1 (mit `@hpke/common`) | HPKE für `ts-mls` | MIT (`package.json` gelesen) | ja, 2026-12-07 |
-| `@noble/hashes` 2.4.0 | Hashfunktionen für `ts-mls`; wird beim Import verlangt, obwohl das README von `ts-mls` es für Ciphersuite 1 nicht nennt | MIT (`package.json` gelesen) | ja, 2026-12-07 |
-| `@noble/ciphers` 2.4.0 | AES-GCM für `ts-mls` | MIT (`package.json` gelesen) | ja, 2026-12-07 |
 | MLS-Testvektoren (`mlswg/mls-implementations`, `test-vectors/`) | nur Tests (CI, M2 Scheibe 1) | **offen**: Das Repository hat keine erkannte Lizenzdatei, vor der Übernahme klären | **nein** |
 
 ## Lizenz dieses Projekts
