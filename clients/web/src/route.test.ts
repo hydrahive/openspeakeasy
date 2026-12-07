@@ -9,6 +9,7 @@ describe("parseRoute", () => {
     expect(parseRoute("#/geraete")).toEqual({ name: "devices" });
     expect(parseRoute("#/einladungen")).toEqual({ name: "invites" });
     expect(parseRoute("#/passwort")).toEqual({ name: "password" });
+    expect(parseRoute("#/verwaltung")).toEqual({ name: "admin" });
     expect(parseRoute("#/einrichtung")).toEqual({ name: "setup" });
   });
   it("liest das Einladungstoken aus dem Fragment", () => {

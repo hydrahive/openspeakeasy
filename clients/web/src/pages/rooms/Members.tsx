@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, type Member } from "../../api";
+import { api, type Member, type User } from "../../api";
 import { Avatar, Button, errorText, Field, Form } from "../../components/ui";
 import { isOnline, type Online } from "../../presence";
 import { type UnreadApi } from "../../unread";
-import { Dot, useRoomsState } from "./shared";
+import { Dot, useRoomsState, type StartCall } from "./shared";
+import { UserCard } from "./UserCard";
 
 export function Members({ roomId }: { roomId: string }) {
   const [name, setName] = useState("");
@@ -44,9 +45,11 @@ export function Members({ roomId }: { roomId: string }) {
 }
 
 /** Rechte Mitgliederliste im Stil der Vorschau: Online zuerst, dann Offline, mit Avatar und Punkt.
- * Nutzt die schon vorhandene Schnittstelle GET /rooms/{room}/members; lädt beim Raumwechsel neu. */
-export function MemberPanel({ roomId, online }: { roomId: string; online: Online }) {
+ * Nutzt die schon vorhandene Schnittstelle GET /rooms/{room}/members; lädt beim Raumwechsel neu. Ein
+ * Klick oder Enter auf einen Eintrag öffnet die Nutzerkarte (Task 8975bbd0). */
+export function MemberPanel({ roomId, online, user, onCall, callBusy, onSignOut }: { roomId: string; online: Online; user: User; onCall?: StartCall; callBusy: boolean; onSignOut: () => void }) {
   const [members, setMembers] = useState<Member[] | null>(null);
+  const [open, setOpen] = useState<{ m: Member; top: number; right: number } | null>(null);
   useEffect(() => {
     let alive = true;
     setMembers(null);
@@ -61,33 +64,80 @@ export function MemberPanel({ roomId, online }: { roomId: string; online: Online
   if (members === null) return <aside className="members" aria-label="Mitglieder" />;
   const on = members.filter((m) => isOnline(online, m.username));
   const off = members.filter((m) => !isOnline(online, m.username));
+  // Position fest an der Stelle des angeklickten Eintrags (nicht relativ zu .members, dessen
+  // overflow:auto eine absolut positionierte Karte abschneiden würde).
+  const openAt = (m: Member, el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setOpen({ m, top: r.top, right: window.innerWidth - r.left + 8 });
+  };
   return (
     <aside className="members" aria-label="Mitglieder">
       {on.length > 0 && <div className="cat">Online — {on.length}</div>}
       {on.map((m) => (
-        <MemberRow key={m.id} m={m} online />
+        <MemberRow key={m.id} m={m} online onOpen={openAt} />
       ))}
       {off.length > 0 && <div className="cat">Offline — {off.length}</div>}
       {off.map((m) => (
-        <MemberRow key={m.id} m={m} online={false} />
+        <MemberRow key={m.id} m={m} online={false} onOpen={openAt} />
       ))}
+      {open && (
+        <UserCard
+          m={open.m}
+          online={online}
+          me={user.username}
+          isOwner={user.role === "owner"}
+          onCall={onCall}
+          callBusy={callBusy}
+          onSignOut={onSignOut}
+          onClose={() => setOpen(null)}
+          style={{ top: open.top + "px", right: open.right + "px" }}
+        />
+      )}
     </aside>
   );
 }
 
 /** Eigene Grid-Spalte ganz rechts (wie `aside.members` der Vorschau, volle Höhe), nicht Teil des
  * Flex-Inhalts von `main.room-main`. Zeigt nur bei Räumen (nicht bei Direktnachrichten) etwas. */
-export function MembersColumn({ roomId, unread, online }: { roomId: string | null; unread: UnreadApi; online: Online }) {
+export function MembersColumn({
+  roomId,
+  unread,
+  online,
+  user,
+  onCall,
+  callBusy,
+  onSignOut,
+}: {
+  roomId: string | null;
+  unread: UnreadApi;
+  online: Online;
+  user: User;
+  onCall?: StartCall;
+  callBusy: boolean;
+  onSignOut: () => void;
+}) {
   const { rooms } = useRoomsState(unread);
   if (!roomId) return null;
   const room = (rooms ?? []).find((r) => r.room_id === roomId);
   if (!room || room.kind === "dm") return null;
-  return <MemberPanel roomId={roomId} online={online} />;
+  return <MemberPanel roomId={roomId} online={online} user={user} onCall={onCall} callBusy={callBusy} onSignOut={onSignOut} />;
 }
 
-function MemberRow({ m, online }: { m: Member; online: boolean }) {
+function MemberRow({ m, online, onOpen }: { m: Member; online: boolean; onOpen: (m: Member, el: HTMLElement) => void }) {
   return (
-    <div className="mem">
+    <div
+      className="mem"
+      role="button"
+      tabIndex={0}
+      aria-haspopup="dialog"
+      onClick={(e) => onOpen(m, e.currentTarget)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen(m, e.currentTarget);
+        }
+      }}
+    >
       <span className="av-wrap">
         <Avatar name={m.display_name || m.username} size={32} />
         <Dot online={online} asIcon />

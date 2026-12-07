@@ -178,7 +178,7 @@ textarea { flex: 1; resize: vertical; }
 .composer-box:focus-within { border-color: var(--ac); }
 .composer-box .icon-btn, .composer-box button.send-btn { border: none; background: transparent; }
 .composer-box .icon-btn:hover, .composer-box button.send-btn:hover { background: var(--bg3); }
-.composer-box textarea { border: none; background: transparent; resize: none; max-height: 116px; overflow-y: auto; }
+.composer-box textarea { border: none; background: transparent; resize: none; max-height: 116px; overflow-y: auto; width: 100%; flex: 1; min-width: 0; }
 .composer-box textarea:focus-visible { outline: none; }
 .member-list-manage { margin: .5rem 14px; }
 .room-body .thread { width: 20rem; max-width: 45%; border-left: 1px solid var(--line); padding: 0 1rem; display: flex; flex-direction: column; background: var(--bg2); }
@@ -209,7 +209,7 @@ textarea { flex: 1; resize: vertical; }
 .mention-self { background: var(--ac); color: #fff; }
 .count { display: inline-block; min-width: 1.1rem; text-align: center; font-size: 11px; font-weight: 700; border-radius: 9px; padding: 0 6px; background: var(--bad); color: #fff; }
 .count.mention-count { background: var(--bad); color: #fff; }
-.composer-wrap { position: relative; }
+.composer-wrap { position: relative; flex: 1; min-width: 0; display: flex; }
 .suggest { position: absolute; bottom: 100%; left: 0; z-index: 5; min-width: 14rem; max-width: 100%; margin: 0 0 .25rem; padding: .25rem; list-style: none; background: var(--bg3); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
 .suggest li { padding: .3rem .5rem; border-radius: 6px; cursor: pointer; display: flex; gap: .5rem; align-items: baseline; }
 .suggest li[aria-selected="true"], .suggest li:hover { background: color-mix(in srgb, var(--ac) 20%, transparent); }
@@ -236,6 +236,10 @@ textarea { flex: 1; resize: vertical; }
    Kontrast über die Primärfarbe; disabled wirkt nur dann gedämpft, wenn wirklich nichts sendbar ist
    (.btn:disabled in den Grundbausteinen). */
 .composer button.send-btn { width: 44px; display: grid; place-items: center; }
+/* Büroklammer und Senden vertikal mittig im Composer-Rahmen statt am unteren Rand (die Textfläche wächst
+   nach oben mit, die Knöpfe sollen dabei nicht am Boden kleben bleiben). Nach den allgemeinen
+   .composer-Regeln, damit align-self hier gewinnt. */
+.composer-box .icon-btn, .composer-box button.send-btn { align-self: center; }
 
 /* Anwesenheit (ADR 0008) */
 .presence { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; vertical-align: middle; }
@@ -243,12 +247,27 @@ textarea { flex: 1; resize: vertical; }
 .presence.off { background: transparent; border: 2px solid var(--mu); box-sizing: border-box; }
 
 /* Rechte Mitgliederliste (aside.members der Vorschau): Online zuerst, dann Offline, mit Avatar und Punkt. */
-.members { background: var(--bg2); border-left: 1px solid var(--line); overflow: auto; padding: 8px; }
+.members { background: var(--bg2); border-left: 1px solid var(--line); overflow: auto; padding: 8px; position: relative; }
 .members .cat { margin: 12px 6px 4px; }
-.members .mem { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 6px; min-height: 40px; }
-.members .mem:hover { background: var(--bg3); }
+.members .mem { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 6px; min-height: 40px; cursor: pointer; width: 100%; text-align: left; border: none; background: none; font: inherit; color: inherit; }
+.members .mem:hover, .members .mem:focus-visible { background: var(--bg3); }
 .members .mem b { font-size: .85rem; font-weight: 700; }
 .members .mem small { color: var(--mu); }
+
+/* Nutzerkarte (Task 8975bbd0): Popover neben dem angeklickten Mitglied, im Kartenstil der Vorschau.
+   position:fixed (nicht absolute): die Mitgliederliste hat overflow:auto und würde eine absolut
+   positionierte Karte abschneiden; top/right kommen als Inline-Style von der Bildschirmposition des
+   angeklickten Eintrags (Members.tsx). */
+.user-card { position: fixed; z-index: 30; width: 18rem; max-height: calc(100vh - 16px); overflow: auto; background: var(--bg3); border: 1px solid var(--line); border-radius: 10px; padding: .75rem; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.user-card-head { display: flex; gap: 10px; align-items: center; margin-bottom: .5rem; }
+.user-card-head strong { display: block; }
+.user-card-menu { display: flex; flex-direction: column; gap: 2px; }
+.user-card-menu a, .user-card-menu button.linklike { display: block; padding: .35rem .2rem; text-decoration: none; color: var(--tx); text-align: left; background: none; border: none; font: inherit; cursor: pointer; }
+.user-card-menu a:hover, .user-card-menu button.linklike:hover { color: var(--ac); }
+.user-card-actions { grid-template-columns: repeat(2, max-content); justify-content: start; margin-bottom: .5rem; }
+.user-card-admin { border-top: 1px solid var(--line); padding-top: .5rem; margin-top: .25rem; }
+.user-card-admin h3 { margin: 0 0 .4rem; font-size: .9rem; }
+.user-card-admin .row { grid-template-columns: none; display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .4rem; }
 
 /* Startseite ohne gewählten Raum: derselbe Rahmen wie ein Raum (head/body), ohne Formulare — die liegen
    hinter den "+"-Knöpfen der Kategorien in der Seitenleiste. Die Kopfleiste hat dieselbe Höhe wie .head
@@ -342,3 +361,12 @@ button:has(svg.icon), .btn:has(svg.icon), .linklike:has(svg.icon) { display: inl
 .setup-summary { display: grid; grid-template-columns: 11rem 1fr; gap: .35rem 1rem; margin: 0 0 1rem; }
 .setup-summary dt { color: var(--mu); font-size: 12.5px; }
 .setup-summary dd { margin: 0; overflow-wrap: anywhere; }
+
+/* ---------- Verwaltung (Task 90a6dbd4): Serverstatus-Kasten und Kontentabelle ---------- */
+.admin-status { margin: 1rem 0; padding: 1rem 1.25rem; }
+.admin-status h2 { margin-top: 0; }
+.admin-status dd.ok-box, .admin-status dd.error-box { display: inline-block; margin: 0; padding: .1rem .5rem; }
+.admin-users { width: 100%; border-collapse: collapse; margin: .5rem 0 1rem; font-size: .9rem; }
+.admin-users th, .admin-users td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.admin-users th { color: var(--mu); font-weight: 600; font-size: .8rem; }
+.admin-actions { display: flex; flex-wrap: wrap; gap: .35rem; }

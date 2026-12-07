@@ -78,7 +78,10 @@ export function MessageView(props: {
     else setMode("view");
   }
 
-  const showThread = props.onThread && !props.inThread && (!msg.deleted || msg.replyCount > 0);
+  // Der Link unten zeigt nur noch bestehende Antworten an (erst sichtbar, wenn es welche gibt); zum
+  // Antworten selbst gibt es den Knopf in der Hover-Leiste (showReplyAction), auch bei noch 0 Antworten.
+  const showThreadLink = props.onThread && !props.inThread && msg.replyCount > 0;
+  const showReplyAction = props.onThread && !props.inThread && !msg.deleted;
   const showEditDelete = mine && !msg.deleted && mode === "view";
 
   return (
@@ -88,8 +91,13 @@ export function MessageView(props: {
         <header>
           <strong>{senderName}</strong> <time dateTime={new Date(root.ts).toISOString()}>{timeOf(root.ts)}</time>
           {msg.edited && !msg.deleted && <span className="badge">bearbeitet</span>}
-          {mode === "view" && (showEditDelete || showThread) && (
+          {mode === "view" && (showEditDelete || showReplyAction) && (
             <span className="msg-actions">
+              {showReplyAction && (
+                <button type="button" className="icon-action" title="Antworten" aria-label="Antworten" onClick={props.onThread}>
+                  <IconReply aria-hidden="true" size={15} />
+                </button>
+              )}
               {showEditDelete && (
                 <>
                   <button
@@ -165,10 +173,10 @@ export function MessageView(props: {
             </div>
           </div>
         )}
-        {showThread && (
+        {showThreadLink && (
           <footer className="actions">
             <button type="button" className="linklike thread-link" onClick={props.onThread}>
-              <IconReply aria-hidden="true" size={14} /> {msg.replyCount === 0 ? "Antworten" : msg.replyCount === 1 ? "1 Antwort" : `${msg.replyCount} Antworten`}
+              <IconReply aria-hidden="true" size={14} /> {msg.replyCount === 1 ? "1 Antwort" : `${msg.replyCount} Antworten`}
             </button>
           </footer>
         )}
