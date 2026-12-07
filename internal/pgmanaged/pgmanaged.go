@@ -361,7 +361,7 @@ func (i *Instance) checkVersion() error {
 			"Datenordner %s wurde mit PostgreSQL %d angelegt, die gefundenen Programme sind Version %d. "+
 				"speakeasyd migriert PostgreSQL NICHT automatisch zwischen Hauptversionen. Weg: 1) Server mit der "+
 				"ALTEN Programmversion sichern (deploy/backup/speakeasy-backup.sh sichern ZIELORDNER), "+
-				"2) neue PostgreSQL-Version bereitstellen (SPEAKEASY_PGBIN oder Archiv), "+
+				"2) neue PostgreSQL-Version bereitstellen (SPEAKEASY_PGBIN oder Paketverwaltung), "+
 				"3) %s umbenennen oder entfernen, 4) mit der neuen Version wiederherstellen "+
 				"(speakeasy-backup.sh zurueck SICHERUNGSORDNER)",
 			i.dataDir, got, i.pgMajor, i.dataDir)

@@ -29,7 +29,7 @@ eingebettet.
 **Nicht belegt:** ein Gespräch aus zwei getrennten Netzen, ein öffentliches Zertifikat und der Betrieb auf einem
 fremden Rechner.
 
-**Noch nicht gebaut:** Einrichtungsassistent, HTTPS im Server, Installationsarchiv, Desktop- und Mobil-Client,
+**Noch nicht gebaut:** Einrichtungsassistent, HTTPS im Server, Desktop- und Mobil-Client,
 Fernhilfe-Helfer, Agenten-Zugang, MCP, mehrere Server im Client, Serververzeichnis und Erweiterungsmodule. Der genaue
 Stand je Seite steht im [Handbuch](docs/manual/README.md), die Reihenfolge im [Entwicklungsplan](docs/plan/entwicklungsplan.md).
 

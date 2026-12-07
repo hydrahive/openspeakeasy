@@ -24,6 +24,7 @@ Der Auftraggeber testet die Sprachverbindung aus einem zweiten, getrennten Netz 
 4. **B4** (Proxy-Kopfzeilen nur von vertrauenswürdigen Proxys) ist umgesetzt (Commit 54309ee).
 5. **HTTPS macht `speakeasyd` selbst** (Frage 1, Antwort A, 15:46): mit Domain ein öffentliches Zertifikat über ACME (`acme/autocert` aus den schon eingebundenen Go-Erweiterungsmodulen), im Heimnetz ein selbst erzeugtes. Caddy entfällt als Voraussetzung; ein vorhandener Reverse-Proxy bleibt möglich.
 6. **PostgreSQL kommt im Archiv mit** (Frage 2, Antwort A, 15:46): in der CI aus den Quellen übersetzt, mit möglichst wenigen Abhängigkeiten. Als Rückfall installiert der Installer PostgreSQL über die Paketverwaltung der Verteilung (zuerst Ubuntu/Debian).
+   **Archiv verworfen am 07.12.2026, ersetzt durch deploy/install.sh.**
 
 ## Was geprüft ist (am 2026-12-06 auf dem Entwicklungsrechner und im Testcontainer)
 

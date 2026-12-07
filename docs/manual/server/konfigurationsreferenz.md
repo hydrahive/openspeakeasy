@@ -91,7 +91,7 @@ Wird beim ersten Start angelegt (Rechte 0700). Gehört in die Datensicherung. Ei
 
 **`SPEAKEASY_PGBIN`** – Ordner mit den PostgreSQL-Programmen (initdb, pg_ctl, postgres, psql, createdb) für die eigene Datenbank (ADR 0011).
 
-Nur wirksam, wenn `SPEAKEASY_DATABASE_URL` leer ist. Leer (Standard): Der Server sucht zuerst neben seiner eigenen Programmdatei (Ordner `pgsql/bin`, so bringt das Linux-Archiv PostgreSQL mit), danach `/usr/lib/postgresql/*/bin` (höchste gefundene Version). Setze diese Einstellung nur, wenn PostgreSQL an einem anderen Ort liegt (zum Beispiel über die Paketverwaltung installiert, aber unter einem abweichenden Pfad). Ohne auffindbare Programme startet der Server mit einer Fehlermeldung, was zu installieren oder einzutragen ist.
+Nur wirksam, wenn `SPEAKEASY_DATABASE_URL` leer ist. Leer (Standard): Der Server sucht zuerst neben seiner eigenen Programmdatei (Ordner `pgsql/bin`, für ein mitgeliefertes PostgreSQL), danach `/usr/lib/postgresql/*/bin` (höchste gefundene Version). Setze diese Einstellung nur, wenn PostgreSQL an einem anderen Ort liegt (zum Beispiel über die Paketverwaltung installiert, aber unter einem abweichenden Pfad). Ohne auffindbare Programme startet der Server mit einer Fehlermeldung, was zu installieren oder einzutragen ist.
 
 - Standard: ``
 - Beispiel: `SPEAKEASY_PGBIN=/usr/lib/postgresql/18/bin`

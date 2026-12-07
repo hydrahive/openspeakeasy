@@ -51,7 +51,7 @@ gesetzt, richtet der Server beim ersten Start selbst ein PostgreSQL im Datenverz
   Laufzeitverzeichnis des Benutzers (`$XDG_RUNTIME_DIR/speakeasy-pg-<Kennung>`, je Datenverzeichnis ein eigener Ordner), sonst in `<SPEAKEASY_DATA_DIR>/pg/s`. Der ganze Pfad darf
   höchstens 107 Byte lang sein (Grenze von PostgreSQL); sonst bricht der Start mit einer klaren Meldung ab. Wähle dann
   ein kürzeres Datenverzeichnis.
-- **Programme:** `SPEAKEASY_PGBIN`, sonst `pgsql/bin` neben `speakeasyd` (so bringt es das spätere Archiv mit), sonst
+- **Programme:** `SPEAKEASY_PGBIN`, sonst `pgsql/bin` neben `speakeasyd` (für ein mitgeliefertes PostgreSQL), sonst
   `/usr/lib/postgresql/<höchste Version>/bin`. Fehlen sie, nennt der Start, was zu tun ist.
 - **Start und Ende:** Der Server startet die Datenbank mit sich und beendet sie sauber mit sich. Stürzt die Datenbank
   im Betrieb ab, beendet sich auch `speakeasyd` mit Fehler; systemd (`Restart=on-failure`) startet ihn neu.
@@ -64,8 +64,7 @@ gesetzt, richtet der Server beim ersten Start selbst ein PostgreSQL im Datenverz
 Geprüft auf dem Entwicklungsrechner mit PostgreSQL 18 aus der Verteilung: Erststart, Neustart mit vorhandenen Daten,
 sauberes Ende, harter Abbruch von `speakeasyd` (die Datenbank läuft weiter, der nächste Start übernimmt sie), Absturz der
 Datenbank (speakeasyd beendet sich), falsche Version, fehlende Programme, zu langer Socket-Pfad, `invite` mit und ohne
-laufenden Server, Sicherung und Wiederherstellung. **Nicht geprüft:** ein mitgeliefertes PostgreSQL im Archiv
-(kommt mit ADR 0011, Scheibe 4) und andere Verteilungen.
+laufenden Server, Sicherung und Wiederherstellung. **Nicht geprüft:** andere Verteilungen.
 
 ## Auf einem Linux-Server ohne Docker (geprüft am Testserver)
 
@@ -170,86 +169,6 @@ Dienst neu (die Einheit bleibt, wie sie ist). **Probelauf:** `DRY_RUN=1 deploy/i
 Geprüft: Probelauf (Erstinstallation und Update) und der Einrichtungsmodus mit derselben Umgebung wie in der Einheit.
 **Nicht geprüft:** ein echter Lauf als root auf einem frischen Server.
 
-## Mit dem Linux-Archiv
-
-> **Geparkt (07.12.):** Das Archiv wird vorerst nicht weiterverfolgt; stattdessen gilt das Installationsskript oben.
->
-> **Stand:** Das Archiv ist **noch nicht veröffentlicht**. Die Skripte darunter (`deploy/archiv/`) sind
-> gebaut und **lokal mit dem System-PostgreSQL als Ersatz** geprüft (siehe unten, was genau). Das
-> eigentliche, aus den Quellen übersetzte, übertragbare PostgreSQL entsteht erst in der
-> Build-Umgebung (GitHub Actions) und ist **dort noch nicht geprüft** ([ADR 0011](../../adr/0011-installation.md), Scheibe 4).
-
-Das Linux-Archiv (`openspeakeasy-<version>-linux-amd64.tar.gz`) bringt alles mit, was ein fremder Betreiber
-sonst einzeln besorgen müsste: das Programm (mit eingebettetem Web-Client), ein eigenes PostgreSQL
-(`pgsql/bin`, `pgsql/lib`, `pgsql/share`) und die Installationsskripte.
-
-- **Aufbau des Archivs:** `speakeasyd`, `pgsql/`, `speakeasy-backup.sh`, `install.sh`, `uninstall.sh`,
-  die systemd-Einheiten (`speakeasyd.service`, `speakeasy-backup.service`, `speakeasy-backup.timer`),
-  `LICENSE`, `THIRD_PARTY.md`, `LICENSES/` (inklusive `LICENSES/PostgreSQL.txt`), `LIESMICH.txt` und
-  `SHA256SUMS`. Gebaut wird es reproduzierbar (feste Dateireihenfolge, feste Rechte/Eigentümer,
-  `mtime` aus `SOURCE_DATE_EPOCH`) mit `deploy/archiv/pack.sh <speakeasyd> <pgsql-dir> <ausgabe.tar.gz> <version>`.
-- **Installieren:** Archiv entpacken, darin als root `./install.sh` ausführen. Richtet einen
-  Systembenutzer ein (Standard `speakeasy`), kopiert die Programmdateien nach `/opt/openspeakeasy`
-  (`--prefix`, **gehört root:root** - der Dienstbenutzer darf sein eigenes Programm nicht austauschen
-  können), legt das Datenverzeichnis an (Standard `/var/lib/speakeasy`, `--data`, Rechte `0700`, gehört
-  dem Dienstbenutzer) sowie ein Sicherungsziel (`/var/backups/speakeasy`, ebenfalls `0700`, Dienstbenutzer),
-  schreibt die systemd-Einheiten mit den gewählten Pfaden nach `/etc/systemd/system` und richtet Dienst
-  und tägliche Sicherung ein. Ein zweiter Lauf ist ein **Update**: Programmdateien werden ersetzt; lief
-  `speakeasyd` schon, startet `install.sh` ihn mit `systemctl restart` neu (ein bereits laufender Dienst
-  würde sonst mit der alten Programmdatei weiterlaufen), sonst mit `systemctl enable --now`. Das
-  Datenverzeichnis bleibt in jedem Fall unverändert.
-- **`SPEAKEASY_PGBIN` fest in beiden Einheiten:** `install.sh` trägt `Environment=SPEAKEASY_PGBIN=…` fest
-  sowohl in `speakeasyd.service` als auch in `speakeasy-backup.service` ein (Pfad zu `pgsql/bin` im
-  Archiv, oder bei `--pg-from-system` die gefundene System-Installation) - eindeutig, unabhängig davon,
-  ob `pgmanaged.FindBin` den Pfad auch ohne diese Einstellung fände, und für das Sicherungsskript
-  sichtbar (das dieselbe Variable liest). Es gibt **kein** `/etc/speakeasy` mehr, das `install.sh` anlegt:
-  Die vom Einrichtungsassistenten geschriebene Konfiguration liegt unter `<data>/speakeasy.env`.
-- **Tägliche Sicherung funktioniert ab Installation:** `speakeasy-backup.service` liest die Konfiguration
-  optional aus `<data>/speakeasy.env` (dort legt sie der Einrichtungsassistent ab) und weiterhin optional
-  aus `/etc/speakeasy/speakeasy.env` (wer von Hand konfiguriert), startet nach `speakeasyd.service` (statt
-  nach einem nicht mehr vorhandenen `postgresql.service` - die verwaltete Datenbank lebt im Prozess von
-  `speakeasyd`), und `install.sh` aktiviert `speakeasy-backup.timer` gleich mit (`systemctl enable --now`),
-  damit ein frisch installierter Server von Anfang an gesichert wird.
-- **Einrichtungscode finden:** Ohne vorhandene Konfiguration startet `speakeasyd` im Einrichtungsmodus
-  wie gewohnt. `install.sh` nennt bei einer Neuinstallation am Ende den Befehl, mit dem man ihn im
-  Protokoll findet (`journalctl -u speakeasyd -f`), und erinnert an den SSH-Tunnel auf einem entfernten
-  Server.
-- **Entfernen:** `./uninstall.sh` (aus dem Archiv oder einer Kopie) stoppt den Dienst und entfernt
-  Programmordner und Einheiten. Datenverzeichnis und Sicherungsziel bleiben **erhalten**, außer mit
-  `--purge` (fragt vorher nach, außer mit `--yes`).
-- **Rückfall auf die Paketverwaltung** ([ADR 0011](../../adr/0011-installation.md), Antwort B): Lässt
-  sich das mitgebrachte `pgsql/bin/postgres` auf dem Zielsystem nicht ausführen (fehlende
-  Systembibliothek, andere Architektur), bricht `install.sh` klar ab und erklärt die Abhilfe: PostgreSQL
-  über die Paketverwaltung der Verteilung installieren (`apt install postgresql` oder
-  `dnf install postgresql-server` - **das muss der Betreiber selbst ausführen**, `install.sh` installiert
-  keine Pakete) und danach erneut mit `--pg-from-system` aufrufen. Dann setzt `install.sh`
-  `SPEAKEASY_PGBIN` in beiden Einheiten auf die gefundene System-Installation, statt `pgsql/` aus dem
-  Archiv zu verwenden. Vor einem Hauptversionswechsel gegenüber einer schon vorhandenen Datenbank bricht
-  `install.sh` ebenfalls ab (ein solcher Wechsel ist kein automatischer Vorgang, siehe oben, Abschnitt
-  „Ohne eigene Datenbank“).
-- **Für Tests ohne root:** `install.sh --no-systemd --root <ordner>` (und ebenso bei `uninstall.sh`)
-  siedelt alle Zielpfade unter einem Testordner an und ruft weder `systemctl` noch `useradd` auf.
-
-**Lokal geprüft** (`deploy/archiv/tests/archiv.sh`, automatisiert über `make archiv-test`; System-PostgreSQL 18
-als Ersatz für das noch fehlende, in der CI übersetzte Archiv-PostgreSQL; **ohne root**): Ein Archiv
-bauen, `SHA256SUMS` prüfen, mit `install.sh --no-systemd --root` in einen Testordner einrichten, die
-geschriebenen Einheiten auf `SPEAKEASY_PGBIN`, die Sicherungs-Einstellungen und `ExecStart` prüfen, daraus
-`speakeasyd` mit einer verwalteten Datenbank und einem kurzen Datenverzeichnis unter `/tmp` starten,
-`/healthz` erfolgreich abfragen, das Sicherungsskript einmal `sichern` lassen (erzeugt `datenbank.dump`
-und `daten.tar`), sauber beenden (kein PostgreSQL-Rest). Ein zweiter `install.sh`-Lauf lässt eine
-vorhandene Konfigurationsdatei unverändert (Prüfsumme gleich) und gibt sich als „Aktualisierung“ aus.
-`uninstall.sh` ohne und mit `--purge --yes`. Gegenproben (je mit Quelltext zurückgenommen, Testlauf
-scheitert an der erwarteten Stelle, dann wiederhergestellt): `SPEAKEASY_PGBIN` fehlt in den Einheiten,
-die Sicherungs-Einheit zeigt noch auf die alte `/etc/speakeasy`-Vorlage, der Programmordner würde dem
-Dienstbenutzer gehören, die Update-Erkennung (`systemctl is-active` → `restart`) fehlt; außerdem ein
-nicht ausführbares `pgsql/bin/postgres` (bricht `install.sh` mit einer klaren Meldung ab) und eine nach
-dem Bauen veränderte Archivdatei (`sha256sum -c SHA256SUMS` scheitert, nach Wiederherstellung wieder
-erfolgreich). **Nicht geprüft:** das eigentliche, aus den Quellen übersetzte, übertragbare PostgreSQL (nur
-in der CI möglich), ein echter Lauf von `install.sh`/`uninstall.sh` mit echtem `systemd` und `root` (kein
-`root` in der Prüfumgebung verfügbar - die Neustart-Logik bei einem Update ist nur per Quelltext-Prüfung
-belegt, nicht durch einen echten `systemctl restart`), ein echter Hauptversionswechsel, andere
-Linux-Verteilungen und -Architekturen, ein echter täglicher Lauf der Sicherung über den Timer.
-
 ## Was noch fehlt
 
 | Baustein | Stand |
@@ -260,7 +179,7 @@ Linux-Verteilungen und -Architekturen, ein echter täglicher Lauf der Sicherung 
 | Datensicherung (Datenbank, `identity.json` und Anhänge) | **gebaut und geprüft** (Skript und tägliche systemd-Einheit, siehe [Sicherung und Wiederherstellung](betrieb.md#sicherung-und-wiederherstellung)); ein echter nächtlicher Lauf unter systemd ist nicht geprüft; die Einheit bricht eine hängende Sicherung nach vier Stunden ab, meldet einen Fehlschlag aber nicht von selbst (Benachrichtigung selbst einrichten) |
 | Medienserver für Sprachgespräche | **gebaut** (eigener Code, kein LiveKit, [ADR 0010](../../adr/0010-medienserver.md)); auf einem Rechner geprüft, **nicht aus getrennten Netzen** |
 | Relay für Netze, die nur Port 443 erlauben (TURN) | **nicht gebaut, Entscheidung offen** (der Plan sah es über LiveKit vor) |
-| Fertige Pakete (Binärdateien je Plattform) | **Linux-Archiv mit Installer: Skripte gebaut und lokal mit System-PostgreSQL als Ersatz geprüft** ([ADR 0011](../../adr/0011-installation.md), Scheibe 4, Teil A; siehe oben, „Mit dem Linux-Archiv“); **nicht veröffentlicht**, in der CI übersetztes PostgreSQL noch nicht geprüft |
+| Fertige Pakete (Binärdateien je Plattform) | nicht geplant; Linux: Installationsskript `deploy/install.sh` (siehe oben) |
 | Einrichtungsassistent (Browser, `#/einrichtung`) | **Server-Teil gebaut**: Schnittstelle, Oberfläche, Go-Tests mit Gegenprobe, Playwright-Lauf ohne systemd ([ADR 0011](../../adr/0011-installation.md), Scheibe 2). Die systemd-Unit-Datei wurde an den Assistenten angepasst (Umgebungsvariablen, Kommentar), aber **nicht unter einem echten systemd ausgeführt** (kein `root`/`sudo` in der Prüfumgebung verfügbar) |
 
 Eine Anleitung für etwas, das es nicht gibt, schreiben wir nicht: Diese Seite wächst mit den Bausteinen.
