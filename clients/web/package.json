@@ -12,8 +12,12 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@hpke/core": "1.10.1",
+    "@noble/ciphers": "2.4.0",
+    "@noble/hashes": "2.4.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "ts-mls": "2.0.0"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
@@ -24,6 +28,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "fake-indexeddb": "6.2.9",
     "jsdom": "29.0.0",
     "typescript": "7.0.2",
     "vite": "8.4.1",
