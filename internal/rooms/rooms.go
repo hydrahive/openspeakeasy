@@ -78,6 +78,7 @@ type Room struct {
 	Peer       *Peer  // nur bei einer Direktnachricht: das andere Konto (nur von List und OpenDM gesetzt)
 	Unread     int64  // ungelesene Nachrichten anderer (nur von List gesetzt)
 	Mentions   int64  // davon Erwähnungen des Handelnden (nur von List gesetzt)
+	MLSEnabled bool   // M2 S2 Teil B: verschlüsselte DM (Vertrag Abschnitt 4), nur für DMs ab S2 je true
 	pk         int64
 }
 
@@ -269,6 +270,7 @@ type parsed struct {
 	target     string   // nur bei Bearbeiten und Löschen
 	mentions   []string // Kennungen @name:server der Erwähnten (nur bei Nachrichten)
 	attach     []AttachmentRef
+	mlsEpoch   uint64 // nur bei enc="mls": Epoche aus dem Klartext-Kopf des Ciphertexts (Vertrag Abschnitt 3)
 }
 
 func strictDecode(raw json.RawMessage, v any) error {
@@ -433,7 +435,7 @@ func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility stri
 		if err != nil {
 			return err
 		}
-		_, err = s.appendTx(ctx, tx, &r, a, TypeRoomCreated, canon, meta{})
+		_, err = s.appendTx(ctx, tx, &r, a, TypeRoomCreated, events.EncClear, canon, meta{})
 		return err
 	})
 	if err != nil {
@@ -448,14 +450,14 @@ func (s *Service) roomLookup(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, roomID string, userID int64, forUpdate bool) (Room, bool, error) {
 	var r Room
-	sql := `SELECT id, room_id, name, visibility, kind, (extract(epoch from created_at)*1000)::bigint, last_seq,
+	sql := `SELECT id, room_id, name, visibility, kind, (extract(epoch from created_at)*1000)::bigint, last_seq, mls_enabled,
 	        EXISTS (SELECT 1 FROM room_members m WHERE m.room_pk = rooms.id AND m.user_id = $2)
 	        FROM rooms WHERE room_id = $1`
 	if forUpdate {
 		sql += ` FOR UPDATE`
 	}
 	var member bool
-	err := q.QueryRow(ctx, sql, roomID, userID).Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.Kind, &r.CreatedAt, &r.LastSeq, &member)
+	err := q.QueryRow(ctx, sql, roomID, userID).Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.Kind, &r.CreatedAt, &r.LastSeq, &r.MLSEnabled, &member)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Room{}, false, ErrNotFound
 	}
@@ -484,7 +486,7 @@ func resource(r Room, member bool) rights.Resource {
 // wäre ein Filter in der Datenbank schneller; für eine Community genügt dies und es gibt nur eine Regel.
 func (s *Service) List(ctx context.Context, a Actor) ([]Room, error) {
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT id, room_id, name, visibility, kind, (extract(epoch from created_at)*1000)::bigint, last_seq,
+		SELECT id, room_id, name, visibility, kind, (extract(epoch from created_at)*1000)::bigint, last_seq, mls_enabled,
 		       EXISTS (SELECT 1 FROM room_members m WHERE m.room_pk = rooms.id AND m.user_id = $1),
 		       (SELECT u.username || ':' || u.display_name FROM room_members m JOIN users u ON u.id = m.user_id
 		         WHERE m.room_pk = rooms.id AND rooms.kind = 'dm' AND m.user_id <> $1 LIMIT 1)
@@ -498,7 +500,7 @@ func (s *Service) List(ctx context.Context, a Actor) ([]Room, error) {
 		var r Room
 		var member bool
 		var peer *string
-		if err := rows.Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.Kind, &r.CreatedAt, &r.LastSeq, &member, &peer); err != nil {
+		if err := rows.Scan(&r.pk, &r.RoomID, &r.Name, &r.Visibility, &r.Kind, &r.CreatedAt, &r.LastSeq, &r.MLSEnabled, &member, &peer); err != nil {
 			return nil, err
 		}
 		if rights.Can(a.subject(), rights.RoomRead, resource(r, member)).Allowed {
@@ -596,14 +598,38 @@ type Appended struct {
 // meta sind die Spalten, die neben dem Inhalt abgelegt werden.
 type meta struct{ txn, threadRoot, target string }
 
-// Send schreibt ein Ereignis in einen Raum: eine Nachricht (auch als Antwort in einem Faden), eine
+// Send schreibt ein Ereignis in einen Klartext-Raum (enc="clear"). Wie SendEnc, mit enc fest auf
+// EncClear — für jeden Aufrufer unverändert, der M2 S2 (Verschlüsselung) nicht kennt.
+func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content json.RawMessage, txn string) (Appended, error) {
+	return s.SendEnc(ctx, a, roomID, typ, events.EncClear, content, txn)
+}
+
+// SendEnc schreibt ein Ereignis in einen Raum: eine Nachricht (auch als Antwort in einem Faden), eine
 // Bearbeitung oder eine Löschung. Dieselbe txn_id desselben Kontos im selben Raum erzeugt genau ein
 // Ereignis (T12). Eine txn_id ist Pflicht.
-func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content json.RawMessage, txn string) (Appended, error) {
+//
+// enc ist "clear" oder "mls" (Vertrag M2 S2 Abschnitt 3/4): Ein mls_enabled-Raum nimmt nur enc="mls"
+// an (sonst 400 encryption_required), ein normaler Raum nur enc="clear" (sonst 400
+// encryption_not_enabled) — es gibt pro Raum nie eine Mischung. Bei enc="mls" ist content
+// {"ciphertext":"<base64url>"}; der Server prüft nur Form (lesbare PrivateMessage,
+// content_type=application, group_id=room_id, Epoche im Kopf gleich current_epoch der Gruppe, sonst
+// 409 epoch_conflict), nicht den Inhalt. Erwähnungen werden in mls_enabled-Räumen nicht ausgewertet
+// (Vertrag Abschnitt 3: "keine serverseitig geprüften und gezählten Erwähnungen").
+func (s *Service) SendEnc(ctx context.Context, a Actor, roomID, typ, enc string, content json.RawMessage, txn string) (Appended, error) {
 	if !validTxn(txn) {
 		return Appended{}, ErrInput{"txn_id", "invalid_txn_id", "Die txn_id ist Pflicht: 1 bis 64 Zeichen aus a–z, A–Z, 0–9, _ und -."}
 	}
-	p, err := checkContent(typ, content)
+	if enc != events.EncClear && enc != events.EncMLS {
+		return Appended{}, ErrInput{"enc", "invalid_input", `enc muss "clear" oder "mls" sein.`}
+	}
+	isMessageType := typ == TypeMessage || typ == TypeEdit || typ == TypeDelete
+	var p parsed
+	var err error
+	if enc == events.EncMLS && isMessageType {
+		p, err = checkMLSContent(typ, roomID, content)
+	} else {
+		p, err = checkContent(typ, content)
+	}
 	if err != nil {
 		return Appended{}, err
 	}
@@ -616,6 +642,15 @@ func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content
 		}
 		if d := rights.Can(a.subject(), rights.RoomSend, resource(r, member)); !d.Allowed {
 			return ErrForbidden{d.Reason}
+		}
+		// Pro Raum nur ein gültiger Zustand (Vertrag M2 S2 Abschnitt 4): kein stilles Zurückfallen.
+		if isMessageType {
+			if r.MLSEnabled && enc != events.EncMLS {
+				return ErrEncryptionRequired
+			}
+			if !r.MLSEnabled && enc == events.EncMLS {
+				return ErrNotMLSEnabled
+			}
 		}
 		// Wiederholung? Der Raum ist gesperrt, es kann also kein Zweiter dazwischenkommen. Diese Prüfung steht
 		// VOR allen Prüfungen des Ziels: Eine Wiederholung nach einer Löschung ist weiterhin eine Wiederholung.
@@ -651,7 +686,23 @@ func (s *Service) Send(ctx context.Context, a Actor, roomID, typ string, content
 				return err
 			}
 		}
-		ev, err := s.appendTx(ctx, tx, &r, a, typ, p.canon, meta{txn: txn, threadRoot: p.threadRoot, target: p.target})
+		// Epoche einer mls-Nachricht muss die GÜLTIGE sein (Vertrag Abschnitt 3: "gleich current_epoch,
+		// sonst 409 epoch_conflict"). Erst HIER geprüft (nicht in checkMLSContent), weil current_epoch
+		// erst nach der Raumsperre oben sicher aktuell ist (dieselbe Zeilensperre wie bei AddMLSCommit).
+		if enc == events.EncMLS && isMessageType {
+			var current int64
+			if err := tx.QueryRow(ctx, `SELECT current_epoch FROM mls_groups WHERE room_pk = $1`, r.pk).Scan(&current); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					current = 0 // noch keine Gruppe: Nachrichten vor dem ersten Commit sind nicht möglich, aber der Fehler bleibt epoch_conflict statt eines internen Fehlers
+				} else {
+					return err
+				}
+			}
+			if p.mlsEpoch != uint64(current) {
+				return ErrEpochConflictWith{CurrentEpoch: current}
+			}
+		}
+		ev, err := s.appendTx(ctx, tx, &r, a, typ, enc, p.canon, meta{txn: txn, threadRoot: p.threadRoot, target: p.target})
 		if err != nil {
 			return err
 		}
@@ -743,7 +794,7 @@ func (s *Service) checkTarget(ctx context.Context, tx pgx.Tx, a Actor, r Room, m
 }
 
 // appendTx hängt ein Ereignis an. Die Raumzeile muss in tx gesperrt sein (oder neu angelegt).
-func (s *Service) appendTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, typ string, canon json.RawMessage, m meta) (events.Event, error) {
+func (s *Service) appendTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, typ, enc string, canon json.RawMessage, m meta) (events.Event, error) {
 	var prev string
 	var last int64
 	if err := tx.QueryRow(ctx, `SELECT last_seq, last_event_id FROM rooms WHERE id = $1`, r.pk).Scan(&last, &prev); err != nil {
@@ -755,7 +806,7 @@ func (s *Service) appendTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, typ
 	}
 	ev := events.Event{
 		RoomID: r.RoomID, Seq: last + 1, Sender: s.senderID(a), DeviceID: s.deviceID(a.SessionID), Type: typ,
-		Enc: events.EncClear, TS: ts, PrevHash: prev, ThreadRoot: m.threadRoot, Target: m.target,
+		Enc: enc, TS: ts, PrevHash: prev, ThreadRoot: m.threadRoot, Target: m.target,
 	}
 	if err := ev.SetContent(canon); err != nil {
 		return events.Event{}, err

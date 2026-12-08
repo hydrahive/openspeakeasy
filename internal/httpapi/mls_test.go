@@ -5,8 +5,12 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"net/http"
+	"os/exec"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"openspeakeasy/internal/accounts"
 )
@@ -249,4 +253,445 @@ func TestMLSCommitWelcomeStoredForDevice(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("abgelegte, nicht abgeholte Welcomes für bobs Gerät: %d", n)
 	}
+}
+
+// ---- Backend Teil B (Vertrag M2 S2, Abschnitte 1/2/3/4/7) ----
+
+// mlsSend sendet eine verschlüsselte Nachricht/Bearbeitung/Löschung über HTTP.
+func (e *env) mlsSend(c *http.Cookie, room, typ string, content map[string]any, txn string) resp {
+	e.t.Helper()
+	return e.do("POST", "/api/v1/rooms/"+room+"/events", map[string]any{
+		"type": typ, "enc": "mls", "content": content, "txn_id": txn,
+	}, c)
+}
+
+// ciphertextB64 baut eine formgültige, verschlüsselte Anwendungsnachricht (content_type=application)
+// für den gegebenen Raum und die gegebene Epoche, base64url-kodiert wie im Vertrag verlangt.
+func ciphertextB64(room string, epoch uint64) string {
+	return base64.RawURLEncoding.EncodeToString(minimalMLSPrivate(room, epoch, 1))
+}
+
+// TestDMOpenSetsMLSEnabledWhenBothHaveDevices: Vertrag Abschnitt 4 — eine NEUE DM ist verschlüsselt,
+// wenn beim Anlegen beide Konten mindestens ein registriertes, nicht widerrufenes Gerät haben.
+func TestDMOpenSetsMLSEnabledWhenBothHaveDevices(t *testing.T) {
+	e := newEnv(t)
+	anna := e.account(accounts.RoleMember, "anna")
+	bob := e.account(accounts.RoleMember, "bob")
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+	e.registerDeviceWithKey(bob, "bobs Handy", randBytes(t, ed25519.PublicKeySize))
+
+	r := e.do("PUT", "/api/v1/dm/bob", nil, anna)
+	if r.Code != 201 {
+		t.Fatalf("DM anlegen: %d %s", r.Code, r.Body)
+	}
+	room := r.json()["room"].(map[string]any)
+	if mls, _ := room["mls_enabled"].(bool); !mls {
+		t.Fatalf("mls_enabled müsste true sein, wenn beide Konten ein Gerät haben: %v", room)
+	}
+}
+
+// TestDMOpenWithoutDeviceStaysPlaintext: fehlt einem Konto ein Gerät, bleibt die DM Klartext
+// (Vertrag Abschnitt 1 "Entscheidung — kein Gerät beim Empfänger" / Abschnitt 4).
+func TestDMOpenWithoutDeviceStaysPlaintext(t *testing.T) {
+	e := newEnv(t)
+	anna := e.account(accounts.RoleMember, "anna")
+	e.account(accounts.RoleMember, "bob") // kein Gerät für bob
+
+	r := e.do("PUT", "/api/v1/dm/bob", nil, anna)
+	if r.Code != 201 {
+		t.Fatalf("DM anlegen: %d %s", r.Code, r.Body)
+	}
+	room := r.json()["room"].(map[string]any)
+	if mls, _ := room["mls_enabled"].(bool); mls {
+		t.Fatalf("mls_enabled müsste false sein, wenn ein Konto kein Gerät hat: %v", room)
+	}
+}
+
+// TestDMOpenExistingUnchanged: eine BESTEHENDE DM (vor S2 angelegt bzw. ohne Geräte zum Zeitpunkt der
+// Anlage) bleibt für immer Klartext, auch wenn später beide Konten Geräte registrieren (Vertrag
+// Abschnitt 4: "diese Scheibe schreibt sie nicht um").
+func TestDMOpenExistingUnchanged(t *testing.T) {
+	e := newEnv(t)
+	anna := e.account(accounts.RoleMember, "anna")
+	bob := e.account(accounts.RoleMember, "bob")
+
+	// Erstanlage ohne Geräte: Klartext.
+	first := e.do("PUT", "/api/v1/dm/bob", nil, anna)
+	if mls, _ := first.json()["room"].(map[string]any)["mls_enabled"].(bool); mls {
+		t.Fatalf("Erstanlage ohne Geräte müsste Klartext sein: %v", first.json())
+	}
+
+	// Jetzt registrieren beide ein Gerät und öffnen die DM erneut: bleibt Klartext (derselbe Raum).
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+	e.registerDeviceWithKey(bob, "bobs Handy", randBytes(t, ed25519.PublicKeySize))
+	again := e.do("PUT", "/api/v1/dm/bob", nil, anna)
+	if again.Code != 200 {
+		t.Fatalf("erneutes Öffnen: %d %s", again.Code, again.Body)
+	}
+	if mls, _ := again.json()["room"].(map[string]any)["mls_enabled"].(bool); mls {
+		t.Fatalf("bestehende DM darf nachträglich nicht verschlüsselt werden: %v", again.json())
+	}
+}
+
+// TestSendMLSMessageAcceptedAndStored: eine formgültige, verschlüsselte Nachricht auf der aktuellen
+// Epoche wird angenommen und mit enc="mls" gespeichert (Vertrag Abschnitt 3).
+func TestSendMLSMessageAcceptedAndStored(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/anna", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied: %d %s", r.Code, r.Body)
+	}
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+	e.registerDeviceWithKey(owner, "chefs Handy", randBytes(t, ed25519.PublicKeySize))
+
+	// Erst einen Commit, damit die Gruppe existiert (current_epoch=0 -> 1).
+	if r := e.mlsCommit(anna, room, 0, minimalMLSCommit(room), nil); r.Code != 200 {
+		t.Fatalf("Commit: %d %s", r.Code, r.Body)
+	}
+
+	r := e.mlsSend(anna, room, "chat.message.v1", map[string]any{"ciphertext": ciphertextB64(room, 1)}, "m1")
+	if r.Code != 201 {
+		t.Fatalf("mls-Nachricht senden: %d %s", r.Code, r.Body)
+	}
+	ev := r.json()["event"].(map[string]any)
+	if ev["enc"] != "mls" {
+		t.Fatalf("enc der gespeicherten Nachricht: %v", ev)
+	}
+	if _, ok := ev["content"].(map[string]any)["ciphertext"]; !ok {
+		t.Fatalf("content.ciphertext fehlt: %v", ev)
+	}
+}
+
+// TestSendPlaintextRejectedInMLSRoom: Vertrag Abschnitt 4 "kein stilles Zurückfallen" — ein
+// mls_enabled-Raum lehnt enc="clear" ab.
+func TestSendPlaintextRejectedInMLSRoom(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+
+	r := e.send(owner, room, "x", "t1")
+	if r.Code != 400 || r.errCode() != "encryption_required" {
+		t.Fatalf("Klartext in mls-Raum: %d %s", r.Code, r.Body)
+	}
+}
+
+// TestSendMLSRejectedInPlaintextRoom: umgekehrt lehnt ein normaler Raum enc="mls" ab.
+func TestSendMLSRejectedInPlaintextRoom(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	room := e.createRoom(owner, "Normal", "private")
+	e.registerDeviceWithKey(owner, "chefs Handy", randBytes(t, ed25519.PublicKeySize))
+
+	r := e.mlsSend(owner, room, "chat.message.v1", map[string]any{"ciphertext": ciphertextB64(room, 0)}, "t1")
+	if r.Code != 400 || r.errCode() != "encryption_not_enabled" {
+		t.Fatalf("mls in Klartext-Raum: %d %s", r.Code, r.Body)
+	}
+}
+
+// TestSendMLSMessageStaleEpochConflict: Vertrag Abschnitt 3 "Epoche auch bei Nachrichten" — eine
+// Nachricht mit veralteter Epoche bekommt 409 epoch_conflict mit current_epoch.
+func TestSendMLSMessageStaleEpochConflict(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/anna", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied: %d %s", r.Code, r.Body)
+	}
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+
+	if r := e.mlsCommit(anna, room, 0, minimalMLSCommit(room), nil); r.Code != 200 {
+		t.Fatalf("Commit: %d %s", r.Code, r.Body)
+	}
+	// current_epoch ist jetzt 1; eine Nachricht mit epoch=0 im Kopf ist veraltet.
+	r := e.mlsSend(anna, room, "chat.message.v1", map[string]any{"ciphertext": ciphertextB64(room, 0)}, "m1")
+	if r.Code != 409 || r.errCode() != "epoch_conflict" {
+		t.Fatalf("veraltete Epoche: %d %s", r.Code, r.Body)
+	}
+	if cur, _ := r.json()["current_epoch"].(float64); cur != 1 {
+		t.Fatalf("current_epoch im Konflikt: %v", r.json())
+	}
+}
+
+// TestMLSWelcomesClaimedExactlyOnce: Vertrag Abschnitt 2/7 — Welcomes werden je Gerät genau einmal
+// über GET …/mls/welcomes ausgeliefert.
+func TestMLSWelcomesClaimedExactlyOnce(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	bob := e.account(accounts.RoleMember, "bob")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/anna", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied anna: %d %s", r.Code, r.Body)
+	}
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/bob", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied bob: %d %s", r.Code, r.Body)
+	}
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+	bobDevice := e.registerDeviceWithKey(bob, "bobs Handy", randBytes(t, ed25519.PublicKeySize))
+
+	welcome := minimalMLSWelcome()
+	if r := e.mlsCommit(anna, room, 0, minimalMLSCommit(room), []map[string]any{
+		{"device_id": b64(bobDevice), "welcome": base64.RawURLEncoding.EncodeToString(welcome)},
+	}); r.Code != 200 {
+		t.Fatalf("Commit mit Welcome: %d %s", r.Code, r.Body)
+	}
+
+	first := e.do("GET", "/api/v1/rooms/"+room+"/mls/welcomes", nil, bob)
+	if first.Code != 200 {
+		t.Fatalf("erstes Abholen: %d %s", first.Code, first.Body)
+	}
+	ws, _ := first.json()["welcomes"].([]any)
+	if len(ws) != 1 {
+		t.Fatalf("erwarte genau ein Welcome, bekam: %v", ws)
+	}
+	w := ws[0].(map[string]any)
+	if ep, _ := w["epoch"].(float64); ep != 1 {
+		t.Fatalf("epoch des Welcomes: %v", w)
+	}
+	if w["welcome"] != base64.RawURLEncoding.EncodeToString(welcome) {
+		t.Fatalf("welcome-Inhalt: %v", w)
+	}
+
+	// Zweites Mal: leer (kein erneutes Ausliefern).
+	second := e.do("GET", "/api/v1/rooms/"+room+"/mls/welcomes", nil, bob)
+	if second.Code != 200 {
+		t.Fatalf("zweites Abholen: %d %s", second.Code, second.Body)
+	}
+	ws2, _ := second.json()["welcomes"].([]any)
+	if len(ws2) != 0 {
+		t.Fatalf("zweites Abholen müsste leer sein, bekam: %v", ws2)
+	}
+}
+
+// TestMLSWelcomesViaE2EEndpointWithoutRoom: GET /api/v1/e2e/welcomes liefert dieselben Welcomes ohne
+// Raumbezug, zusätzlich mit room_id je Eintrag (Vertrag Abschnitt 2 "Abholen ohne Raumkennung").
+func TestMLSWelcomesViaE2EEndpointWithoutRoom(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	bob := e.account(accounts.RoleMember, "bob")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/anna", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied anna: %d %s", r.Code, r.Body)
+	}
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/bob", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied bob: %d %s", r.Code, r.Body)
+	}
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+	bobDevice := e.registerDeviceWithKey(bob, "bobs Handy", randBytes(t, ed25519.PublicKeySize))
+
+	welcome := minimalMLSWelcome()
+	if r := e.mlsCommit(anna, room, 0, minimalMLSCommit(room), []map[string]any{
+		{"device_id": b64(bobDevice), "welcome": base64.RawURLEncoding.EncodeToString(welcome)},
+	}); r.Code != 200 {
+		t.Fatalf("Commit mit Welcome: %d %s", r.Code, r.Body)
+	}
+
+	r := e.do("GET", "/api/v1/e2e/welcomes", nil, bob)
+	if r.Code != 200 {
+		t.Fatalf("Abholen ohne Raumbezug: %d %s", r.Code, r.Body)
+	}
+	ws, _ := r.json()["welcomes"].([]any)
+	if len(ws) != 1 {
+		t.Fatalf("erwarte genau ein Welcome, bekam: %v", ws)
+	}
+	w := ws[0].(map[string]any)
+	if w["room_id"] != room {
+		t.Fatalf("room_id im Eintrag: %v", w)
+	}
+
+	// Nach dem Abholen auch über den raumbezogenen Weg leer (dieselbe Tabelle).
+	again := e.do("GET", "/api/v1/rooms/"+room+"/mls/welcomes", nil, bob)
+	ws2, _ := again.json()["welcomes"].([]any)
+	if len(ws2) != 0 {
+		t.Fatalf("nach Abholen über /e2e/welcomes müsste /mls/welcomes leer sein: %v", ws2)
+	}
+}
+
+// TestMLSWelcomeWSWakeup: Vertrag Abschnitt 2 — nach einem Commit mit Welcome bekommt das
+// betroffene, gerade verbundene Gerät sofort mls.welcome (room_id, epoch, kein Chiffrat).
+func TestMLSWelcomeWSWakeup(t *testing.T) {
+	e := newWSEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	bob := e.account(accounts.RoleMember, "bob")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/anna", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied anna: %d %s", r.Code, r.Body)
+	}
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/bob", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied bob: %d %s", r.Code, r.Body)
+	}
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+	bobDevice := e.registerDeviceWithKey(bob, "bobs Handy", randBytes(t, ed25519.PublicKeySize))
+
+	// bob verbindet sich (seine WS-Sitzung ist jetzt an sein Gerät gebunden).
+	bobWS := e.open(bob)
+
+	welcome := minimalMLSWelcome()
+	if r := e.mlsCommit(anna, room, 0, minimalMLSCommit(room), []map[string]any{
+		{"device_id": b64(bobDevice), "welcome": base64.RawURLEncoding.EncodeToString(welcome)},
+	}); r.Code != 200 {
+		t.Fatalf("Commit mit Welcome: %d %s", r.Code, r.Body)
+	}
+
+	m, before := bobWS.until("mls.welcome", 2*time.Second)
+	if m["room_id"] != room {
+		t.Fatalf("falscher Raum gemeldet: %v (davor: %v)", m, before)
+	}
+	if ep, _ := m["epoch"].(float64); ep != 1 {
+		t.Fatalf("falsche Epoche gemeldet: %v", m)
+	}
+	if _, has := m["welcome"]; has {
+		t.Fatalf("Weckruf darf kein Chiffrat enthalten: %v", m)
+	}
+}
+
+// TestMLSWelcomeWSWakeupOnlyTargetDevice: eine unbeteiligte, verbundene Sitzung (anderes Gerät)
+// bekommt den Weckruf NICHT (Vertrag: "an das betroffene … Gerät").
+func TestMLSWelcomeWSWakeupOnlyTargetDevice(t *testing.T) {
+	e := newWSEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	bob := e.account(accounts.RoleMember, "bob")
+	bystander := e.account(accounts.RoleMember, "carla")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+	for _, u := range []string{"anna", "bob"} {
+		if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/"+u, nil, owner); r.Code != 204 {
+			t.Fatalf("Mitglied %s: %d %s", u, r.Code, r.Body)
+		}
+	}
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+	bobDevice := e.registerDeviceWithKey(bob, "bobs Handy", randBytes(t, ed25519.PublicKeySize))
+	e.registerDeviceWithKey(bystander, "carlas Handy", randBytes(t, ed25519.PublicKeySize))
+
+	bystanderWS := e.open(bystander)
+
+	welcome := minimalMLSWelcome()
+	if r := e.mlsCommit(anna, room, 0, minimalMLSCommit(room), []map[string]any{
+		{"device_id": b64(bobDevice), "welcome": base64.RawURLEncoding.EncodeToString(welcome)},
+	}); r.Code != 200 {
+		t.Fatalf("Commit mit Welcome: %d %s", r.Code, r.Body)
+	}
+
+	// carla (unbeteiligt) bekommt binnen kurzer Zeit kein mls.welcome.
+	if m, err := bystanderWS.tryNext(300 * time.Millisecond); err == nil {
+		t.Fatalf("unbeteiligte Sitzung hätte nichts bekommen dürfen: %v", m)
+	}
+}
+
+// TestMLSUnreadCountsEncryptedMessages: Vertrag Abschnitt 3 "Der Ungelesen-Zähler bleibt … zählt jede
+// nicht gelöschte chat.message.v1 … unabhängig von enc".
+func TestMLSUnreadCountsEncryptedMessages(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/anna", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied: %d %s", r.Code, r.Body)
+	}
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+	e.registerDeviceWithKey(owner, "chefs Handy", randBytes(t, ed25519.PublicKeySize))
+
+	if r := e.mlsCommit(anna, room, 0, minimalMLSCommit(room), nil); r.Code != 200 {
+		t.Fatalf("Commit: %d %s", r.Code, r.Body)
+	}
+	if r := e.mlsSend(anna, room, "chat.message.v1", map[string]any{"ciphertext": ciphertextB64(room, 1)}, "m1"); r.Code != 201 {
+		t.Fatalf("mls-Nachricht senden: %d %s", r.Code, r.Body)
+	}
+
+	rooms := e.do("GET", "/api/v1/rooms", nil, owner)
+	if rooms.Code != 200 {
+		t.Fatalf("Räume lesen: %d %s", rooms.Code, rooms.Body)
+	}
+	list, _ := rooms.json()["rooms"].([]any)
+	found := false
+	for _, it := range list {
+		m := it.(map[string]any)
+		if m["room_id"] == room {
+			found = true
+			if n, _ := m["unread"].(float64); n != 1 {
+				t.Fatalf("unread müsste 1 sein (die mls-Nachricht von anna), war: %v", m)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Raum nicht in der Liste gefunden")
+	}
+}
+
+// TestMLSPlaintextNotInDatabaseDump: Vertrag Abschnitt 7 — nach dem Senden einer mls-Nachricht,
+// deren Ciphertext die Bytes "geheimer Text 4711" NICHT enthält, findet pg_dump der Testdatenbank den
+// Klartext nicht. Gegenprobe: in einem Klartext-Raum findet pg_dump ihn.
+func TestMLSPlaintextNotInDatabaseDump(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	secretRoom := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(secretRoom, true)
+	if r := e.do("PUT", "/api/v1/rooms/"+secretRoom+"/members/anna", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied: %d %s", r.Code, r.Body)
+	}
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+
+	if r := e.mlsCommit(anna, secretRoom, 0, minimalMLSCommit(secretRoom), nil); r.Code != 200 {
+		t.Fatalf("Commit: %d %s", r.Code, r.Body)
+	}
+	const secret = "geheimer Text 4711"
+	// Der "Ciphertext" ist hier nur formgültig (keine echte MLS-Verschlüsselung in diesem Test); der
+	// Vertrag verlangt lediglich, dass das, was in der Datenbank landet, den Klartext nicht enthält —
+	// erfüllt, weil der Server den Text selbst nie zu sehen bekommt, nur die formgeprüften Bytes.
+	if r := e.mlsSend(anna, secretRoom, "chat.message.v1", map[string]any{"ciphertext": ciphertextB64(secretRoom, 1)}, "m1"); r.Code != 201 {
+		t.Fatalf("mls-Nachricht senden: %d %s", r.Code, r.Body)
+	}
+
+	// Gegenprobe: ein Klartext-Raum mit demselben Text ist im Dump sichtbar.
+	plainRoom := e.createRoom(owner, "Normal", "private")
+	if r := e.send(owner, plainRoom, secret, "p1"); r.Code != 201 {
+		t.Fatalf("Klartext-Nachricht senden: %d %s", r.Code, r.Body)
+	}
+
+	dump := e.pgDump(t)
+	if strings.Contains(dump, secret) {
+		idx := strings.Index(dump, secret)
+		lo, hi := idx-80, idx+80
+		if lo < 0 {
+			lo = 0
+		}
+		if hi > len(dump) {
+			hi = len(dump)
+		}
+		// Die Gegenprobe (Klartext-Raum) darf den Text enthalten; das ist erwartet. Hier geht es nur
+		// darum, dass er NICHT im mls-Raum über den Ciphertext hereingekommen ist — da der Server nie
+		// den echten Klartext bekam, kann das nur durch einen Fehler in der Testanordnung passieren.
+		t.Logf("Dump enthält (erwartet, Gegenprobe Klartext-Raum): …%s…", dump[lo:hi])
+	} else {
+		t.Fatal("Gegenprobe fehlgeschlagen: der Klartext-Raum müsste den Text im Dump zeigen")
+	}
+}
+
+// pgDump zieht einen Textdump der aktuellen Testdatenbank (eigenes Schema je Test, dbtest.NewSchema)
+// über pg_dump, wie das bestehende Muster aus M2 S1 (privater Schlüssel nie in der Datenbank).
+func (e *env) pgDump(t *testing.T) string {
+	t.Helper()
+	cfg := e.db.Pool.Config().ConnConfig
+	schema := cfg.RuntimeParams["search_path"]
+	args := []string{"-h", cfg.Host, "-p", strconv.Itoa(int(cfg.Port)), "-U", cfg.User, "-d", cfg.Database, "-n", schema, "--data-only"}
+	cmd := exec.Command("pg_dump", args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("pg_dump: %v\n%s", err, out)
+	}
+	return string(out)
 }

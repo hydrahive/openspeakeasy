@@ -49,6 +49,7 @@ type wsIn struct {
 	EventType string          `json:"event_type,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"`
 	TxnID     string          `json:"txn_id,omitempty"`
+	Enc       string          `json:"enc,omitempty"` // M2 S2: "clear" (Vorgabe) oder "mls"
 
 	// Anrufe (call_*, media_*; Scheibe 6, Plan 5.1/N4/N5).
 	Username  string `json:"username,omitempty"`
@@ -89,6 +90,10 @@ type wsOut struct {
 	DeviceID string `json:"device_id,omitempty"`
 	UserID   string `json:"user_id,omitempty"`
 	Version  *int64 `json:"version,omitempty"`
+
+	// MLS-Verschlüsselung (mls.welcome, Fehler epoch_conflict; M2 S2, Teil B).
+	Epoch        *int64 `json:"epoch,omitempty"`
+	CurrentEpoch *int64 `json:"current_epoch,omitempty"`
 }
 
 // unreadJSON ist der Zähler eines Raums in der Nachricht `unread`.
@@ -420,11 +425,19 @@ func (w *wsConn) sessionAlive() bool {
 func (w *wsConn) roomErr(id string, err error) {
 	var fb rooms.ErrForbidden
 	var ie rooms.ErrInput
+	var ec rooms.ErrEpochConflictWith
 	switch {
 	case errors.As(err, &fb):
 		w.fail(id, "forbidden", "Dafür fehlt dir die Berechtigung.")
 	case errors.Is(err, rooms.ErrNotFound):
 		w.fail(id, "not_found", "Diesen Raum gibt es nicht.")
+	case errors.Is(err, rooms.ErrNotMLSEnabled):
+		w.fail(id, "encryption_not_enabled", "Dieser Raum ist nicht für MLS eingerichtet.")
+	case errors.Is(err, rooms.ErrEncryptionRequired):
+		w.fail(id, "encryption_required", "Dieser Raum ist verschlüsselt; enc muss \"mls\" sein.")
+	case errors.As(err, &ec):
+		cur := ec.CurrentEpoch
+		_ = w.write(wsOut{Type: "error", ID: id, Code: "epoch_conflict", Message: "Ein anderer Commit war schneller.", CurrentEpoch: &cur})
 	case errors.As(err, &ie):
 		w.fail(id, ie.Code, ie.Msg)
 	default:
@@ -489,7 +502,11 @@ func (w *wsConn) send(in wsIn) {
 		w.fail(in.ID, "rate_limited", "Zu viele Nachrichten in kurzer Zeit. Bitte warte kurz.")
 		return
 	}
-	ap, err := w.s.rooms.Send(w.ctx, w.actor, in.RoomID, in.EventType, in.Content, in.TxnID)
+	enc := in.Enc
+	if enc == "" {
+		enc = events.EncClear
+	}
+	ap, err := w.s.rooms.SendEnc(w.ctx, w.actor, in.RoomID, in.EventType, enc, in.Content, in.TxnID)
 	if err != nil {
 		w.roomErr(in.ID, err)
 		return

@@ -219,6 +219,8 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		// Verschlüsselte Direktnachrichten (M2 S2, ADR 0016): Mitglied des Raums, Gerät der Sitzung;
 		// den Raumzugriff prüft T3, 409/epoch_conflict und Formfehler prüft mls_test.go im Detail.
 		"POST /api/v1/rooms/{room}/mls/commits": false,
+		"GET /api/v1/rooms/{room}/mls/welcomes": false,
+		"GET /api/v1/e2e/welcomes":              false,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/openspeakeasy/server": true,

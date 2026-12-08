@@ -8,10 +8,12 @@ package rooms
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
 
+	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/events"
 	"openspeakeasy/internal/rights"
 )
@@ -26,11 +28,15 @@ const (
 	MaxMLSWelcomeBytes = 65536
 )
 
-// Fehler für POST /api/v1/rooms/{room_id}/mls/commits (Vertrag M2 S2, Abschnitt 2).
+// Fehler für POST /api/v1/rooms/{room_id}/mls/commits (Vertrag M2 S2, Abschnitt 2) und für
+// SendEnc/Send (Abschnitt 3/4: Durchsetzung von enc passend zu mls_enabled).
 var (
-	// ErrNotMLSEnabled meldet, dass der Raum nicht mls_enabled ist (Teil B setzt das beim Anlegen
-	// einer DM; Teil A braucht es für die eigenen Go-Tests direkt in der Datenbank).
+	// ErrNotMLSEnabled meldet, dass der Raum nicht mls_enabled ist, aber enc="mls" verlangt wurde
+	// (400 encryption_not_enabled) — Commit in einem Klartext-Raum oder eine mls-Nachricht dort.
 	ErrNotMLSEnabled = errors.New("dieser Raum ist nicht für MLS eingerichtet")
+	// ErrEncryptionRequired meldet umgekehrt, dass ein mls_enabled-Raum enc="clear" abgelehnt hat
+	// (400 encryption_required, Vertrag Abschnitt 4: "kein stilles Zurückfallen").
+	ErrEncryptionRequired = errors.New("dieser Raum ist verschlüsselt; enc muss mls sein")
 	// ErrEpochConflict meldet, dass ein anderer Commit diese Epoche schon abgelöst hat.
 	ErrEpochConflict = errors.New("ein anderer Commit war schneller")
 )
@@ -74,11 +80,7 @@ func (s *Service) AddMLSCommit(ctx context.Context, a Actor, roomID string, epoc
 		if d := rights.Can(a.subject(), rights.RoomSend, resource(r, member)); !d.Allowed {
 			return ErrForbidden{d.Reason}
 		}
-		var mlsEnabled bool
-		if err := tx.QueryRow(ctx, `SELECT mls_enabled FROM rooms WHERE id = $1`, r.pk).Scan(&mlsEnabled); err != nil {
-			return err
-		}
-		if !mlsEnabled {
+		if !r.MLSEnabled {
 			return ErrNotMLSEnabled
 		}
 		if string(groupID) != roomID {
@@ -164,4 +166,182 @@ func (s *Service) appendMLSTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, 
 	}
 	r.LastSeq = ev.Seq
 	return ev, nil
+}
+
+// checkMLSContent prüft Typ und Inhalt eines verschlüsselten Ereignisses (enc="mls", Vertrag
+// Abschnitt 3): bei einer Nachricht ist content ausschließlich {"ciphertext":"…"}, bei einer
+// Bearbeitung zusätzlich "target" (bleibt Klartext der Hülle, Vertrag: "target bleibt im Klartext der
+// Hülle" — darum ein eigenes Feld, NICHT im Ciphertext; je ein eigener, strikter Typ pro
+// Ereignistyp, damit ein fremdes Feld wie "target" bei einer Nachricht abgelehnt wird). Der
+// Ciphertext selbst muss als MLSMessage mit wire_format=mls_private_message, content_type=application
+// lesbar sein und zu groupID passen; die Epoche darin prüft der Aufrufer (SendEnc) gegen
+// current_epoch, weil die dafür nötige Raumsperre hier noch nicht gilt. mentions/thread_root/
+// attachments gibt es bei enc="mls" nicht (Vertrag: "keine serverseitig geprüften und gezählten
+// Erwähnungen"; Anhänge und Fäden sind nicht Teil von S2).
+func checkMLSContent(typ, roomID string, raw json.RawMessage) (parsed, error) {
+	var p parsed
+	switch typ {
+	case TypeMessage:
+		var m struct {
+			Ciphertext *string `json:"ciphertext"`
+		}
+		if err := strictDecode(raw, &m); err != nil || m.Ciphertext == nil {
+			return p, ErrInput{"content", "invalid_content", "Eine verschlüsselte Nachricht braucht genau das Feld ciphertext."}
+		}
+		epoch, err := decodeMLSCiphertext(*m.Ciphertext, roomID)
+		if err != nil {
+			return p, err
+		}
+		p.mlsEpoch = epoch
+	case TypeEdit:
+		var m struct {
+			Target     *string `json:"target"`
+			Ciphertext *string `json:"ciphertext"`
+		}
+		if err := strictDecode(raw, &m); err != nil || m.Ciphertext == nil || m.Target == nil {
+			return p, ErrInput{"content", "invalid_content", "Eine verschlüsselte Bearbeitung braucht genau die Felder target und ciphertext."}
+		}
+		if !threadRootRE.MatchString(*m.Target) {
+			return p, ErrInput{"content", "invalid_target", "target muss eine Ereigniskennung sein."}
+		}
+		p.target = *m.Target
+		epoch, err := decodeMLSCiphertext(*m.Ciphertext, roomID)
+		if err != nil {
+			return p, err
+		}
+		p.mlsEpoch = epoch
+	case TypeDelete:
+		// Vertrag Abschnitt 3: "chat.edit.v1 UND chat.delete.v1 bekommen ebenfalls enc=mls und
+		// dasselbe {"ciphertext":"…"}-Feld" — derselbe Aufbau wie bei edit (target im Klartext der
+		// Hülle, ciphertext formgeprüft); der Inhalt wird direkt im Anschluss ohnehin geschwärzt
+		// (Vertrag: "Löschen funktioniert identisch zu heute"), der Ciphertext selbst bleibt also nur
+		// so lange gespeichert wie jeder andere Klartext-Inhalt auch (nämlich gar nicht).
+		var m struct {
+			Target     *string `json:"target"`
+			Ciphertext *string `json:"ciphertext"`
+		}
+		if err := strictDecode(raw, &m); err != nil || m.Ciphertext == nil || m.Target == nil {
+			return p, ErrInput{"content", "invalid_content", "Eine verschlüsselte Löschung braucht genau die Felder target und ciphertext."}
+		}
+		if !threadRootRE.MatchString(*m.Target) {
+			return p, ErrInput{"content", "invalid_target", "target muss eine Ereigniskennung sein."}
+		}
+		p.target = *m.Target
+		epoch, err := decodeMLSCiphertext(*m.Ciphertext, roomID)
+		if err != nil {
+			return p, err
+		}
+		p.mlsEpoch = epoch
+	default:
+		return p, ErrInput{"type", "unknown_type", "Diesen Ereignistyp kann ein Client nicht senden."}
+	}
+	c, err := events.Canonical(raw)
+	if err != nil {
+		return p, ErrInput{"content", "invalid_content", "Der Inhalt enthält Zeichen oder Zahlen, die nicht erlaubt sind."}
+	}
+	p.canon = c
+	return p, nil
+}
+
+// MLSWelcome ist ein abgeholtes Welcome (Antwort von ClaimMLSWelcomes/ClaimMLSWelcomesForDevice,
+// Vertrag Abschnitt 2: "GET …/mls/welcomes … 200 {"welcomes":[{"epoch":4,"welcome":"…"}]}").
+type MLSWelcome struct {
+	RoomID  string // nur bei ClaimMLSWelcomesForDevice gesetzt (Vertrag: "GET /api/v1/e2e/welcomes … plus room_id je Eintrag")
+	Epoch   int64
+	Welcome []byte
+}
+
+// ClaimMLSWelcomes liefert alle noch nicht abgeholten Welcomes des Geräts deviceID in roomID und
+// markiert sie als abgeholt (genau einmal, wie ein KeyPackage-Claim: FOR UPDATE SKIP LOCKED +
+// claimed_at, Vertrag Abschnitt 2 / Muster keypackages_service.go claimOneDevice). Recht: eigenes
+// Gerät (vom Aufrufer schon geprüft, hier nicht erneut), Mitglied des Raums.
+func (s *Service) ClaimMLSWelcomes(ctx context.Context, a Actor, roomID string, deviceID []byte) ([]MLSWelcome, error) {
+	var out []MLSWelcome
+	err := pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
+		r, member, err := s.roomLookup(ctx, tx, roomID, a.UserID, false)
+		if err != nil {
+			return err
+		}
+		if d := rights.Can(a.subject(), rights.RoomRead, resource(r, member)); !d.Allowed {
+			return ErrForbidden{d.Reason}
+		}
+		out, err = claimWelcomesTx(ctx, tx, deviceID, &r.pk)
+		return err
+	})
+	return out, err
+}
+
+// ClaimMLSWelcomesForDevice liefert alle noch nicht abgeholten Welcomes des Geräts deviceID über ALLE
+// Räume (Vertrag Abschnitt 2, "Entscheidung — Abholen ohne Raumkennung": GET /api/v1/e2e/welcomes,
+// Recht nur "eigenes Gerät" — kein Raumbezug nötig, init ruft nur diesen Endpunkt auf). Jeder Eintrag
+// trägt zusätzlich die room_id.
+func (s *Service) ClaimMLSWelcomesForDevice(ctx context.Context, deviceID []byte) ([]MLSWelcome, error) {
+	var out []MLSWelcome
+	err := pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
+		var err error
+		out, err = claimWelcomesTx(ctx, tx, deviceID, nil)
+		return err
+	})
+	return out, err
+}
+
+// claimWelcomesTx holt und markiert die unabgeholten Welcomes eines Geräts (optional auf einen Raum
+// eingeschränkt, roomPK nil = alle Räume). FOR UPDATE SKIP LOCKED wie claimOneDevice (KeyPackages):
+// Ein paralleler zweiter Aufruf desselben Geräts überspringt gerade gesperrte Zeilen statt zu warten,
+// liefert sie also beim nächsten Aufruf — kein Doppel-Ausliefern, kein Blockieren.
+func claimWelcomesTx(ctx context.Context, tx pgx.Tx, deviceID []byte, roomPK *int64) ([]MLSWelcome, error) {
+	sql := `SELECT w.id, w.epoch, w.welcome, r.room_id FROM mls_welcomes w
+		JOIN rooms r ON r.id = w.room_pk
+		WHERE w.device_id = $1 AND w.claimed_at IS NULL`
+	args := []any{deviceID}
+	if roomPK != nil {
+		sql += ` AND w.room_pk = $2`
+		args = append(args, *roomPK)
+	}
+	sql += ` ORDER BY w.id ASC FOR UPDATE OF w SKIP LOCKED`
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	var out []MLSWelcome
+	for rows.Next() {
+		var id int64
+		var w MLSWelcome
+		if err := rows.Scan(&id, &w.Epoch, &w.Welcome, &w.RoomID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if len(ids) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE mls_welcomes SET claimed_at = now() WHERE id = ANY($1)`, ids); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// decodeMLSCiphertext dekodiert und formprüft den Ciphertext einer Nachricht (Vertrag Abschnitt 3):
+// base64url ohne Füllzeichen, lesbar als MLSMessage mit wire_format=mls_private_message,
+// content_type=application, group_id gleich roomID. Liefert die Epoche aus dem Klartext-Kopf (die
+// current_epoch-Prüfung macht der Aufrufer, SendEnc, unter der Raumsperre).
+func decodeMLSCiphertext(b64, roomID string) (epoch uint64, err error) {
+	raw, decErr := base64.RawURLEncoding.DecodeString(b64)
+	if decErr != nil || len(raw) == 0 || len(raw) > MaxMLSCommitBytes {
+		return 0, ErrInput{"content", "invalid_input", "ciphertext lässt sich nicht als base64url lesen oder ist zu groß."}
+	}
+	parsedMsg, perr := e2e.ParseApplicationMessage(raw)
+	if perr != nil {
+		return 0, ErrInput{"content", "invalid_input", "ciphertext lässt sich nicht als MLSMessage mit wire_format mls_private_message und content_type application lesen."}
+	}
+	if string(parsedMsg.GroupID) != roomID {
+		return 0, ErrInput{"content", "invalid_input", "group_id des Ciphertexts passt nicht zu diesem Raum."}
+	}
+	return parsedMsg.Epoch, nil
 }

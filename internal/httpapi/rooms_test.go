@@ -97,6 +97,7 @@ func TestRoomRoutesDenyNonMembersEverywhere(t *testing.T) {
 		"GET /api/v1/rooms/{room}/members":               {"GET", "/api/v1/rooms/{room}/members", nil},
 		"POST /api/v1/rooms/{room}/attachments":          {"POST", "/api/v1/rooms/{room}/attachments?name=a.txt", nil},
 		"POST /api/v1/rooms/{room}/mls/commits":          {"POST", "/api/v1/rooms/{room}/mls/commits", mlsBody},
+		"GET /api/v1/rooms/{room}/mls/welcomes":          {"GET", "/api/v1/rooms/{room}/mls/welcomes", nil},
 	}
 	// Vollständigkeit: jede Route der Tabelle mit {room} muss hier stehen
 	for _, d := range Docs() {
