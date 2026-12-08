@@ -33,6 +33,9 @@ test.describe.serial("Räume und Nachrichten im echten Browser", () => {
     // Neuladen: derselbe Verlauf in derselben Reihenfolge
     await b.reload();
     await expect(log(b).locator("article.msg .body")).toHaveText(["Hallo Ben", "Hallo Rita"]);
+    // Auf die fertige Ansicht warten (Systemzeile „Raum angelegt.“ an seq 1 erscheint nach dem Neuladen
+    // nicht im selben Moment wie die Nachrichten), statt die Positionen einmalig und ggf. zu früh zu lesen.
+    await expect(log(b).locator("[data-seq]")).toHaveCount(3);
     const seqs = await log(b).locator("[data-seq]").evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-seq"))));
     expect(seqs).toEqual([1, 2, 3]);
   });
