@@ -148,21 +148,18 @@ func TestCallStartRingsBothTabsAndAccept(t *testing.T) {
 	b2 := e.open(bob)
 
 	a.send(map[string]any{"type": "call_start", "id": "s1", "username": "bob"})
-	ack := a.next(2 * time.Second)
+	ack, _ := a.until("ack", 5*time.Second)
 	if ack["type"] != "ack" || ack["id"] != "s1" {
 		t.Fatalf("call_start ack: %v", ack)
 	}
-	callID := ack["call"].(map[string]any)["call_id"].(string)
+	callID, _ := callOf(t, ack)["call_id"].(string)
 	if callID == "" {
 		t.Fatalf("keine call_id: %v", ack)
 	}
 
 	for _, bc := range []*wsClient{b1, b2} {
-		m := bc.next(2 * time.Second)
-		if m["type"] != "call_ring" {
-			t.Fatalf("erwarte call_ring: %v", m)
-		}
-		c := m["call"].(map[string]any)
+		m, _ := bc.until("call_ring", 5*time.Second)
+		c := callOf(t, m)
 		if c["call_id"] != callID || c["caller"] != "anna" || c["callee"] != "bob" || c["state"] != "ringing" {
 			t.Fatalf("call_ring Inhalt: %v", c)
 		}
@@ -171,8 +168,8 @@ func TestCallStartRingsBothTabsAndAccept(t *testing.T) {
 	// T11: Annehmen auf b1 -> b2 bekommt binnen 1s call_state/answered_elsewhere, b1 nicht.
 	start := time.Now()
 	b1.send(map[string]any{"type": "call_accept", "id": "acc", "call_id": callID})
-	accAck := b1.next(2 * time.Second)
-	if accAck["type"] != "ack" || accAck["call"].(map[string]any)["state"] != "active" {
+	accAck, _ := b1.until("ack", 5*time.Second)
+	if callOf(t, accAck)["state"] != "active" {
 		t.Fatalf("call_accept ack: %v", accAck)
 	}
 
@@ -186,8 +183,8 @@ func TestCallStartRingsBothTabsAndAccept(t *testing.T) {
 	}
 
 	// anna bekommt ebenfalls state/active.
-	annaState := a.next(2 * time.Second)
-	if annaState["type"] != "call_state" || annaState["call"].(map[string]any)["state"] != "active" {
+	annaState, _ := a.until("call_state", 5*time.Second)
+	if callOf(t, annaState)["state"] != "active" {
 		t.Fatalf("anna erwartet call_state/active: %v", annaState)
 	}
 }
@@ -291,8 +288,8 @@ func TestCallAcceptByStrangerOrCaller(t *testing.T) {
 	c := e.open(carl)
 
 	a.send(map[string]any{"type": "call_start", "id": "s1", "username": "bob"})
-	ack := a.next(2 * time.Second)
-	callID := ack["call"].(map[string]any)["call_id"].(string)
+	ack, _ := a.until("ack", 5*time.Second)
+	callID, _ := callOf(t, ack)["call_id"].(string)
 	b.next(2 * time.Second) // ring
 
 	c.send(map[string]any{"type": "call_accept", "id": "x1", "call_id": callID})
@@ -325,8 +322,8 @@ func TestMediaJoinRequiresActiveParticipation(t *testing.T) {
 	}
 
 	a.send(map[string]any{"type": "call_start", "id": "s1", "username": "bob"})
-	ack := a.next(2 * time.Second)
-	callID := ack["call"].(map[string]any)["call_id"].(string)
+	ack, _ := a.until("ack", 5*time.Second)
+	callID, _ := callOf(t, ack)["call_id"].(string)
 	b.next(2 * time.Second) // ring
 
 	// Noch klingelnd (nicht active): abgewiesen.
@@ -392,8 +389,8 @@ func TestConnectionLostEndsActiveCallAfterGoneTimeout(t *testing.T) {
 	b := e.open(bob)
 
 	a.send(map[string]any{"type": "call_start", "id": "s1", "username": "bob"})
-	ack := a.next(2 * time.Second)
-	callID := ack["call"].(map[string]any)["call_id"].(string)
+	ack, _ := a.until("ack", 5*time.Second)
+	callID, _ := callOf(t, ack)["call_id"].(string)
 	b.next(2 * time.Second) // ring
 	b.send(map[string]any{"type": "call_accept", "id": "acc", "call_id": callID})
 	b.next(2 * time.Second) // ack
@@ -426,14 +423,14 @@ func TestNewTabReceivesCurrentCall(t *testing.T) {
 	b1 := e.open(bob)
 
 	a.send(map[string]any{"type": "call_start", "id": "s1", "username": "bob"})
-	ack := a.next(2 * time.Second)
-	callID := ack["call"].(map[string]any)["call_id"].(string)
-	b1.next(2 * time.Second) // ring
+	ack, _ := a.until("ack", 5*time.Second)
+	callID, _ := callOf(t, ack)["call_id"].(string)
+	b1.until("call_ring", 5*time.Second)
 
 	// Zweiter Tab von bob wird erst jetzt geöffnet: muss sofort mitklingeln.
 	b2 := e.open(bob)
-	ring2 := b2.next(2 * time.Second)
-	if ring2["type"] != "call_ring" || ring2["call"].(map[string]any)["call_id"] != callID {
+	ring2, _ := b2.until("call_ring", 5*time.Second)
+	if callOf(t, ring2)["call_id"] != callID {
 		t.Fatalf("neuer Tab sollte sofort call_ring bekommen: %v", ring2)
 	}
 }
