@@ -81,6 +81,10 @@
         "txn_id": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "enc": {
+          "enum": ["clear", "mls"],
+          "description": "Optional, Vorgabe \"clear\" (M2 S2). \"mls\" nur in einem mls_enabled-Raum, dann ist content={\"ciphertext\":\"<base64url>\"}."
         }
       },
       "required": [

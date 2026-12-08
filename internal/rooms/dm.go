@@ -120,11 +120,21 @@ func (s *Service) OpenDM(ctx context.Context, a Actor, username string) (Room, b
 			return err
 		}
 		rid := rident.String()
-		r = Room{RoomID: rid, Name: DMName, Visibility: rights.VisPrivate, Kind: rights.KindDM}
+		// mls_enabled nur, wenn BEIDE Konten mindestens ein nicht widerrufenes Gerät haben (Vertrag
+		// M2 S2 Abschnitt 4). Kein Import von internal/e2e nötig: die Grenze ist eine einfache
+		// EXISTS-Abfrage gegen e2e_devices, direkt hier (sonst Gefahr eines Package-Zyklus).
+		var mlsEnabled bool
+		if err := tx.QueryRow(ctx, `SELECT
+				EXISTS (SELECT 1 FROM e2e_devices WHERE user_id = $1 AND revoked_at IS NULL)
+				AND EXISTS (SELECT 1 FROM e2e_devices WHERE user_id = $2 AND revoked_at IS NULL)`,
+			a.UserID, peerID).Scan(&mlsEnabled); err != nil {
+			return err
+		}
+		r = Room{RoomID: rid, Name: DMName, Visibility: rights.VisPrivate, Kind: rights.KindDM, MLSEnabled: mlsEnabled}
 		var id int64
-		err = tx.QueryRow(ctx, `INSERT INTO rooms (room_id, name, visibility, kind, dm_key, created_by) VALUES ($1,$2,'private','dm',$3,$4)
+		err = tx.QueryRow(ctx, `INSERT INTO rooms (room_id, name, visibility, kind, dm_key, created_by, mls_enabled) VALUES ($1,$2,'private','dm',$3,$4,$5)
 			ON CONFLICT (dm_key) WHERE dm_key IS NOT NULL DO NOTHING
-			RETURNING id, (extract(epoch from created_at)*1000)::bigint`, rid, DMName, key, a.UserID).Scan(&id, &r.CreatedAt)
+			RETURNING id, (extract(epoch from created_at)*1000)::bigint`, rid, DMName, key, a.UserID, mlsEnabled).Scan(&id, &r.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // gibt es schon; unten lesen
 		}
@@ -141,7 +151,7 @@ func (s *Service) OpenDM(ctx context.Context, a Actor, username string) (Room, b
 		if err != nil {
 			return err
 		}
-		_, err = s.appendTx(ctx, tx, &r, a, TypeRoomCreated, canon, meta{})
+		_, err = s.appendTx(ctx, tx, &r, a, TypeRoomCreated, events.EncClear, canon, meta{})
 		return err
 	})
 	if err != nil {

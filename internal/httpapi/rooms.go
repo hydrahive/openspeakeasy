@@ -26,6 +26,7 @@ type roomJSON struct {
 	Peer         *peerJSON       `json:"peer,omitempty"`
 	Unread       int64           `json:"unread"`
 	Mentions     int64           `json:"mentions"`
+	MLSEnabled   bool            `json:"mls_enabled"`
 	Capabilities map[string]bool `json:"capabilities"`
 }
 
@@ -44,7 +45,7 @@ type peerJSON struct {
 
 func roomView(a rooms.Actor, r rooms.Room) roomJSON {
 	out := roomJSON{RoomID: r.RoomID, Name: r.Name, Visibility: r.Visibility, Kind: r.Kind, CreatedAt: r.CreatedAt, LastSeq: r.LastSeq,
-		Member: r.Member, Unread: r.Unread, Mentions: r.Mentions, Capabilities: rooms.Capabilities(a, r)}
+		Member: r.Member, Unread: r.Unread, Mentions: r.Mentions, MLSEnabled: r.MLSEnabled, Capabilities: rooms.Capabilities(a, r)}
 	if r.Peer != nil {
 		out.Peer = &peerJSON{r.Peer.ID, r.Peer.Username, r.Peer.DisplayName}
 	}
@@ -64,6 +65,8 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 		writeErr(w, http.StatusNotFound, "not_found", "Diesen Raum gibt es nicht.")
 	case errors.Is(err, rooms.ErrNotMLSEnabled):
 		writeErr(w, http.StatusBadRequest, "encryption_not_enabled", "Dieser Raum ist nicht für MLS eingerichtet.")
+	case errors.Is(err, rooms.ErrEncryptionRequired):
+		writeErr(w, http.StatusBadRequest, "encryption_required", "Dieser Raum ist verschlüsselt; enc muss \"mls\" sein.")
 	case errors.As(err, &ec):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": apiError{Code: "epoch_conflict", Message: "Ein anderer Commit war schneller."}, "current_epoch": ec.CurrentEpoch})
 	case errors.Is(err, rooms.ErrNoStore):
@@ -184,12 +187,13 @@ func (s *Server) routesRooms() []Route {
 		},
 		{
 			Method: "POST", Path: "/api/v1/rooms/{room}/events", Auth: "Sitzung, Schreibrecht im Raum", Since: "M1",
-			Summary: "Sendet ein Ereignis (`chat.message.v1` mit `content.body`, optional `content.thread_root` für eine Antwort im Faden und `content.mentions` (Liste von Kennungen `@name:servername`, jede muss im Text als `@name` vorkommen; höchstens 20; die Person muss den Raum lesen dürfen); `chat.edit.v1` mit `content.target` und `content.body`; `chat.delete.v1` mit `content.target`). `txn_id` ist Pflicht: Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt genau ein Ereignis; eine Wiederholung liefert dasselbe Ereignis mit `duplicate: true`. Bearbeiten und Löschen darf nur der Verfasser (403 sonst; auch ein Besitzer darf fremde Nachrichten nicht löschen). Eine Löschung entfernt den Inhalt der Nachricht und ihrer Bearbeitungen wirklich.",
+			Summary: "Sendet ein Ereignis (`chat.message.v1` mit `content.body`, optional `content.thread_root` für eine Antwort im Faden und `content.mentions` (Liste von Kennungen `@name:servername`, jede muss im Text als `@name` vorkommen; höchstens 20; die Person muss den Raum lesen dürfen); `chat.edit.v1` mit `content.target` und `content.body`; `chat.delete.v1` mit `content.target`). `txn_id` ist Pflicht: Dieselbe `txn_id` desselben Kontos im selben Raum erzeugt genau ein Ereignis; eine Wiederholung liefert dasselbe Ereignis mit `duplicate: true`. Bearbeiten und Löschen darf nur der Verfasser (403 sonst; auch ein Besitzer darf fremde Nachrichten nicht löschen). Eine Löschung entfernt den Inhalt der Nachricht und ihrer Bearbeitungen wirklich. `enc` ist optional, Vorgabe `\"clear\"`; in einem `mls_enabled`-Raum (M2 S2) ist `enc=\"mls\"` Pflicht mit `content={\"ciphertext\":\"<base64url>\"}` (bei `chat.edit.v1` zusätzlich `content.target`; `chat.delete.v1` bleibt unverschlüsselt mit `content.target`), sonst `400 encryption_required`; umgekehrt lehnt ein normaler Raum `enc=\"mls\"` mit `400 encryption_not_enabled` ab. Die Epoche im Ciphertext muss die aktuelle der Gruppe sein, sonst `409 epoch_conflict` mit `current_epoch`.",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				var in struct {
 					Type    string          `json:"type"`
 					Content json.RawMessage `json:"content"`
 					TxnID   string          `json:"txn_id"`
+					Enc     string          `json:"enc,omitempty"`
 				}
 				if !decode(w, r, &in) {
 					return
@@ -197,7 +201,11 @@ func (s *Server) routesRooms() []Route {
 				if rateLimitedHTTP(w, s.rates.messages, actorFrom(r).UserID) {
 					return
 				}
-				ap, err := s.rooms.Send(r.Context(), actorFrom(r), r.PathValue("room"), in.Type, in.Content, in.TxnID)
+				enc := in.Enc
+				if enc == "" {
+					enc = events.EncClear
+				}
+				ap, err := s.rooms.SendEnc(r.Context(), actorFrom(r), r.PathValue("room"), in.Type, enc, in.Content, in.TxnID)
 				if err != nil {
 					s.handleRoomErr(w, r, err)
 					return
@@ -249,7 +257,7 @@ func (s *Server) routesRooms() []Route {
 		},
 		{
 			Method: "PUT", Path: "/api/v1/dm/{username}", Auth: "Sitzung", Since: "M1",
-			Summary: "Öffnet die Direktnachricht mit einem anderen Konto und legt sie an, falls es sie noch nicht gibt (201, sonst 200). Für ein Paar gibt es genau einen Raum, gleich wer ihn zuerst öffnet. Es ist ein privater Raum mit zwei Mitgliedern, den auch ein Besitzer nicht lesen kann. Mit dem eigenen Konto: 400 `dm_with_self`; unbekanntes Konto: 404 `user_not_found`.",
+			Summary: "Öffnet die Direktnachricht mit einem anderen Konto und legt sie an, falls es sie noch nicht gibt (201, sonst 200). Für ein Paar gibt es genau einen Raum, gleich wer ihn zuerst öffnet. Es ist ein privater Raum mit zwei Mitgliedern, den auch ein Besitzer nicht lesen kann. Mit dem eigenen Konto: 400 `dm_with_self`; unbekanntes Konto: 404 `user_not_found`. Die Antwort enthält `room.mls_enabled` (M2 S2): bei der Anlage `true`, wenn zu diesem Zeitpunkt beide Konten mindestens ein registriertes, nicht widerrufenes Gerät hatten (sonst `false`, dauerhaft, auch bei späterer Geräteregistrierung — eine bestehende DM wird nicht umgestellt).",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				a := actorFrom(r)
 				room, created, err := s.rooms.OpenDM(r.Context(), a, r.PathValue("username"))

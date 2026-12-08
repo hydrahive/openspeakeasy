@@ -228,7 +228,7 @@ Zwei neue Ereignisse im Echtzeit-Kanal (`ws.server.v1.schema.json`):
 - `e2e.key_packages_low`: an die Sitzung, die an das betroffene Gerät gebunden ist, sobald weniger als 10 normale KeyPackages übrig sind.
 - `e2e.device_list_changed`: an alle offenen Sitzungen des Servers, nachdem ein Konto eine neue Geräteliste geschrieben hat (S1: ohne gezielte Auswahl der Betroffenen).
 
-## Verschlüsselte Direktnachrichten (M2 Scheibe 2, Teil A)
+## Verschlüsselte Direktnachrichten (M2 Scheibe 2)
 
 Vertrag `docs/entwicklung/m2-s2-vertrag.md`. Eine verschlüsselte Direktnachricht ist eine MLS-Gruppe, deren
 Gruppen-ID gleich der `room_id` ist. `POST /api/v1/rooms/{room}/mls/commits` ordnet die Commits je Gruppe über
@@ -237,10 +237,26 @@ entspricht (atomar), sonst `409 epoch_conflict` mit der jetzt gültigen Epoche; 
 Server beim ersten erfolgreichen Commit selbst an. Ein angenommener Commit wird als Ereignis `mls.commit.v1`
 (`enc = "mls"`) in die normale Ereigniskette des Raums eingetragen — er holt sich also wie jede Nachricht über
 die vorhandene `since`-Fortsetzung nach, keine eigene Nachholschnittstelle nötig. Mitgeschickte Welcomes legt
-der Server geräteweise ab (Abholung: Teil B). Geprüft wird **nur Form** (lesbar als `MLSMessage`, Commit als
-`wire_format = mls_private_message` mit `content_type = commit`, Welcome als `wire_format = mls_welcome`,
-`group_id` passend zum Raum), keine MLS-Logik (ADR 0016). Nur Räume mit `mls_enabled = true` nehmen Commits an
-(`rooms.mls_enabled`, in Scheibe 2 nur für Direktnachrichten; das Setzen beim Anlegen macht Teil B).
+der Server geräteweise ab und liefert sie über `GET /api/v1/rooms/{room}/mls/welcomes` (mit Raumbezug) bzw.
+`GET /api/v1/e2e/welcomes` (ohne Raumbezug, für ein Gerät, das offline eingeladen wurde; Antwort zusätzlich mit
+`room_id` je Eintrag) — genau einmal je Welcome, wie ein KeyPackage-Claim. Zusätzlich meldet der Server dem
+betroffenen, gerade verbundenen Gerät sofort das Ereignis `mls.welcome` (`room_id`, `epoch`, kein Chiffrat —
+reiner Weckruf, der Inhalt kommt über die GET-Endpunkte). Geprüft wird **nur Form** (lesbar als `MLSMessage`,
+Commit als `wire_format = mls_private_message` mit `content_type = commit`, Welcome als
+`wire_format = mls_welcome`, `group_id` passend zum Raum), keine MLS-Logik (ADR 0016).
+
+Nur Räume mit `mls_enabled = true` nehmen Commits und verschlüsselte Nachrichten an (`rooms.mls_enabled`, in
+Scheibe 2 nur für Direktnachrichten). `PUT /api/v1/dm/{username}` setzt `mls_enabled = true` beim Anlegen einer
+**neuen** DM, wenn zu diesem Zeitpunkt beide Konten mindestens ein nicht widerrufenes Gerät haben (`e2e_devices`,
+M2 S1); eine **bestehende** DM bleibt unverändert. `chat.message.v1`/`chat.edit.v1`/`chat.delete.v1` bekommen in
+einem `mls_enabled`-Raum `enc = "mls"` mit `content = {"ciphertext":"<base64url>"}` (bei `edit`/`delete`
+zusätzlich `target` im Klartext der Hülle); der Server prüft nur, dass der Ciphertext als `MLSMessage` mit
+`wire_format = mls_private_message` und `content_type = application` lesbar ist, zu `group_id = room_id` passt
+und die Epoche im Kopf gleich der aktuellen `current_epoch` der Gruppe ist (sonst `409 epoch_conflict` mit
+`current_epoch`). Ein `mls_enabled`-Raum lehnt `enc = "clear"` ab (`400 encryption_required`), ein normaler Raum
+lehnt `enc = "mls"` ab (`400 encryption_not_enabled`) — es gibt pro Raum nie eine Mischung. In einem
+verschlüsselten Raum gibt es keine serverseitig geprüften und gezählten Erwähnungen; der Ungelesen-Zähler zählt
+jede nicht gelöschte `chat.message.v1` unabhängig von `enc` weiter (ADR 0006 §4).
 
 ## Anwesenheit
 

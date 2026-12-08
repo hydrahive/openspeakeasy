@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.invalid/speakeasy/content-mls-ciphertext.v1.schema.json",
+  "title": "Inhalt von chat.message.v1/chat.edit.v1/chat.delete.v1 bei enc=\"mls\" (M2 S2): Chiffrat, für den Server undurchsichtig.",
+  "description": "ciphertext sind die TLS-kodierten Bytes der MLSMessage (wire_format mls_private_message, content_type application, RFC 9420), base64url ohne Füllzeichen (RFC 4648 §5). target steht nur bei chat.edit.v1/chat.delete.v1 und bleibt Klartext (Ereigniskennung, keine Inhaltsinformation, Vertrag docs/entwicklung/m2-s2-vertrag.md Abschnitt 3). Der Server prüft nur Form, nicht den Inhalt (ADR 0016).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ciphertext"
+  ],
+  "properties": {
+    "ciphertext": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "target": {
+      "type": "string",
+      "pattern": "^\\$[A-Za-z0-9_-]{43}$"
+    }
+  }
+}

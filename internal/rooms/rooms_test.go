@@ -401,7 +401,7 @@ func TestAbortedAppendLeavesNoGapAndNoTrace(t *testing.T) {
 			t.Fatal(err)
 		}
 		canon, _ := events.Canonical(msg("wird zurückgerollt"))
-		ev, err := f.svc.appendTx(ctx, tx, &room, owner, TypeMessage, canon, meta{txn: fmt.Sprintf("abort%d", i)})
+		ev, err := f.svc.appendTx(ctx, tx, &room, owner, TypeMessage, events.EncClear, canon, meta{txn: fmt.Sprintf("abort%d", i)})
 		if err != nil || ev.Seq != 3 {
 			t.Fatalf("Anhängen im Abbruchfall: seq=%d err=%v", ev.Seq, err)
 		}

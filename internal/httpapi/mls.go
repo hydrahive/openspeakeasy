@@ -82,8 +82,71 @@ func (s *Server) routesMLS() []Route {
 					s.handleRoomErr(w, r, err)
 					return
 				}
+				// Weckruf an jedes Gerät, für das ein Welcome abgelegt wurde (Vertrag Abschnitt 2:
+				// "meldet der Server dem betroffenen, gerade verbundenen Gerät sofort … kein Chiffrat
+				// in der WS-Nachricht — nur ein Weckruf"). Nicht verbundene Geräte holen das Welcome
+				// beim nächsten Verbindungsaufbau über GET …/welcomes ab; ein verlorener Weckruf
+				// kostet also nur Zeit, nie ein Welcome.
+				for _, win := range welcomes {
+					s.sendMLSWelcome(r.Context(), win.DeviceID, r.PathValue("room"), res.NewEpoch)
+				}
 				writeJSON(w, http.StatusOK, map[string]any{"epoch": res.NewEpoch})
 			}),
 		},
+		{
+			Method: "GET", Path: "/api/v1/rooms/{room}/mls/welcomes", Auth: "eigenes Gerät, Mitglied des Raums", Since: "M2",
+			Summary: "Liefert alle noch nicht abgeholten Welcomes des Geräts der Sitzung in diesem Raum und markiert sie als abgeholt (wie ein KeyPackage-Claim, kein erneutes Ausliefern). Antwort `200 {\"welcomes\":[{\"epoch\":4,\"welcome\":\"<base64url>\"}]}` (Vertrag M2 S2 Abschnitt 2).",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				if s.e2eUnavailable(w) {
+					return
+				}
+				dev, err := s.e2e.RequireDeviceForSession(r.Context(), sessionFrom(r).ID)
+				if err != nil {
+					s.e2eHandleErr(w, r, err)
+					return
+				}
+				ws, err := s.rooms.ClaimMLSWelcomes(r.Context(), actorFrom(r), r.PathValue("room"), dev.DeviceID)
+				if err != nil {
+					s.handleRoomErr(w, r, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"welcomes": welcomesJSON(ws)})
+			}),
+		},
+		{
+			Method: "GET", Path: "/api/v1/e2e/welcomes", Auth: "eigenes Gerät", Since: "M2",
+			Summary: "Liefert alle noch nicht abgeholten Welcomes des Geräts der Sitzung über ALLE Räume und markiert sie als abgeholt. Anders als `GET /api/v1/rooms/{room}/mls/welcomes` ohne Raumkennung: Ein Gerät, das offline eingeladen wurde, kennt den Raum noch nicht (Vertrag M2 S2 Abschnitt 2). Antwort `200 {\"welcomes\":[{\"room_id\":\"…\",\"epoch\":4,\"welcome\":\"<base64url>\"}]}`.",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				if s.e2eUnavailable(w) {
+					return
+				}
+				dev, err := s.e2e.RequireDeviceForSession(r.Context(), sessionFrom(r).ID)
+				if err != nil {
+					s.e2eHandleErr(w, r, err)
+					return
+				}
+				ws, err := s.rooms.ClaimMLSWelcomesForDevice(r.Context(), dev.DeviceID)
+				if err != nil {
+					s.handleRoomErr(w, r, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"welcomes": welcomesJSON(ws)})
+			}),
+		},
 	}
+}
+
+// welcomesJSON formt rooms.MLSWelcome in die Antwort von GET …/mls/welcomes bzw. GET
+// /api/v1/e2e/welcomes (Vertrag Abschnitt 2); room_id steht nur in Letzterer drin, roomView trägt sie
+// nur ein, wenn vorhanden (bei GET …/mls/welcomes kennt der Client den Raum schon aus dem Pfad).
+func welcomesJSON(ws []rooms.MLSWelcome) []map[string]any {
+	out := make([]map[string]any, 0, len(ws))
+	for _, w := range ws {
+		m := map[string]any{"epoch": w.Epoch, "welcome": encodeB64(w.Welcome)}
+		if w.RoomID != "" {
+			m["room_id"] = w.RoomID
+		}
+		out = append(out, m)
+	}
+	return out
 }

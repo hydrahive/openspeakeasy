@@ -6,7 +6,10 @@
 // SITZUNG, und für device_list_changed braucht es schlicht ALLE offenen Verbindungen).
 package httpapi
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // e2eConns hält alle offenen WebSocket-Verbindungen, zusätzlich nach Sitzungs-Kennung indiziert.
 type e2eConns struct {
@@ -80,5 +83,20 @@ func (s *Server) sendDeviceListChanged(userID string, version int64) {
 	v := version
 	for _, w := range s.e2eConns.allSnapshot() {
 		_ = w.write(wsOut{Type: "e2e.device_list_changed", UserID: userID, Version: &v})
+	}
+}
+
+// sendMLSWelcome meldet dem betroffenen, gerade verbundenen Gerät sofort ein neues Welcome (M2 S2,
+// Vertrag Abschnitt 2: "kein Chiffrat in der WS-Nachricht — nur ein Weckruf"). Ist das Gerät nicht
+// verbunden, passiert nichts (sessionIDForDevice liefert ok=false) — die Abholung über GET
+// …/mls/welcomes bzw. GET /api/v1/e2e/welcomes bleibt der verlässliche Weg, dieser Weckruf ist nur
+// eine Abkürzung für die sofortige Zustellung.
+func (s *Server) sendMLSWelcome(ctx context.Context, deviceID []byte, roomID string, epoch int64) {
+	sessionID, ok, err := s.e2e.SessionIDForDevice(ctx, deviceID)
+	if err != nil || !ok {
+		return
+	}
+	for _, w := range s.e2eConns.bySessionSnapshot(sessionID) {
+		_ = w.write(wsOut{Type: "mls.welcome", RoomID: roomID, Epoch: &epoch})
 	}
 }
