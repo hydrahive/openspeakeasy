@@ -28,6 +28,13 @@ class E2EUnavailable extends Error {
   }
 }
 
+/** Hinweistext für das offene Schloss. Der Anfang "Nicht Ende-zu-Ende verschlüsselt" bleibt wörtlich (die
+ * Playwright-Tests raeume/konten/zuletzt-ton suchen danach). */
+function clearNoteText(kind: RoomInfo["kind"]): string {
+  const who = kind === "dm" ? "diese Unterhaltung" : "diese Nachrichten";
+  return `Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann ${who} technisch lesen.`;
+}
+
 export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callBusy, e2e }: { roomId: string; user: User; rt: Realtime; conn: ConnState; unread: UnreadApi; online: Online; onCall?: StartCall; callBusy: boolean; e2e: E2E | null }) {
   const [room, setRoom] = useState<RoomInfo | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
@@ -387,8 +394,8 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
           <span
             className="e2e-note"
             role="img"
-            aria-label={room.kind === "dm" ? "Diese Unterhaltung ist nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen." : "Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."}
-            title={room.kind === "dm" ? "Diese Unterhaltung ist nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen." : "Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."}
+            aria-label={clearNoteText(room.kind)}
+            title={clearNoteText(room.kind)}
           >
             <IconLockOpen aria-hidden="true" size={15} />
           </span>
