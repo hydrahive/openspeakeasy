@@ -223,17 +223,11 @@ export interface StartPairingRequest {
   pairing_key: string;
 }
 export interface StartPairingResponse {
+  /** Kennung der Anfrage; N braucht sie zum Abholen des Kontoschlüssels (Endpunkt 2e). */
+  pairing_id: string;
   /** 6 Ziffern, Leerzeichen wie vom Server geliefert (Vertrag Beispiel: "483 921"). */
   code: string;
   expires_at: string;
-  /** ABWEICHUNG vom Vertragstext (siehe Bericht Teil A): Der Vertrag beschreibt für 2b nur `code`/
-   * `expires_at`, aber Endpunkt 2e (`GET /api/v1/e2e/pairing/{pairing_id}`) braucht `pairing_id` im Pfad —
-   * ohne sie hätte N keinen Weg, seine eigene Anfrage abzuholen. Angenommen: der Server liefert sie
-   * zusätzlich bei 2b mit (einzige konsistente Lesart). Fehlt sie (älterer/strikter Server), fällt
-   * `startPairing` (index.ts) auf den normalisierten Code als Ersatzschlüssel zurück — das funktioniert
-   * nur, solange Server und Client das genauso tun; siehe Bericht für die Bitte an den Backend-Teil, dies
-   * im eigenen Vertragsabschnitt zu bestätigen oder zu korrigieren. */
-  pairing_id?: string;
 }
 
 // ---- Endpunkt 2c: Kopplungsanfrage nachschlagen (auf A) ----
