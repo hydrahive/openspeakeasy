@@ -15,15 +15,35 @@ import type { WireEvent } from "./api";
 import { TYPE_MLS_COMMIT } from "./timeline";
 import type { DecryptResult, E2E, MLSCiphertext } from "./e2e";
 // WICHTIG (Bundle-Aufteilung, e2eDevice.ts lädt ./e2e dynamisch nach, Vertrag M2 S1: "ca. 25 KB gzip
-// nicht im Startbundle"): `EpochConflictError` kommt bewusst aus `./e2e/api` statt `./e2e` (index.ts) —
-// Letzteres importiert `ts-mls` direkt; ein WERT-Import von dort würde Vite zwingen, index.ts (und damit
-// ts-mls) ins Startbundle zu ziehen, weil es dann sowohl statisch (hier) als auch dynamisch (e2eDevice.ts)
-// gebraucht würde. `./e2e/api` selbst importiert kein ts-mls (siehe dort), nur `./errors`.
-import { EpochConflictError } from "./e2e/api";
+// nicht im Startbundle"): `EpochConflictError`/`MembershipPendingError` kommen bewusst aus `./e2e/api`,
+// `removedAccountsStillInGroup`/`MemberEvent` aus `./e2e/heal` statt aus `./e2e` (index.ts) — Letzteres
+// importiert `ts-mls` direkt; ein WERT-Import von dort würde Vite zwingen, index.ts (und damit ts-mls)
+// ins Startbundle zu ziehen, weil es dann sowohl statisch (hier) als auch dynamisch (e2eDevice.ts)
+// gebraucht würde. Weder `./e2e/api` noch `./e2e/heal` importieren ts-mls (siehe dort).
+import { EpochConflictError, MembershipPendingError } from "./e2e/api";
+import { removedAccountsStillInGroup, userIdFromUsername, usernameForRemovalSeq, type MemberEvent } from "./e2e/heal";
+
+/** `room.member.v1` (M2 S3 Vertrag Abschnitt 2) hat in timeline.ts keine eigene Konstante — anders als
+ * `mls.commit.v1` steht es nicht in den von timeline.ts verarbeiteten Nachrichtentypen, sondern wird hier
+ * schon vor der Verlaufsansicht herausgefiltert (wie ein Commit, Auftrag Punkt 4: "nicht als Nachricht
+ * anzeigen"). */
+const TYPE_ROOM_MEMBER = "room.member.v1";
+
+/** Eigener Fehlertyp (Vertrag Abschnitt 3, Buddy-Entscheidung "Sendesperre im Client"): `sendEncrypted`
+ * wirft diesen, wenn die Gruppe nach einem Heilversuch WEITERHIN ein laut den gesehenen `room.member.v1`
+ * entferntes Konto enthält — die Nachricht wird dann NICHT verschlüsselt/gesendet. Anders als
+ * `EpochConflictError`/`MembershipPendingError` kein Server-Fehler, deshalb hier definiert statt in
+ * `./e2e/api`. */
+export class MembershipNotHealedError extends Error {
+  constructor(public roomId: string) {
+    super(`Raum ${roomId}: Heilen konnte ein entferntes Konto nicht aus der Gruppe entfernen, kein Senden.`);
+    this.name = "MembershipNotHealedError";
+  }
+}
 
 /** Minimale Teilmenge von `E2E`, die dieses Modul braucht (erleichtert Fake-Objekte in Tests: kein
  * echtes `createE2E`/`ts-mls` nötig, siehe mlsRoom.test.ts). */
-export type MLSRoomE2E = Pick<E2E, "ensureGroup" | "encrypt" | "decrypt" | "processCommit" | "sendWithEpochRetry">;
+export type MLSRoomE2E = Pick<E2E, "ensureGroup" | "encrypt" | "decrypt" | "processCommit" | "sendWithEpochRetry" | "groupMemberUserIds" | "addMembers" | "removeMembers" | "healRoom">;
 
 /** Eine Inbox verarbeitet Ereignisse eines einzelnen Raums streng in der Reihenfolge, in der `push`
  * aufgerufen wird — JEDER Aufruf wartet intern auf den vorigen (eine Promise-Kette), damit z. B. eine
@@ -36,23 +56,44 @@ export interface Inbox {
    * `chat.*` mit `enc="mls"` ist entschlüsselt (`content` ist dann das entschlüsselte JSON, oder bei
    * einem Fehler `{_e2e_failed: true}`, Vertrag Abschnitt 5); alles andere unverändert. */
   push(events: readonly WireEvent[]): Promise<WireEvent[]>;
+  /** Alle über diese Inbox bisher gesehenen `room.member.v1` (Vertrag Abschnitt 3: Grundlage der
+   * Sendesperre im Client in `sendEncrypted`, Auftrag Punkt 3 — `RoomView` reicht dieselbe Liste an
+   * `sendEncrypted` weiter, die auch an `onMember` ging). */
+  memberEvents(): readonly MemberEvent[];
 }
 
 /** Wendet EIN `mls.commit.v1`-Ereignis an. Fehler werden protokolliert, nicht geworfen (Auftrag: "Fehler
  * loggen, nicht werfen") — ein einzelnes kaputtes/schon bekanntes Commit-Ereignis darf nicht die ganze
  * restliche Seite blockieren; `e2e.processCommit` selbst überspringt ohnehin schon angewendete Commits
- * (group.ts: "eigener oder schon bekannter Commit einer vergangenen Epoche: nichts zu tun"). */
-async function applyCommit(e2e: MLSRoomE2E, roomId: string, e: WireEvent): Promise<void> {
+ * (group.ts: "eigener oder schon bekannter Commit einer vergangenen Epoche: nichts zu tun").
+ *
+ * M2 S3 Abschnitt 3 (Mismatch-Prüfung): Trägt der Commit `acks_member_seq`, wird NACH dem Anwenden
+ * geprüft, ob das an dieser `seq` gemeldete Konto (`memberEvents`, bisher über diese Inbox gesehen)
+ * wirklich mit keinem Leaf mehr in der Gruppe ist. Trifft das nicht zu, ruft diese Funktion `onMismatch`
+ * mit dem betroffenen `username` — der Commit bleibt trotzdem angewendet (Vertrag: "eine Warnung, kein
+ * stilles Weiterlaufen", nicht "kein Abbruch der ganzen Verarbeitung"). Ohne ein passendes
+ * `room.member.v1` in `memberEvents` (noch nicht gesehen, z. B. bei einer Seite ohne das zugehörige
+ * Ereignis) lässt sich die Behauptung nicht prüfen — dann KEIN Mismatch (nicht das Gegenteil annehmen). */
+async function applyCommit(e2e: MLSRoomE2E, roomId: string, e: WireEvent, memberEvents: readonly MemberEvent[], onMismatch: (username: string) => void): Promise<void> {
   const commit = e.content.commit;
   if (typeof commit !== "string") {
     console.warn(`mls.commit.v1 (seq ${e.seq}) in ${roomId} ohne lesbares content.commit, übersprungen.`);
     return;
   }
+  const acksMemberSeqRaw = e.content.acks_member_seq;
+  const acksMemberSeq = typeof acksMemberSeqRaw === "number" ? acksMemberSeqRaw : undefined;
   try {
-    await e2e.processCommit(roomId, { seq: e.seq, content: { commit } });
+    await e2e.processCommit(roomId, { seq: e.seq, content: { commit, acks_member_seq: acksMemberSeq } });
   } catch (err) {
     console.warn(`mls.commit.v1 (seq ${e.seq}) in ${roomId} konnte nicht angewendet werden:`, err);
+    return;
   }
+  if (acksMemberSeq === undefined) return;
+  const username = usernameForRemovalSeq(memberEvents, acksMemberSeq);
+  if (!username) return; // das zugehörige room.member.v1 ist (noch) nicht gesehen, nicht prüfbar
+  const userId = userIdFromUsername(roomId, username);
+  const stillIn = await e2e.groupMemberUserIds(roomId);
+  if (stillIn.includes(userId)) onMismatch(username);
 }
 
 /** Entschlüsselt EIN `chat.*`-Ereignis mit `enc="mls"`. `target` (bei edit/delete) steht schon im
@@ -82,18 +123,42 @@ async function decryptEvent(e2e: MLSRoomE2E, roomId: string, e: WireEvent): Prom
   return { ...e, content: parsed as Record<string, unknown> };
 }
 
+/** Optionen von `createInbox` (M2 S3 Auftrag Punkt 4): `onMember` bekommt JEDES `room.member.v1`, bevor
+ * es aus der Rückgabe herausgefiltert wird (für Heilen und Anzeige — die Oberfläche kann z. B. "X wurde
+ * hinzugefügt" zeigen, ohne dass es als Chat-Nachricht erscheint); `onMismatch` bei einer falschen
+ * `acks_member_seq`-Behauptung (Abschnitt 3). Beide optional: mlsRoom.test.ts/ältere Aufrufer brauchen sie
+ * nicht. */
+export interface InboxOptions {
+  onMember?: (ev: MemberEvent) => void;
+  onMismatch?: (username: string) => void;
+}
+
 /** Baut eine Inbox für `roomId`. Keine eigene Zustandshaltung über `e2e`/IndexedDB hinaus — ruft bei
- * jedem `push` genau einmal pro Ereignis `processCommit`/`decrypt` auf, in `seq`-Reihenfolge. */
-export function createInbox(e2e: MLSRoomE2E, roomId: string): Inbox {
+ * jedem `push` genau einmal pro Ereignis `processCommit`/`decrypt` auf, in `seq`-Reihenfolge. Hält
+ * intern NUR die gesehenen `room.member.v1` (für die Mismatch-Prüfung in `applyCommit`, Abschnitt 3) —
+ * das ist Beobachtungszustand dieser einen Inbox-Instanz, keine eigene IndexedDB-Ablage (die hat `heal.ts`/
+ * `members.ts` über die Gruppe selbst). */
+export function createInbox(e2e: MLSRoomE2E, roomId: string, opts: InboxOptions = {}): Inbox {
   let chain: Promise<void> = Promise.resolve();
+  const memberEvents: MemberEvent[] = [];
   return {
     push(events: readonly WireEvent[]): Promise<WireEvent[]> {
       const run = chain.then(async () => {
         const out: WireEvent[] = [];
         for (const e of events) {
           if (e.type === TYPE_MLS_COMMIT) {
-            await applyCommit(e2e, roomId, e);
+            await applyCommit(e2e, roomId, e, memberEvents, (username) => opts.onMismatch?.(username));
             continue;
+          }
+          if (e.type === TYPE_ROOM_MEMBER) {
+            const username = e.content.username;
+            const change = e.content.change;
+            if (typeof username === "string" && (change === "added" || change === "removed")) {
+              const memberEvent: MemberEvent = { seq: e.seq, username, change };
+              memberEvents.push(memberEvent);
+              opts.onMember?.(memberEvent);
+            }
+            continue; // nie als Nachricht in der Rückgabe (Auftrag Punkt 4: "zeigt es nicht als Nachricht")
           }
           if (e.enc === "mls") {
             out.push(await decryptEvent(e2e, roomId, e));
@@ -110,6 +175,9 @@ export function createInbox(e2e: MLSRoomE2E, roomId: string): Inbox {
         () => undefined,
       );
       return run;
+    },
+    memberEvents(): readonly MemberEvent[] {
+      return memberEvents;
     },
   };
 }
@@ -134,25 +202,34 @@ export interface SendEncryptedArgs {
   /** Holt fehlende `mls.commit.v1`-Ereignisse über die normale Ereigniskette und wendet sie an (Sache des
    * Aufrufers, der roomId/die Abo-Position kennt — siehe Vertrag Auftrag Punkt 5 der Krypto-Schicht). */
   catchUp: () => Promise<void>;
+  /** Alle bisher über die Inbox dieses Raums gesehenen `room.member.v1` (Vertrag Abschnitt 3,
+   * `inbox.memberEvents()`) — Grundlage der Sendesperre: Enthält die Gruppe laut diesen Ereignissen ein
+   * entferntes Konto, heilt `sendEncrypted` zuerst (`e2e.healRoom`), bevor es überhaupt verschlüsselt.
+   * Optional (Default `[]`): Räume ohne Mitgliederwechsel (reine DMs, S2) brauchen das nie, die Oberfläche
+   * reicht es erst mit der Verdrahtung in einem FOLGENDEN Auftrag durch (`inbox.memberEvents()`). */
+  memberEvents?: readonly MemberEvent[];
 }
 
-/** Reicht Fehler von `sendWire` durch, übersetzt aber einen `409 epoch_conflict` (am `code`-Feld
- * erkannt — RealtimeError aus realtime.ts hat genau dieses Feld, ohne dass dieses Modul realtime.ts
- * kennen muss) in `EpochConflictError`, die `sendWithEpochRetry` (group.ts) als Signal zum Nachholen
- * erkennt (`instanceof EpochConflictError`, Vertrag Auftrag Punkt 5 der Krypto-Schicht). */
-function asEpochConflict(e: unknown): never {
-  if (typeof e === "object" && e !== null && "code" in e && (e as { code: unknown }).code === "epoch_conflict") {
-    const current = "currentEpoch" in e ? (e as { currentEpoch?: number }).currentEpoch : undefined;
-    throw new EpochConflictError(current ?? 0);
+/** Reicht Fehler von `sendWire` durch, übersetzt aber einen `409 epoch_conflict`/`409 membership_pending`
+ * (am `code`-Feld erkannt — RealtimeError aus realtime.ts hat genau dieses Feld, ohne dass dieses Modul
+ * realtime.ts kennen muss) in `EpochConflictError` bzw. `MembershipPendingError`, die `sendWithEpochRetry`
+ * (group.ts) bzw. `sendEncrypted` selbst (M2 S3 Abschnitt 3) als Signal zum Nachholen/Heilen erkennen. */
+function translateSendError(e: unknown): never {
+  if (typeof e === "object" && e !== null && "code" in e) {
+    const code = (e as { code: unknown }).code;
+    if (code === "epoch_conflict") {
+      const current = "currentEpoch" in e ? (e as { currentEpoch?: number }).currentEpoch : undefined;
+      throw new EpochConflictError(current ?? 0);
+    }
+    if (code === "membership_pending") throw new MembershipPendingError();
   }
   throw e;
 }
 
-/** Verschlüsselt und sendet eine Nachricht/Bearbeitung/Löschung; holt bei `409 epoch_conflict` fehlende
- * Commits nach und sendet danach neu verschlüsselt, mit derselben `txn` (kein Duplikat auf dem Server). */
-export async function sendEncrypted(args: SendEncryptedArgs): Promise<void> {
-  await args.e2e.ensureGroup(args.roomId, args.peerUserId);
-  const plaintextJSON = new TextEncoder().encode(JSON.stringify(args.plaintext));
+/** Ein `sendWithEpochRetry`-Durchlauf (Vertrag Auftrag Punkt 5 der Krypto-Schicht): verschlüsselt, sendet,
+ * übersetzt Serverfehler. `MembershipPendingError` geht hier unverändert nach oben weiter (group.ts'
+ * `sendWithEpochRetry` kennt nur `EpochConflictError` zum Nachholen) — `sendEncrypted` fängt sie außen ab. */
+async function sendOnce(args: SendEncryptedArgs, plaintextJSON: Uint8Array): Promise<void> {
   await args.e2e.sendWithEpochRetry(
     args.roomId,
     plaintextJSON,
@@ -160,9 +237,44 @@ export async function sendEncrypted(args: SendEncryptedArgs): Promise<void> {
       try {
         await args.sendWire({ ciphertext: ciphertext.ciphertext, target: args.target }, args.txn, args.type, "mls");
       } catch (e) {
-        asEpochConflict(e);
+        translateSendError(e);
       }
     },
     args.catchUp,
   );
+}
+
+/**
+ * Verschlüsselt und sendet eine Nachricht/Bearbeitung/Löschung; holt bei `409 epoch_conflict` fehlende
+ * Commits nach und sendet danach neu verschlüsselt, mit derselben `txn` (kein Duplikat auf dem Server).
+ *
+ * M2 S3 Abschnitt 3 (Sendesperre im Client, Buddy-Entscheidung): VOR dem Verschlüsseln wird geprüft, ob
+ * die Gruppe laut `args.memberEvents` ein entferntes Konto enthält. Ist das so, heilt diese Funktion
+ * zuerst (`e2e.healRoom`); bleibt das Konto danach weiterhin drin, wird NICHT verschlüsselt/gesendet,
+ * sondern `MembershipNotHealedError` geworfen — "so schützt die Regel auch dann, wenn der Server die
+ * Sperre fälschlich aufhebt" (Vertrag). Lehnt der Server trotz bestandener Client-Prüfung mit
+ * `409 membership_pending` ab (Sperre auf dem Server noch nicht aufgehoben, obwohl der Client sie lokal
+ * schon für behoben hielt — z. B. ein ZWEITES, noch nicht gesehenes `room.member.v1`), heilt diese
+ * Funktion erneut und sendet GENAU EIN weiteres Mal mit derselben `txn`; ein zweiter
+ * `membership_pending`-Fehler ist dann endgültig.
+ */
+export async function sendEncrypted(args: SendEncryptedArgs): Promise<void> {
+  await args.e2e.ensureGroup(args.roomId, args.peerUserId);
+  const memberEvents = args.memberEvents ?? [];
+
+  const stillRemoved = removedAccountsStillInGroup(args.roomId, memberEvents, await args.e2e.groupMemberUserIds(args.roomId));
+  if (stillRemoved.length > 0) {
+    await args.e2e.healRoom(args.roomId, memberEvents, args.catchUp);
+    const afterHeal = removedAccountsStillInGroup(args.roomId, memberEvents, await args.e2e.groupMemberUserIds(args.roomId));
+    if (afterHeal.length > 0) throw new MembershipNotHealedError(args.roomId);
+  }
+
+  const plaintextJSON = new TextEncoder().encode(JSON.stringify(args.plaintext));
+  try {
+    await sendOnce(args, plaintextJSON);
+  } catch (e) {
+    if (!(e instanceof MembershipPendingError)) throw e;
+    await args.e2e.healRoom(args.roomId, memberEvents, args.catchUp);
+    await sendOnce(args, plaintextJSON); // genau ein weiterer Versuch; ein zweiter membership_pending ist endgültig
+  }
 }
