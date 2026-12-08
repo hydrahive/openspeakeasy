@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"net/http"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -418,6 +419,35 @@ func TestSendMLSMessageStaleEpochConflict(t *testing.T) {
 	}
 }
 
+// TestSendMLSWrongShapeRejected: Ein Commit im Nachrichtenweg, eine fremde group_id und Müll werden
+// abgelehnt; danach geht eine korrekte Nachricht durch (nichts wurde gespeichert oder verschoben).
+func TestSendMLSWrongShapeRejected(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+	if r := e.do("PUT", "/api/v1/rooms/"+room+"/members/anna", nil, owner); r.Code != 204 {
+		t.Fatalf("Mitglied: %d %s", r.Code, r.Body)
+	}
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
+	if r := e.mlsCommit(anna, room, 0, minimalMLSCommit(room), nil); r.Code != 200 {
+		t.Fatalf("Commit: %d %s", r.Code, r.Body)
+	}
+	for name, ct := range map[string]string{
+		"commit statt application": base64.RawURLEncoding.EncodeToString(minimalMLSPrivate(room, 1, 3)),
+		"fremde group_id":          ciphertextB64("!anderer:a.example.org", 1),
+		"kein MLS":                 base64.RawURLEncoding.EncodeToString([]byte("geheimer Text 4711")),
+	} {
+		if r := e.mlsSend(anna, room, "chat.message.v1", map[string]any{"ciphertext": ct}, "x-"+name); r.Code != 400 {
+			t.Errorf("%s: %d %s", name, r.Code, r.Body)
+		}
+	}
+	if r := e.mlsSend(anna, room, "chat.message.v1", map[string]any{"ciphertext": ciphertextB64(room, 1)}, "ok"); r.Code != 201 {
+		t.Fatalf("korrekte Nachricht danach: %d %s", r.Code, r.Body)
+	}
+}
+
 // TestMLSWelcomesClaimedExactlyOnce: Vertrag Abschnitt 2/7 — Welcomes werden je Gerät genau einmal
 // über GET …/mls/welcomes ausgeliefert.
 func TestMLSWelcomesClaimedExactlyOnce(t *testing.T) {
@@ -656,27 +686,18 @@ func TestMLSPlaintextNotInDatabaseDump(t *testing.T) {
 		t.Fatalf("mls-Nachricht senden: %d %s", r.Code, r.Body)
 	}
 
-	// Gegenprobe: ein Klartext-Raum mit demselben Text ist im Dump sichtbar.
+	// Hauptaussage: Nach der mls-Nachricht steht der Text nirgends in der Datenbank.
+	if dump := e.pgDump(t); strings.Contains(dump, secret) {
+		t.Fatal("Klartext steht nach einer mls-Nachricht im Dump")
+	}
+
+	// Gegenprobe: Erst eine Klartext-Nachricht mit demselben Text macht ihn im Dump sichtbar. Ohne
+	// diese Gegenprobe könnte ein kaputter Dump (leer, falsches Schema) die Hauptaussage vortäuschen.
 	plainRoom := e.createRoom(owner, "Normal", "private")
 	if r := e.send(owner, plainRoom, secret, "p1"); r.Code != 201 {
 		t.Fatalf("Klartext-Nachricht senden: %d %s", r.Code, r.Body)
 	}
-
-	dump := e.pgDump(t)
-	if strings.Contains(dump, secret) {
-		idx := strings.Index(dump, secret)
-		lo, hi := idx-80, idx+80
-		if lo < 0 {
-			lo = 0
-		}
-		if hi > len(dump) {
-			hi = len(dump)
-		}
-		// Die Gegenprobe (Klartext-Raum) darf den Text enthalten; das ist erwartet. Hier geht es nur
-		// darum, dass er NICHT im mls-Raum über den Ciphertext hereingekommen ist — da der Server nie
-		// den echten Klartext bekam, kann das nur durch einen Fehler in der Testanordnung passieren.
-		t.Logf("Dump enthält (erwartet, Gegenprobe Klartext-Raum): …%s…", dump[lo:hi])
-	} else {
+	if dump := e.pgDump(t); !strings.Contains(dump, secret) {
 		t.Fatal("Gegenprobe fehlgeschlagen: der Klartext-Raum müsste den Text im Dump zeigen")
 	}
 }
@@ -689,6 +710,8 @@ func (e *env) pgDump(t *testing.T) string {
 	schema := cfg.RuntimeParams["search_path"]
 	args := []string{"-h", cfg.Host, "-p", strconv.Itoa(int(cfg.Port)), "-U", cfg.User, "-d", cfg.Database, "-n", schema, "--data-only"}
 	cmd := exec.Command("pg_dump", args...)
+	// Passwort aus SPEAKEASY_TEST_DATABASE_URL (in der CI gesetzt), lokal per Socket ohne Passwort.
+	cmd.Env = append(os.Environ(), "PGPASSWORD="+cfg.Password)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("pg_dump: %v\n%s", err, out)
