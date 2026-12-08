@@ -1,7 +1,15 @@
 name: check
+# Einmal je Änderung: Pushes auf main (Grundlage für release-nightly/wiki) und Pull Requests.
+# Ein Push auf einen PR-Branch löst NUR den PR-Lauf aus, nicht zusätzlich einen Push-Lauf
+# (vorher lief jeder PR doppelt: doppelte Laufzeit, doppelte rote Meldungen bei Wacklern).
 on:
   push:
+    branches: [main]
   pull_request:
+concurrency:
+  # Ein neuer Push auf denselben PR bricht den alten, überholten Lauf ab.
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -52,3 +60,13 @@ jobs:
       - name: Handbuch-Abdeckung (Codeänderung braucht Handbuchänderung)
         if: github.event_name == 'pull_request'
         run: go run ./tools/docs-check -abdeckung -von origin/${{ github.base_ref }} -bis HEAD
+      # Bei einem roten Browser-Test die Bilder und Fehlerseiten mitnehmen, damit sich Wackler ohne
+      # Nachstellen erklären lassen (vorher gab es nur den Fehlertext im Log).
+      - name: Ergebnisse der Browser-Tests aufheben (nur bei Fehlern)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-ergebnisse
+          path: clients/web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
