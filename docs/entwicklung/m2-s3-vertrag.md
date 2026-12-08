@@ -7,7 +7,9 @@ seit: M2
 
 # Vertrag M2, Scheibe 3: Verschlüsselte private Räume
 
-> **Status: Entwurf** – Vertrag vor dem Bau; noch nichts davon ist implementiert.
+> **Status: Entwurf** – Vertrag vor dem Bau; noch nichts davon ist implementiert. Nach Buddy-Prüfung ergänzt:
+> Quittung nur auf echte Entfernungen und sichtbar im Commit-Ereignis, Sendesperre im Client, Gründung nur mit
+> Gerät.
 
 Grundlage: [ADR 0016](../adr/0016-gruppenverschluesselung-mls.md), [Vertrag M2 Scheibe 1](m2-s1-vertrag.md)
 (Geräte, KeyPackages), [Vertrag M2 Scheibe 2](m2-s2-vertrag.md) (Epochen, Commits, Welcomes, Durchsetzung
@@ -47,7 +49,7 @@ wer Mitglied ist, ist keine vertrauliche Information gegenüber den Mitgliedern 
 {"username": "anna", "change": "removed"}
 ```
 Nur in `mls_enabled`-Räumen; ein normaler privater Raum bekommt dieses Ereignis nicht (unnötig, kein
-MLS-Zustand zu pflegen). Dasselbe Ereignis trägt `PUT /api/v1/rooms/{room}/leave` (Abschnitt 5).
+MLS-Zustand zu pflegen). Dasselbe Ereignis trägt `POST /api/v1/rooms/{room}/leave` (Abschnitt 5).
 
 **Wer committet:** Der Server selbst macht **keinen** MLS-Commit (er hat keinen privaten Schlüssel, wie
 überall in diesem Vertrag). Das Gerät des Besitzers, der die Änderung auslöst, erzeugt direkt danach lokal
@@ -79,24 +81,39 @@ schreibt.
 
 **Quittung:** Ein Commit trägt im Klartext-JSON der Anfrage an `POST …/mls/commits` zusätzlich
 `"acks_member_seq": <seq>`, die `seq` des aufgelösten `room.member.v1`-Ereignisses (nur bei einem
-Remove-Commit gesetzt). Der Server speichert die zuletzt quittierte `seq` in
-`mls_groups.acked_member_seq` und hebt die Sperre auf, sobald sie der `seq` der letzten Entfernung
-entspricht. **Keine kryptografische Prüfung:** Der Server kann nicht prüfen, ob der Commit tatsächlich das
+Remove-Commit gesetzt; entfernt ein Commit mehrere Konten, die höchste). **Entscheidung (Buddy):** Der Server
+nimmt den Wert nur an, wenn an dieser `seq` in diesem Raum wirklich ein `room.member.v1` mit
+`change: "removed"` steht (sonst `400 invalid_input`), und `acked_member_seq` steigt nur
+(`GREATEST`). Er speichert den Wert in `mls_groups.acked_member_seq` und hebt die Sperre auf, sobald er
+**mindestens** die `seq` der letzten Entfernung erreicht.
+
+**Entscheidung (Buddy) – Quittung für alle sichtbar:** `acks_member_seq` steht zusätzlich im gespeicherten
+Ereignisinhalt des Commits (`{"commit":"…","acks_member_seq":n}`), damit jedes Mitglied die Behauptung beim
+Anwenden prüfen kann (nächster Absatz). Ohne das wüssten die Clients nicht, welcher Commit eine Entfernung
+quittieren will. **Keine kryptografische Prüfung:** Der Server kann nicht prüfen, ob der Commit tatsächlich das
 gemeldete `Remove`-Proposal enthält (kein privater Schlüssel) — er vertraut `acks_member_seq` strukturell,
 wie er auch `group_id`/`content_type` nur strukturell prüft (S2 Abschnitt 2). Diese Lücke schließt der
-Client: Ein Gerät, das einen Commit **anwendet**, der ein ihm bekanntes, gemeldetes `Remove` nicht
-enthält, erkennt das lokal (die Mitgliederliste der Gruppe enthält das entfernte Konto noch) und markiert
-den Raum sichtbar als „Mitgliederliste und Verschlüsselung stimmen nicht überein“ — eine Warnung, kein
-stilles Weiterlaufen.
+Client, zweifach:
+- Ein Gerät, das einen Commit mit `acks_member_seq` **anwendet**, prüft danach, dass das an dieser `seq`
+  entfernte Konto mit keinem Gerät mehr in der Gruppe ist. Sonst markiert es den Raum sichtbar als
+  „Mitgliederliste und Verschlüsselung stimmen nicht überein“ — eine Warnung, kein stilles Weiterlaufen.
+- **Entscheidung (Buddy) – Sendesperre im Client:** Unabhängig vom Server verschlüsselt ein Gerät keine
+  Nachricht, solange seine MLS-Gruppe ein Konto enthält, das laut den gesehenen `room.member.v1` nicht mehr
+  Mitglied ist. Es heilt zuerst (Abschnitt 2) und sendet danach. So schützt die Regel auch dann, wenn der
+  Server die Sperre fälschlich aufhebt.
 
-Fehler bei `POST …/mls/commits` (zusätzlich zu S2): `409 membership_pending` (Sperre noch offen, nur
-`chat.*`, nicht Commits selbst — ein Commit darf immer durch, sonst ließe sich die Sperre nie auflösen).
+Fehler: `409 membership_pending` gibt es nur beim **Senden** von `chat.*` (Sperre noch offen). Commits selbst
+dürfen immer durch, sonst ließe sich die Sperre nie auflösen. `POST …/mls/commits` lehnt nur ein ungültiges
+`acks_member_seq` ab (`400 invalid_input`, siehe oben).
 
 ## 4. Erstes Gerät, Gruppengröße, Mitglieder ohne Gerät
 
-**Gruppenanlage:** wie bei einer DM (S2 Abschnitt 1): Das erste Mitglied, das die Gruppe braucht (der
-Ersteller, beim Anlegen mit `e2e: true`), committet Epoche 0 mit sich selbst als einzigem Mitglied; jedes
-spätere Hinzufügen ist ein weiterer `Add`-Commit (Abschnitt 2). Mehrere gleichzeitige erste Commits lösen
+**Gruppenanlage:** wie bei einer DM (S2 Abschnitt 1). **Entscheidung (Buddy):** Der Ersteller legt die Gruppe
+nur **lokal** an (Epoche 0, ohne Commit an den Server); der erste `Add`-Commit baut auf Epoche 0 auf und legt
+dabei die Zeile in `mls_groups` an (wie in S2). `POST /api/v1/rooms` mit `e2e: true` verlangt deshalb eine
+Sitzung mit registriertem Gerät (sonst `403 device_required`), sonst gäbe es niemanden, der die Gruppe
+gründen kann. Hat der Ersteller seinen lokalen Zustand verloren, bevor jemand hinzugefügt wurde, gründet beim
+ersten Hinzufügen ein anderes Mitgliedsgerät neu (Epoche 0 ist noch frei). Mehrere gleichzeitige erste Commits lösen
 sich wie in S2 über `INSERT … ON CONFLICT DO NOTHING` plus Epochenprüfung.
 
 **Entscheidung — Mitglied ohne Gerät:** `PUT /api/v1/rooms/{room}/members/{username}` prüft **nicht**, ob
@@ -134,7 +151,10 @@ durch den Besitzer (Abschnitt 3).
 - `e2e: true` bei `visibility: community` → `400 invalid_input`; bei `private` → `mls_enabled = true`.
 - Hinzufügen/Entfernen schreibt `room.member.v1` mit korrektem `change`, nur in `mls_enabled`-Räumen.
 - Solange die letzte Entfernung unquittiert ist: `chat.*` mit `enc = "mls"` → `409 membership_pending`;
-  ein Commit mit passendem `acks_member_seq` hebt die Sperre auf, danach geht Senden wieder.
+  ein Commit mit passendem `acks_member_seq` hebt die Sperre auf, danach geht Senden wieder. Gegenproben:
+  `acks_member_seq` auf eine `seq` ohne Entfernung → `400`; eine kleinere Quittung senkt `acked_member_seq`
+  nicht; zwei Entfernungen, nur die erste quittiert → weiter gesperrt.
+- `e2e: true` ohne registriertes Gerät → `403 device_required`.
 - `POST …/rooms/{room}/leave`: entfernt aus `room_members`, schreibt `room.member.v1 removed`; bei einer DM
   `400 invalid_input`.
 - 51. Mitglied: `400 too_many_members`.
@@ -145,8 +165,10 @@ durch den Besitzer (Abschnitt 3).
 - Heilen: Ein Client sieht `room.member.v1`, hat die Änderung lokal noch nicht angewendet, erzeugt und
   sendet den fehlenden Commit; ein zweiter Client, der `409 epoch_conflict` bekommt, holt nach und
   unternimmt keinen zweiten Versuch.
-- Warnung: Ein angewendeter Commit, der ein gemeldetes `Remove` nicht enthält, markiert den Raum als
-  nicht übereinstimmend.
+- Warnung: Ein angewendeter Commit mit `acks_member_seq`, der das gemeldete `Remove` nicht enthält, markiert
+  den Raum als nicht übereinstimmend.
+- Sendesperre im Client: Enthält die Gruppe ein laut `room.member.v1` entferntes Konto, wird vor dem
+  Verschlüsseln geheilt; ohne erfolgreiches Heilen wird nicht gesendet.
 
 **Frontend Oberfläche + genau ein Playwright mit drei Browserprofilen A (Besitzer), B, C gegen den echten
 Server:**
@@ -179,9 +201,6 @@ ALTER TABLE mls_groups ADD COLUMN acked_member_seq bigint NOT NULL DEFAULT 0;
 ```
 
 Kein neues Ereignis braucht eine eigene Tabelle: `room.member.v1` liegt wie jedes Ereignis in `events`
-(`type = "room.member.v1"`, `enc = "clear"`); `acks_member_seq` einer Commit-Anfrage ist Teil des
-Klartext-JSON der Anfrage an `POST …/mls/commits`, nicht gespeichert außer als `acked_member_seq` der
-Gruppe selbst (der Commit-Inhalt in `events.content` bleibt wie in S2 nur `{"commit":"…"}` — `acks_member_seq`
-steht **neben** `commit` in der HTTP-Anfrage, nicht im gespeicherten Ereignisinhalt, weil der Server es
-selbst auswertet und nicht an Clients weiterreichen muss, die es aus dem Commit-Verlauf ohnehin lokal
-kennen).
+(`type = "room.member.v1"`, `enc = "clear"`). `acks_member_seq` steht in der Commit-Anfrage **und** im
+gespeicherten Ereignisinhalt `{"commit":"…","acks_member_seq":n}` (Schema `content-mls-commit.v1` um das
+optionale Feld erweitern), damit Clients die Quittung prüfen können (Abschnitt 3).
