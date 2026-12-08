@@ -397,6 +397,29 @@ describe("M2 Scheibe 2: DM-Gruppen (ensureGroup, encrypt/decrypt, 409-Nachholen)
     if (result.ok) expect(new TextDecoder().decode(result.plaintext)).toBe("vor dem Neuladen verschlüsselt");
   });
 
+  it("der Sender kann die eigene Nachricht selbst lesen; ein zweiter Entschlüsselungsversuch (Neuladen bei einer der beiden Seiten) liefert denselben Klartext (Forward Secrecy: processMessage selbst könnte das nicht)", async () => {
+    // Playwright-Abnahmetest (M2 S2 Teil ABSCHLUSS) fand diesen Fall beim echten Server: RFC 9420 löscht
+    // den Generation-Schlüssel sofort nach processMessage, UND der Sender hat für seine eigene Nachricht
+    // ohnehin nie einen Empfängerschlüssel (Sender-Ratchet). Ohne Zwischenspeicher (group.ts,
+    // cachePlaintext/cachedPlaintext) zeigt ein Neuladen bei JEDER Seite nur noch {ok:false}.
+    const { userB, a, b, roomId } = await setUpTwoAccounts();
+    await a.ensureGroup(roomId, userB);
+    await b.joinFromWelcomes();
+    const ciphertext = await a.encrypt(roomId, new TextEncoder().encode("geheimer Text 4711"));
+
+    // Der SENDER selbst liest seine eigene Nachricht (das ist genau der Fall "A lädt nach dem Senden neu").
+    const aReads = await a.decrypt(roomId, ciphertext);
+    expect(aReads.ok).toBe(true);
+    if (aReads.ok) expect(new TextDecoder().decode(aReads.plaintext)).toBe("geheimer Text 4711");
+
+    // Der EMPFÄNGER liest zweimal (das ist der Fall "B lädt nach dem Lesen neu") — beide Male erfolgreich.
+    const bFirst = await b.decrypt(roomId, ciphertext);
+    expect(bFirst.ok).toBe(true);
+    const bSecond = await b.decrypt(roomId, ciphertext);
+    expect(bSecond.ok).toBe(true);
+    if (bSecond.ok) expect(new TextDecoder().decode(bSecond.plaintext)).toBe("geheimer Text 4711");
+  });
+
   it("Gruppenzustand (group:<room_id>) steht in IndexedDB nicht im Klartext (wie der S1-Test für private Schlüssel)", async () => {
     const { userB, a, roomId } = await setUpTwoAccounts();
     await a.ensureGroup(roomId, userB);
