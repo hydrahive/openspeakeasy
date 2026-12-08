@@ -19,14 +19,19 @@ export function Composer(props: {
   files?: readonly Pending[];
   onFiles?: (list: File[]) => void;
   onDropFile?: (lid: string) => void;
+  /** M2 S2 Vertrag Abschnitt 3: "keine serverseitig geprüften und gezählten Erwähnungen" in einem
+   * mls_enabled-Raum — die Autovervollständigung (@-Vorschläge) bleibt dort aus. Vorgabe `true`
+   * (unverändertes Verhalten für Räume und Klartext-DMs). */
+  mentionsEnabled?: boolean;
 }) {
+  const mentionsEnabled = props.mentionsEnabled ?? true;
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const [caret, setCaret] = useState(0);
   const [hits, setHits] = useState<Peer[]>([]);
   const [sel, setSel] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
-  const token: Token | null = activeToken(props.value, caret);
+  const token: Token | null = mentionsEnabled ? activeToken(props.value, caret) : null;
   const query = token?.query ?? null;
   const listId = props.boxId + "-suggest";
 
@@ -164,7 +169,7 @@ export function Composer(props: {
           value={props.value}
           rows={1}
           maxLength={16000}
-          placeholder={props.boxLabel + " schreiben (Enter sendet, Umschalt+Enter macht eine neue Zeile, @ erwähnt jemanden)"}
+          placeholder={props.boxLabel + " schreiben (Enter sendet, Umschalt+Enter macht eine neue Zeile" + (mentionsEnabled ? ", @ erwähnt jemanden)" : ")")}
           role="combobox"
           aria-expanded={open}
           aria-controls={open ? listId : undefined}

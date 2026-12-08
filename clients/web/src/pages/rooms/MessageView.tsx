@@ -4,7 +4,7 @@ import { Rich } from "../../components/Rich";
 import { Attachments } from "../../components/Attachments";
 import { type AttachmentRef } from "../../attachments";
 import { type Message } from "../../timeline";
-import { IconEdit, IconReply, IconTrash } from "../../icons/Icons";
+import { IconEdit, IconReply, IconTrash, IconWarning } from "../../icons/Icons";
 import { shortName, timeOf } from "./shared";
 
 export interface Outgoing {
@@ -122,6 +122,12 @@ export function MessageView(props: {
         </header>
         {msg.deleted ? (
           <p className="body gone">Diese Nachricht wurde gelöscht.</p>
+        ) : msg.decryptFailed ? (
+          // M2 S2 Vertrag Abschnitt 5: Manipulation/falsche Epoche wird sichtbar gemacht, nicht
+          // verworfen — an genau dieser Stelle im Verlauf (gleiche seq), dezent mit Warn-Symbol.
+          <p className="body e2e-failed">
+            <IconWarning aria-hidden="true" size={15} /> Konnte nicht entschlüsselt werden.
+          </p>
         ) : mode === "edit" ? (
           <form
             aria-label="Nachricht bearbeiten"

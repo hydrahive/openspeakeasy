@@ -108,6 +108,7 @@ export function Sidebar({
   onSignOut,
   onCall,
   callBusy,
+  e2eReady,
 }: {
   user: User;
   unread: UnreadApi;
@@ -118,6 +119,9 @@ export function Sidebar({
   onSignOut: () => void;
   onCall?: StartCall;
   callBusy: boolean;
+  /** `true`, wenn die eigene E2E-Sitzung bereit ist (M2 S2): eine neue Direktnachricht wird dann mit
+   * `?e2e=1` angefordert (Vertrag Abschnitt 4). Ohne eigenes Gerät entsteht sie als Klartext. */
+  e2eReady: boolean;
 }) {
   const { rooms } = useRoomsState(unread);
   const roomsOnly = (rooms ?? []).filter((r) => r.kind !== "dm");
@@ -229,7 +233,7 @@ export function Sidebar({
       {dialog === "dm" && (
         <dialog open aria-label="Direktnachricht beginnen">
           <h2>Direktnachricht beginnen</h2>
-          <DirectSearch me={user.username} onCall={onCall} callBusy={callBusy} onDone={() => setDialog(null)} />
+          <DirectSearch me={user.username} onCall={onCall} callBusy={callBusy} onDone={() => setDialog(null)} e2eReady={e2eReady} />
           <div className="row end">
             <Button onClick={() => setDialog(null)}>Schließen</Button>
           </div>
@@ -242,7 +246,7 @@ export function Sidebar({
 /** Sucht ein Konto und öffnet die Direktnachricht mit ihm. Dies ist zugleich die Mitgliederliste des
  * Plans (Abschnitt M1 Nr. 7: „aus DM oder Mitgliederliste“ anrufen). Läuft im Dialog hinter dem „+“ der
  * Kategorie „Direktnachrichten“. */
-function DirectSearch({ me, onCall, callBusy, onDone }: { me: string; onCall?: StartCall; callBusy: boolean; onDone?: () => void }) {
+function DirectSearch({ me, onCall, callBusy, onDone, e2eReady }: { me: string; onCall?: StartCall; callBusy: boolean; onDone?: () => void; e2eReady: boolean }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Peer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -262,7 +266,9 @@ function DirectSearch({ me, onCall, callBusy, onDone }: { me: string; onCall?: S
   async function open(p: Peer) {
     setError(null);
     try {
-      const { room } = await api.openDM(p.username);
+      // M2 S2 Abschnitt 4: nur mit bereiter eigener E2E-Sitzung verschlüsselt anfordern; der Server
+      // entscheidet unabhängig danach, ob auch das andere Konto ein Gerät hat (sonst bleibt es Klartext).
+      const { room } = await api.openDM(p.username, e2eReady);
       onDone?.();
       navigate("/raum/" + encodeURIComponent(room.room_id));
     } catch (e) {

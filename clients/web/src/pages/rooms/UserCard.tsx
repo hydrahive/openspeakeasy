@@ -21,6 +21,7 @@ export function UserCard({
   onSignOut,
   onClose,
   style,
+  e2eReady,
 }: {
   m: Member;
   online: Online;
@@ -34,6 +35,8 @@ export function UserCard({
   onClose: () => void;
   /** Feste Bildschirmposition (top/right in px), neben dem angeklickten Eintrag. */
   style?: CSSProperties;
+  /** `true`, wenn die eigene E2E-Sitzung bereit ist (M2 S2): "Nachricht senden" fordert dann `?e2e=1` an. */
+  e2eReady: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const isSelf = m.username === me;
@@ -59,7 +62,7 @@ export function UserCard({
 
   async function sendMessage() {
     try {
-      const { room } = await api.openDM(m.username);
+      const { room } = await api.openDM(m.username, e2eReady);
       onClose();
       navigate("/raum/" + encodeURIComponent(room.room_id));
     } catch {

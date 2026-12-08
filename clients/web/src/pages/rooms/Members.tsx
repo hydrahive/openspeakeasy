@@ -47,7 +47,7 @@ export function Members({ roomId }: { roomId: string }) {
 /** Rechte Mitgliederliste im Stil der Vorschau: Online zuerst, dann Offline, mit Avatar und Punkt.
  * Nutzt die schon vorhandene Schnittstelle GET /rooms/{room}/members; lädt beim Raumwechsel neu. Ein
  * Klick oder Enter auf einen Eintrag öffnet die Nutzerkarte (Task 8975bbd0). */
-export function MemberPanel({ roomId, online, user, onCall, callBusy, onSignOut }: { roomId: string; online: Online; user: User; onCall?: StartCall; callBusy: boolean; onSignOut: () => void }) {
+export function MemberPanel({ roomId, online, user, onCall, callBusy, onSignOut, e2eReady }: { roomId: string; online: Online; user: User; onCall?: StartCall; callBusy: boolean; onSignOut: () => void; e2eReady: boolean }) {
   const [members, setMembers] = useState<Member[] | null>(null);
   const [open, setOpen] = useState<{ m: Member; top: number; right: number } | null>(null);
   useEffect(() => {
@@ -91,6 +91,7 @@ export function MemberPanel({ roomId, online, user, onCall, callBusy, onSignOut 
           onSignOut={onSignOut}
           onClose={() => setOpen(null)}
           style={{ top: open.top + "px", right: open.right + "px" }}
+          e2eReady={e2eReady}
         />
       )}
     </aside>
@@ -107,6 +108,7 @@ export function MembersColumn({
   onCall,
   callBusy,
   onSignOut,
+  e2eReady,
 }: {
   roomId: string | null;
   unread: UnreadApi;
@@ -115,12 +117,13 @@ export function MembersColumn({
   onCall?: StartCall;
   callBusy: boolean;
   onSignOut: () => void;
+  e2eReady: boolean;
 }) {
   const { rooms } = useRoomsState(unread);
   if (!roomId) return null;
   const room = (rooms ?? []).find((r) => r.room_id === roomId);
   if (!room || room.kind === "dm") return null;
-  return <MemberPanel roomId={roomId} online={online} user={user} onCall={onCall} callBusy={callBusy} onSignOut={onSignOut} />;
+  return <MemberPanel roomId={roomId} online={online} user={user} onCall={onCall} callBusy={callBusy} onSignOut={onSignOut} e2eReady={e2eReady} />;
 }
 
 function MemberRow({ m, online, onOpen }: { m: Member; online: boolean; onOpen: (m: Member, el: HTMLElement) => void }) {

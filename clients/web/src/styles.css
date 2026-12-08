@@ -136,6 +136,9 @@ main.room-main { flex: 1; width: 100%; max-width: none; margin: 0; padding: 0; d
 /* Hinweis "nicht Ende-zu-Ende verschlüsselt" im Raumkopf: Schloss-Symbol mit Tooltip (title) statt
    loser Textzeile unter dem Verlauf. Bleibt für Bildschirmleser über role="img" + aria-label benannt. */
 .e2e-note { display: inline-flex; align-items: center; color: var(--mu); cursor: help; }
+/* M2 S2: Platzhalter "Konnte nicht entschlüsselt werden" (Vertrag Abschnitt 5) — dezent wie .gone,
+   mit Warn-Symbol statt reinem Text, damit Manipulation sichtbar, aber nicht alarmierend wirkt. */
+.body.e2e-failed { display: inline-flex; align-items: center; gap: 5px; color: var(--mu); font-style: italic; }
 
 .room-body { display: flex; gap: 0; align-items: stretch; flex: 1; min-height: 0; }
 .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0; min-height: 0; }

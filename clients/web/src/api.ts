@@ -113,6 +113,9 @@ export interface RoomInfo {
   mentions: number;
   /** Fertige Antworten des Servers (rights.Can); der Client rechnet nie selbst. */
   capabilities: { "room.read": boolean; "room.send": boolean; "room.manage": boolean };
+  /** M2 S2: `true`, wenn dieser Raum eine Ende-zu-Ende verschlüsselte DM ist (dauerhaft, beim Anlegen
+   * festgelegt, siehe `openDM`). Nur bei `kind === "dm"` jemals `true`. */
+  mls_enabled: boolean;
 }
 
 /** Antwort auf das Hochladen: genau diese vier Angaben gehören in `content.attachments` der Nachricht. */
@@ -278,11 +281,18 @@ export const api = {
   /** Die jüngsten Ereignisse (before = 0) oder die davor. Aufsteigend sortiert. */
   eventsBefore: (room: string, before: number, limit = 50) =>
     request<{ events: WireEvent[]; last_seq: number }>("GET", `/api/v1/rooms/${encodeURIComponent(room)}/events?before=${before}&limit=${limit}`),
+  /** Ereignisse NACH Position `after` (aufsteigend). M2 S2: Nachholen fehlender `mls.commit.v1` bei
+   * `409 epoch_conflict` (mlsRoom.ts, `sendEncrypted`/`catchUp`) — gezielter als ein erneutes `subscribe`,
+   * weil es sofort antwortet, statt auf den nächsten Live-Push zu warten. */
+  eventsAfter: (room: string, after: number, limit = 100) =>
+    request<{ events: WireEvent[]; last_seq: number }>("GET", `/api/v1/rooms/${encodeURIComponent(room)}/events?after=${after}&limit=${limit}`),
   /** Sucht Konten (Anfang des Benutzernamens oder Teil des Anzeigenamens). Mit room nur solche, die den Raum lesen dürfen. */
   users: (q: string, room?: string) =>
     request<{ users: Peer[] }>("GET", `/api/v1/users?q=${encodeURIComponent(q)}` + (room ? `&room=${encodeURIComponent(room)}` : "")),
-  /** Öffnet die Direktnachricht mit einem Konto (legt sie beim ersten Mal an). */
-  openDM: (username: string) => request<{ room: RoomInfo }>("PUT", `/api/v1/dm/${encodeURIComponent(username)}`),
+  /** Öffnet die Direktnachricht mit einem Konto (legt sie beim ersten Mal an). `e2e: true` fordert eine
+   * verschlüsselte DM an (`?e2e=1`, Vertrag M2 S2 Abschnitt 4); ohne eigenes Gerät (E2E-Sitzung noch nicht
+   * bereit) wird sie ohne gestellt, der Server entscheidet dann unabhängig anhand der Geräte beider Konten. */
+  openDM: (username: string, e2e?: boolean) => request<{ room: RoomInfo }>("PUT", `/api/v1/dm/${encodeURIComponent(username)}` + (e2e ? "?e2e=1" : "")),
   /** Setzt die Lesemarke; sie steigt nur. */
   markRead: (room: string, seq: number) => request<{ seq: number }>("PUT", `/api/v1/rooms/${encodeURIComponent(room)}/read`, { seq }),
   /** Kurzlebiger Link (Pfad) zum Anzeigen oder Laden eines Anhangs; gilt fünf Minuten. */
