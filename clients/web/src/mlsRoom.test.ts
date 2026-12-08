@@ -81,7 +81,7 @@ function fakeE2E(opts?: {
         for (const u of userIds) groupMembers.delete(u);
         return { removed: userIds };
       }),
-      healRoom: vi.fn(async (roomId: string, memberEvents: readonly MemberEvent[]) => {
+      healRoom: vi.fn(async (roomId: string, memberEvents: readonly MemberEvent[]): Promise<{ added: string[]; removed: string[]; skipped: string[] }> => {
         calls.healRoom++;
         // Minimaler Nachbau des echten healRoom (heal.ts): entfernt aus groupMembers, was laut der
         // LETZTEN gesehenen Änderung je Konto entfernt gehört (reicht für diese Tests, kein echtes
@@ -98,6 +98,11 @@ function fakeE2E(opts?: {
         }
         return { added: [], removed: [], skipped: [] };
       }),
+      // M2 S6 Teil B: Diese Tests prüfen keine Geräte-Widerrufe (eigener Testbereich in heal.test.ts/
+      // mlsRoom.test.ts-Erweiterung unten) — leere Geräteliste heißt "keine Blätter, also nie widerrufen"
+      // (revokedDevicesIn/revokedDevicesStillInGroup liefern dann immer []).
+      groupMemberDevices: vi.fn(async (): Promise<{ userId: string; deviceId: string }[]> => []),
+      fetchDeviceList: vi.fn(async (): Promise<{ devices: { deviceId: string }[] }> => ({ devices: [] })),
     },
   };
 }
@@ -356,6 +361,40 @@ describe("sendEncrypted", () => {
       catchUp: vi.fn(),
       memberEvents,
     });
+
+    expect(e2e.healRoom).toHaveBeenCalledTimes(1);
+    expect(sendWire).toHaveBeenCalledTimes(1);
+  });
+
+  it("M2 S6 Abschnitt 5: ein widerrufenes Gerät in der Gruppe verhindert das Senden, bis healRoom es wirklich entfernt", async () => {
+    const { e2e } = fakeE2E();
+    // @carl:srv hat laut Blatt noch "d-alt" in der Gruppe, seine geprüfte Liste kennt dieses Gerät aber
+    // nicht mehr (Widerruf) — healRoom im Fake entfernt es NICHT wirklich beim ersten Aufruf.
+    e2e.groupMemberDevices = vi.fn(async () => [{ userId: "@carl:srv", deviceId: "d-alt" }]);
+    e2e.fetchDeviceList = vi.fn(async () => ({ devices: [] })); // d-alt steht nicht (mehr) in der Liste
+    e2e.healRoom = vi.fn(async () => ({ added: [], removed: [], skipped: [] })); // heilt NICHT wirklich
+    const sendWire = vi.fn(async () => undefined);
+
+    await expect(
+      sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@b:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev1", sendWire, catchUp: vi.fn(), memberEvents: [] }),
+    ).rejects.toThrow(MembershipNotHealedError);
+
+    expect(sendWire).not.toHaveBeenCalled();
+    expect(e2e.healRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it("M2 S6 Abschnitt 5: löst sich die Geräte-Sendesperre durch erfolgreiches Heilen, wird normal gesendet", async () => {
+    const { e2e } = fakeE2E();
+    let revoked = true;
+    e2e.groupMemberDevices = vi.fn(async () => (revoked ? [{ userId: "@carl:srv", deviceId: "d-alt" }] : []));
+    e2e.fetchDeviceList = vi.fn(async () => ({ devices: [] }));
+    e2e.healRoom = vi.fn(async (): Promise<{ added: string[]; removed: string[]; skipped: string[] }> => {
+      revoked = false; // heilt wirklich: das widerrufene Blatt verschwindet
+      return { added: [], removed: ["@carl:srv/d-alt"], skipped: [] };
+    });
+    const sendWire = vi.fn(async () => undefined);
+
+    await sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@b:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev2", sendWire, catchUp: vi.fn(), memberEvents: [] });
 
     expect(e2e.healRoom).toHaveBeenCalledTimes(1);
     expect(sendWire).toHaveBeenCalledTimes(1);

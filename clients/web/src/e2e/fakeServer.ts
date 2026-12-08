@@ -33,11 +33,23 @@ interface FakeRoom {
   txns: Map<string, { seq: number; type: string; content: unknown; enc: string }>;
 }
 
+/** M2 S6 Teil B: eine laufende Kopplungsanfrage (wie index.test.ts' eigener Fake, hier nur das Nötige für
+ * members.test.ts/heal.test.ts — ein zweites/drittes Gerät desselben Kontos koppeln bzw. widerrufen). */
+interface FakePairing {
+  userId: string;
+  deviceId: string;
+  pairingKey: string;
+  code: string;
+  sealed: string | null;
+  status: "pending" | "completed";
+}
+
 /** Zwei Konten reichen für S2 (DM), S3-Tests (A/B/C) brauchen mehr als ein gemeinsames Konto-Paar — die
  * Factory kennt beliebig viele, ein Raum wird bei Bedarf angelegt (`room(roomId)`). */
 export function makeFakeServer() {
   const accounts = new Map<string, FakeAccount>();
   const rooms = new Map<string, FakeRoom>();
+  const pairings = new Map<string, FakePairing>();
   let refCounter = 0;
   let seqCounter = 0;
 
@@ -56,8 +68,15 @@ export function makeFakeServer() {
     return r;
   }
 
-  function deviceIdOf(userId: string): string {
+  /** Das Sitzungsgerät: `sessionDeviceId` (gesetzt über `fetchAs(userId, deviceId)`, M2 S6 Mehrgeräte-Tests)
+   * hat Vorrang; ohne das weiterhin "das erste Gerät" (Rückwärtskompatibilität für bestehende S2/S3-Tests
+   * mit genau einem Gerät je Konto). */
+  function deviceIdOf(userId: string, sessionDeviceId?: string): string {
     const acc = account(userId);
+    if (sessionDeviceId) {
+      if (!acc.devices.has(sessionDeviceId)) throw new Error("Sitzungsgerät nicht gefunden: " + sessionDeviceId);
+      return sessionDeviceId;
+    }
     const [dev] = acc.devices.values();
     if (!dev) throw new Error("kein Gerät für " + userId);
     return dev.device_id;
@@ -85,6 +104,7 @@ export function makeFakeServer() {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(init.body as string) : undefined;
     const sessionUserId = (init?.headers as Record<string, string> | undefined)?.["X-Test-User"] ?? "";
+    const sessionDeviceId = (init?.headers as Record<string, string> | undefined)?.["X-Test-Device"];
 
     if (method === "POST" && url === "/api/v1/e2e/devices") {
       let acc = accounts.get(sessionUserId);
@@ -125,13 +145,22 @@ export function makeFakeServer() {
 
     const claim = url.match(/^\/api\/v1\/e2e\/users\/([^/]+)\/key-packages\/claim$/);
     if (method === "POST" && claim) {
-      account(sessionUserId); // Sitzung muss ein eigenes Gerät haben, hier ungeprüft genug
+      const ownDeviceId = deviceIdOf(sessionUserId, sessionDeviceId); // Sitzung muss ein eigenes Gerät haben
       const userId = decodeURIComponent(claim[1]!);
+      const deviceIds = body?.device_ids as string[] | undefined;
+      // M2 S6 Abschnitt 2g (Server internal/httpapi/e2e.go): das EIGENE Konto nur MIT device_ids und ohne
+      // das Gerät der Sitzung darunter, sonst 400 self_claim (hier wie der echte Server nachgebildet,
+      // damit ensureGroup/foundGroup/addMembers den eigenen "andere Geräte"-Claim genauso testen können).
+      if (userId === sessionUserId) {
+        if (!deviceIds || deviceIds.includes(ownDeviceId)) return json(400, { error: { code: "self_claim", message: "Das eigene Konto kann nicht beansprucht werden." } });
+      }
       const acc = accounts.get(userId);
       if (!acc || !acc.deviceList) return json(404, { error: { code: "user_not_found", message: "kein Konto oder keine Geräteliste" } });
+      const targetDevices = deviceIds ? deviceIds.map((id) => acc.devices.get(id)).filter((d): d is FakeDevice => !!d) : [...acc.devices.values()];
+      const foundIds = new Set(targetDevices.map((d) => d.device_id));
       const out: { device_id: string; key_package: string; last_resort: boolean }[] = [];
-      const missing: string[] = [];
-      for (const dev of acc.devices.values()) {
+      const missing: string[] = [...(deviceIds ?? [])].filter((id) => !foundIds.has(id));
+      for (const dev of targetDevices) {
         const normal = dev.key_packages.find((p) => !p.last_resort && !p.claimed);
         if (normal) {
           normal.claimed = true;
@@ -163,6 +192,57 @@ export function makeFakeServer() {
       const listUtf8 = new TextDecoder().decode(fromBase64Url(body.list as string));
       acc.deviceList = { version: body.version, list: listUtf8, signature: body.signature, updated_at: new Date().toISOString() };
       return json(200, { version: body.version });
+    }
+
+    // ---- M2 S6: Kopplung (2b–2e) und Widerruf (2f), nur Form — Listensignatur prüft der echte Server.
+    // Gebraucht von members.test.ts/heal.test.ts, um ein zweites/drittes Gerät desselben Kontos zu koppeln
+    // bzw. ein Gerät zu widerrufen (Vertrag Abschnitt 5: "Geräte-Ebene"). ----
+    const writeDeviceList = (acc: FakeAccount, dl: { version: number; list: string; signature: string }) => {
+      const expected = (acc.deviceList?.version ?? 0) + 1;
+      if (dl.version !== expected) return json(409, { error: { code: "version_conflict", message: "falsche Version" } });
+      acc.deviceList = { version: dl.version, list: new TextDecoder().decode(fromBase64Url(dl.list)), signature: dl.signature, updated_at: new Date().toISOString() };
+      return null;
+    };
+    if (method === "POST" && url === "/api/v1/e2e/pairing") {
+      const id = "p" + pairings.size;
+      const code = String(100000 + pairings.size);
+      pairings.set(id, { userId: sessionUserId, deviceId: body.device_id, pairingKey: body.pairing_key, code, sealed: null, status: "pending" });
+      return json(201, { pairing_id: id, code: code.slice(0, 3) + " " + code.slice(3), expires_at: new Date(Date.now() + 600_000).toISOString() });
+    }
+    if (method === "POST" && url === "/api/v1/e2e/pairing/lookup") {
+      for (const [id, p] of pairings) {
+        if (p.userId === sessionUserId && p.code === (body.code as string).replace(/\s+/g, "") && p.status === "pending") {
+          const dev = account(sessionUserId).devices.get(p.deviceId)!;
+          return json(200, { pairing_id: id, device_id: p.deviceId, device_key: dev.device_key, display_name: dev.display_name, pairing_key: p.pairingKey, created_at: new Date().toISOString() });
+        }
+      }
+      return json(404, { error: { code: "pairing_not_found", message: "nicht gefunden" } });
+    }
+    const pComplete = url.match(/^\/api\/v1\/e2e\/pairing\/([^/]+)\/complete$/);
+    if (method === "POST" && pComplete) {
+      const p = pairings.get(decodeURIComponent(pComplete[1]!));
+      if (!p || p.userId !== sessionUserId) return json(404, { error: { code: "pairing_not_found", message: "nicht gefunden" } });
+      const err = writeDeviceList(account(sessionUserId), body.device_list);
+      if (err) return err;
+      p.sealed = body.sealed_account_key;
+      p.status = "completed";
+      return json(200, {});
+    }
+    const pGet = url.match(/^\/api\/v1\/e2e\/pairing\/([^/]+)$/);
+    if (method === "GET" && pGet) {
+      const p = pairings.get(decodeURIComponent(pGet[1]!));
+      if (!p || p.userId !== sessionUserId) return json(404, { error: { code: "pairing_not_found", message: "nicht gefunden" } });
+      const sealed = p.sealed;
+      p.sealed = null; // genau einmal abholbar
+      return json(200, { status: p.status, ...(sealed ? { sealed_account_key: sealed } : {}) });
+    }
+    const revoke = url.match(/^\/api\/v1\/e2e\/devices\/([^/]+)$/);
+    if (method === "DELETE" && revoke) {
+      const acc = account(sessionUserId);
+      const err = writeDeviceList(acc, body.device_list);
+      if (err) return err;
+      acc.devices.delete(decodeURIComponent(revoke[1]!));
+      return json(200, {});
     }
 
     // ---- M2 Scheibe 2 (Commit) + M2 Scheibe 3 (acks_member_seq, Vertrag Abschnitt 3) ----
@@ -200,7 +280,7 @@ export function makeFakeServer() {
     const roomWelcomes = url.match(/^\/api\/v1\/rooms\/([^/]+)\/mls\/welcomes$/);
     if (method === "GET" && roomWelcomes) {
       const roomId = decodeURIComponent(roomWelcomes[1]!);
-      const deviceId = deviceIdOf(sessionUserId);
+      const deviceId = deviceIdOf(sessionUserId, sessionDeviceId);
       const r = room(roomId);
       const list = r.welcomesByDevice.get(deviceId) ?? [];
       const unclaimed = list.filter((w) => !w.claimed);
@@ -209,7 +289,7 @@ export function makeFakeServer() {
     }
 
     if (method === "GET" && url === "/api/v1/e2e/welcomes") {
-      const deviceId = deviceIdOf(sessionUserId);
+      const deviceId = deviceIdOf(sessionUserId, sessionDeviceId);
       const out: { room_id: string; epoch: number; welcome: string }[] = [];
       for (const r of rooms.values()) {
         const list = r.welcomesByDevice.get(deviceId) ?? [];
@@ -257,8 +337,12 @@ export function makeFakeServer() {
     return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   }
 
-  function fetchAs(userId: string): typeof fetch {
-    return ((url: string, init?: RequestInit) => handle(url, { ...init, headers: { ...init?.headers, "X-Test-User": userId } })) as typeof fetch;
+  /** `deviceId` (M2 S6 Mehrgeräte-Tests): welches Gerät dieses Kontos die Sitzung "ist" — ohne Angabe wie
+   * bisher das erste. Gebraucht z. B. für `revokeDevice`/`addDevices`, wo das Sitzungsgerät selbst nie
+   * Ziel des eigenen Claims sein darf (Endpunkt 2g: "ohne das Gerät der Sitzung"). */
+  function fetchAs(userId: string, deviceId?: string): typeof fetch {
+    return ((url: string, init?: RequestInit) =>
+      handle(url, { ...init, headers: { ...init?.headers, "X-Test-User": userId, ...(deviceId ? { "X-Test-Device": deviceId } : {}) } })) as typeof fetch;
   }
 
   /** Alle `mls.commit.v1`-Ereignisse eines Raums MIT `seq` größer als `after`, in Reihenfolge (Vertrag

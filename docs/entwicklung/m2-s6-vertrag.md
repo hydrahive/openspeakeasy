@@ -146,6 +146,14 @@ jedes Mitglieds ist ein Blatt. Kein Blatt gehört zu einem Gerät, das nicht (me
   ein widerrufenes Gerät enthält; es heilt zuerst.
 - **Eigene Nachrichten auf dem anderen eigenen Gerät** sind normale Gruppen-Nachrichten und dort lesbar.
 
+### 5a. Bekannte Lücke: verpasste Kopplung und Widerruf
+
+Die Auth-Regel (S1) prüft ein Blatt gegen die **aktuelle** geprüfte Geräteliste. Wer offline war, während ein
+Gerät gekoppelt **und** wieder entfernt wurde, scheitert beim Nachholen am Add-Commit dieses Geräts (es steht in
+keiner Liste mehr, die er sieht). Folge: Seine Gruppe hängt bis zum Heilen. Lösung (folgt): Der Server bewahrt
+alte signierte Listen auf, der Client akzeptiert ein Blatt, das in **irgendeiner** vom Kontoschlüssel
+unterschriebenen Liste stand. Nachweis im Test `clients/web/src/e2e/devices.test.ts` (Kommentar „BEKANNTE LÜCKE“).
+
 ## 6. Datenbank (Migration `0011_mehrgeraet.sql`)
 
 ```sql

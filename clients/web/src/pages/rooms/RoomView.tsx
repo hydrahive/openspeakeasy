@@ -16,7 +16,7 @@ import { createInbox, sendEncrypted, MembershipNotHealedError, type Inbox } from
 // nachgeladen, aber jeder Import aus `./e2e` hier würde ts-mls trotzdem ins Startbundle ziehen.
 import { userIdFromUsername, type MemberEvent } from "../../e2e/heal";
 import { navigate } from "../../route";
-import { joinWelcomes, onGroupsJoined } from "../../e2eDevice";
+import { joinWelcomes, onDeviceListChanged, onGroupsJoined } from "../../e2eDevice";
 import { CallButton, Dot, EmptyState, newTxn, type StartCall, useSenderNames } from "./shared";
 import { Composer } from "./Composer";
 import { MessageView, OutgoingView, type Outgoing } from "./MessageView";
@@ -109,6 +109,21 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   // "kein Gerät" neu prüfen. Ohne das blieb die Ansicht bis zum Neuladen der Seite unlesbar.
   const [joinTick, setJoinTick] = useState(0);
   useEffect(() => onGroupsJoined(() => mlsEnabledRef.current && setJoinTick((t) => t + 1)), []);
+  // M2 S6 Vertrag Abschnitt 5 ("Auslöser: e2e.device_list_changed … healRoom für jede betroffene Gruppe"):
+  // NUR der gerade offene verschlüsselte Raum heilt sofort (andere Räume beim nächsten Öffnen/Senden, wie
+  // im Vertrag vorgesehen). `healRoom` selbst prüft intern gegen die aktuellen Blätter/Listen — ein Aufruf
+  // für ein Konto, das diese Gruppe gar nicht betrifft, findet dort nichts zu tun (kein unnötiger Commit).
+  useEffect(
+    () =>
+      onDeviceListChanged(() => {
+        const e2eForHeal = e2eRef.current;
+        if (!e2eForHeal || !mlsEnabledRef.current) return;
+        void e2eForHeal
+          .healRoom(roomId, inbox.current?.memberEvents() ?? [], catchUpRef.current)
+          .catch((err: unknown) => console.warn("healRoom (e2e.device_list_changed) fehlgeschlagen:", err));
+      }),
+    [roomId],
+  );
   // Die E2E-Sitzung wird oft erst NACH dem Laden des Raums bereit (seit dem Umbinden des Geräts an die
   // Sitzung ein Netzwerk-Umlauf später). Der Haupteffekt liest sie deshalb über ein Ref und lädt nur in
   // einem VERSCHLÜSSELTEN Raum neu, wenn sie dazukommt — vorher leerte er auch Klartext-Räume einmal
