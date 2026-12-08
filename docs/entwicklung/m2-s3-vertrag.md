@@ -1,0 +1,187 @@
+---
+titel: "Vertrag M2, Scheibe 3: Verschlüsselte private Räume"
+zielgruppe: Entwickler
+stand: entwurf
+seit: M2
+---
+
+# Vertrag M2, Scheibe 3: Verschlüsselte private Räume
+
+> **Status: Entwurf** – Vertrag vor dem Bau; noch nichts davon ist implementiert.
+
+Grundlage: [ADR 0016](../adr/0016-gruppenverschluesselung-mls.md), [Vertrag M2 Scheibe 1](m2-s1-vertrag.md)
+(Geräte, KeyPackages), [Vertrag M2 Scheibe 2](m2-s2-vertrag.md) (Epochen, Commits, Welcomes, Durchsetzung
+`enc`, Manipulationsanzeige — alles hier **wiederverwendet**, nicht neu gebaut). Kein neues ADR: S3 ändert
+nur, **wer** Mitglied einer MLS-Gruppe ist, nicht das MLS-Modell selbst. Eine verschlüsselte DM (S2) ist
+bereits ein privater Raum mit zwei Mitgliedern; S3 verallgemeinert auf private Räume mit beliebig vielen
+Mitgliedern und Mitgliederwechsel. Kein eigener Umstellungsweg für Community-Räume: Die bleiben immer
+Klartext, weil der Server sie für jedes Konto lesbar halten muss (ADR 0004), was einer Gruppe widerspricht.
+
+## 1. Modus bei Erstellung
+
+**Entscheidung:** `POST /api/v1/rooms` bekommt ein optionales Feld `"e2e": true`. Nur zusammen mit
+`"visibility": "private"`; bei `"visibility": "community"` mit `e2e: true` antwortet der Server
+`400 invalid_input` (Feld `e2e`). `e2e: true` setzt `rooms.mls_enabled = true` beim Anlegen — dieselbe
+Spalte, derselbe Mechanismus wie bei einer verschlüsselten DM (S2 Abschnitt 4), hier nur über einen
+eigenen Weg gesetzt statt über `PUT /api/v1/dm/{username}?e2e=1`. **Nicht rückwirkend:** Ein bestehender
+Raum lässt sich nicht nachträglich verschlüsseln oder entschlüsseln (wie bei DMs); kein Endpunkt dafür.
+
+Anders als bei einer DM gibt es bei der Anlage noch keine zwei Mitglieder mit Geräten, die der Server
+prüfen könnte (der Ersteller ist das einzige Mitglied) — die Prüfung „mindestens ein Gerät“ verschiebt sich
+auf das Hinzufügen jedes weiteren Mitglieds (Abschnitt 4). Ein `e2e`-Raum ohne jedes andere Mitglied mit
+Gerät ist einfach eine Einzelgruppe mit dem Ersteller — zulässig, nicht sinnvoll, keine Sonderbehandlung.
+
+Die komplette S2-Logik (`mls_groups`, `mls_welcomes`, `POST …/mls/commits`, `GET …/mls/welcomes`,
+`GET /api/v1/e2e/welcomes`, WS `mls.welcome`, Durchsetzung von `enc` beim Senden inkl. Epochenprüfung,
+Manipulationsanzeige) gilt unverändert für jeden `mls_enabled`-Raum, ob DM oder privater Raum — nichts davon
+unterscheidet nach `rooms.kind`. S3 fügt nur hinzu, was Mitgliederwechsel zusätzlich braucht (Abschnitt 2–5).
+
+## 2. Mitgliederwechsel: Ereignis, Commit, Heilen
+
+**Entscheidung:** Der Server ändert die Mitgliederliste weiterhin über die bestehenden Endpunkte
+`PUT`/`DELETE /api/v1/rooms/{room}/members/{username}` (Recht: Besitzer) und schreibt dabei **zusätzlich**
+ein Klartext-Ereignis `room.member.v1` in die Kette (`enc = "clear"`, auch in einem verschlüsselten Raum —
+wer Mitglied ist, ist keine vertrauliche Information gegenüber den Mitgliedern selbst):
+```json
+{"username": "anna", "change": "added"}
+{"username": "anna", "change": "removed"}
+```
+Nur in `mls_enabled`-Räumen; ein normaler privater Raum bekommt dieses Ereignis nicht (unnötig, kein
+MLS-Zustand zu pflegen). Dasselbe Ereignis trägt `PUT /api/v1/rooms/{room}/leave` (Abschnitt 5).
+
+**Wer committet:** Der Server selbst macht **keinen** MLS-Commit (er hat keinen privaten Schlüssel, wie
+überall in diesem Vertrag). Das Gerät des Besitzers, der die Änderung auslöst, erzeugt direkt danach lokal
+den passenden Commit (`Add`-Proposal beim Hinzufügen, `Remove`-Proposal beim Entfernen) und schickt ihn wie
+jeden anderen Commit an `POST …/mls/commits` (S2 Abschnitt 2) — fügt beim Hinzufügen KeyPackage-Claim und
+Welcome bei, wie bei der Gruppenanlage einer DM (S2 Abschnitt 1).
+
+**Heilen:** Fällt dieser Commit aus (Tab zu, Absturz, vor dem Senden abgebrochen), bleibt die
+Mitgliederliste (`room_members`) und die MLS-Gruppe **auseinander**: `room.member.v1` steht in der Kette,
+aber kein passender Commit ist angekommen. **Entscheidung:** Jedes Mitgliedsgerät, das `room.member.v1`
+beim Nachholen über die normale `since`-Fortsetzung sieht (keine eigene Benachrichtigung nötig, derselbe
+Kanal wie jede Nachricht) und bei dem die Änderung lokal noch nicht angewendet ist, erzeugt selbst den
+fehlenden Commit und sendet ihn. **Gleichzeitige Heiler:** Mehrere Geräte versuchen gleichzeitig zu heilen;
+der Server löst das wie jeden gleichzeitigen Commit über die Epochenprüfung (S2 Abschnitt 2) auf — genau
+eines bekommt `200`, die anderen `409 epoch_conflict`. Ein Verlierer holt die fehlenden Commits nach, prüft
+danach erneut, ob die Änderung jetzt schon drin ist (ja, vom Gewinner), und lässt es dabei — kein zweiter
+Versuch, kein sichtbarer Fehler.
+
+## 3. Sicherheit beim Entfernen: Sperre und Quittung
+
+**Problem:** Zwischen dem `room.member.v1`-Ereignis einer Entfernung und dem zugehörigen `Remove`-Commit ist
+das entfernte Konto noch MLS-Mitglied — könnte also noch mitlesen, wenn in diesem Zeitfenster jemand
+schreibt.
+
+**Entscheidung — Sperre:** Der Server lehnt `chat.*` mit `enc = "mls"` in einem Raum ab, solange die
+**letzte** `room.member.v1`-Entfernung dieses Raums noch nicht durch einen Commit quittiert ist:
+`409 membership_pending`. Hinzufügen braucht **keine** Sperre — ein neues Mitglied kann vor seinem eigenen
+`Add` ohnehin nichts lesen, eine Sperre schützt dort niemanden.
+
+**Quittung:** Ein Commit trägt im Klartext-JSON der Anfrage an `POST …/mls/commits` zusätzlich
+`"acks_member_seq": <seq>`, die `seq` des aufgelösten `room.member.v1`-Ereignisses (nur bei einem
+Remove-Commit gesetzt). Der Server speichert die zuletzt quittierte `seq` in
+`mls_groups.acked_member_seq` und hebt die Sperre auf, sobald sie der `seq` der letzten Entfernung
+entspricht. **Keine kryptografische Prüfung:** Der Server kann nicht prüfen, ob der Commit tatsächlich das
+gemeldete `Remove`-Proposal enthält (kein privater Schlüssel) — er vertraut `acks_member_seq` strukturell,
+wie er auch `group_id`/`content_type` nur strukturell prüft (S2 Abschnitt 2). Diese Lücke schließt der
+Client: Ein Gerät, das einen Commit **anwendet**, der ein ihm bekanntes, gemeldetes `Remove` nicht
+enthält, erkennt das lokal (die Mitgliederliste der Gruppe enthält das entfernte Konto noch) und markiert
+den Raum sichtbar als „Mitgliederliste und Verschlüsselung stimmen nicht überein“ — eine Warnung, kein
+stilles Weiterlaufen.
+
+Fehler bei `POST …/mls/commits` (zusätzlich zu S2): `409 membership_pending` (Sperre noch offen, nur
+`chat.*`, nicht Commits selbst — ein Commit darf immer durch, sonst ließe sich die Sperre nie auflösen).
+
+## 4. Erstes Gerät, Gruppengröße, Mitglieder ohne Gerät
+
+**Gruppenanlage:** wie bei einer DM (S2 Abschnitt 1): Das erste Mitglied, das die Gruppe braucht (der
+Ersteller, beim Anlegen mit `e2e: true`), committet Epoche 0 mit sich selbst als einzigem Mitglied; jedes
+spätere Hinzufügen ist ein weiterer `Add`-Commit (Abschnitt 2). Mehrere gleichzeitige erste Commits lösen
+sich wie in S2 über `INSERT … ON CONFLICT DO NOTHING` plus Epochenprüfung.
+
+**Entscheidung — Mitglied ohne Gerät:** `PUT /api/v1/rooms/{room}/members/{username}` prüft **nicht**, ob
+das neue Mitglied ein Gerät hat (anders als bei der DM-Anlage in S2, wo das Fehlen eines Geräts die ganze
+DM Klartext lässt) — Mitgliederliste (`room_members`) und MLS-Gruppe sind getrennte Dinge. Hat das neue
+Mitglied kein Gerät, bleibt es in `room_members`, aber **nicht** in der MLS-Gruppe (kein KeyPackage zu
+claimen); die Oberfläche zeigt ihm „Du kannst diesen Raum noch nicht lesen (kein Gerät)“. Sobald es ein
+Gerät registriert (`e2e.device_list_changed`, S1), heilt jedes Mitgliedsgerät, das dieses Ereignis für ein
+Konto sieht, das schon Mitglied, aber noch nicht in seiner lokalen Gruppe ist, es mit einem `Add`-Commit
+hinein — dieselbe Heilen-Regel wie Abschnitt 2, ausgelöst durch `e2e.device_list_changed` statt
+`room.member.v1`.
+
+**Entscheidung — Größe:** Höchstens 50 Mitglieder in einem `mls_enabled`-Raum. `PUT …/members/{username}`
+lehnt ein 51. Mitglied mit `400 too_many_members` ab. Begründung: Ein `Add`-Commit und seine Welcomes
+wachsen mit der Mitgliederzahl (ein Welcome je neuem Gerät, ein `Add`-Proposal je neuem Mitglied im Commit);
+50 ist ein großzügiger, aber endlicher Rahmen für S3, keine MLS-Grenze (RFC 9420 kennt keine feste
+Obergrenze). Eine spätere Scheibe kann die Grenze anheben, ohne dass sich an diesem Vertrag etwas ändert.
+
+## 5. Austritt
+
+**Entscheidung:** `POST /api/v1/rooms/{room}/leave` (neu, Recht: Mitglied, jede Rolle). Wirkt wie
+`DELETE …/members/{username}` mit dem eigenen Benutzernamen: entfernt aus `room_members`, schreibt
+`room.member.v1` mit `change: "removed"`. Nur in privaten Räumen; bei einer DM `400 invalid_input` (eine
+DM verlässt man nicht, man löscht sie — nicht Teil dieses Vertrags).
+
+Ein Gerät kann sich in MLS nicht selbst per Commit entfernen (ein `Remove`-Proposal braucht ein Mitglied,
+das sich dabei nicht selbst aus dem eigenen Schreibvorgang nehmen kann) — das austretende Gerät sendet
+**keinen** Commit, sondern verlässt sich auf die Heilen-Regel (Abschnitt 2): ein anderes Mitgliedsgerät
+sieht `room.member.v1` und committet das `Remove`. Bis dahin gilt dieselbe Sperre wie bei einer Entfernung
+durch den Besitzer (Abschnitt 3).
+
+## 6. Abnahme Scheibe 3
+
+**Backend (Go-Tests gegen echtes PostgreSQL, mit Gegenprobe):**
+- `e2e: true` bei `visibility: community` → `400 invalid_input`; bei `private` → `mls_enabled = true`.
+- Hinzufügen/Entfernen schreibt `room.member.v1` mit korrektem `change`, nur in `mls_enabled`-Räumen.
+- Solange die letzte Entfernung unquittiert ist: `chat.*` mit `enc = "mls"` → `409 membership_pending`;
+  ein Commit mit passendem `acks_member_seq` hebt die Sperre auf, danach geht Senden wieder.
+- `POST …/rooms/{room}/leave`: entfernt aus `room_members`, schreibt `room.member.v1 removed`; bei einer DM
+  `400 invalid_input`.
+- 51. Mitglied: `400 too_many_members`.
+- Nicht-Mitglied liest/schreibt einen `e2e`-Raum: `403` (wie jeden privaten Raum, T3-Muster aus S1/S2).
+
+**Frontend Krypto (Vitest, Fake-Server wie S2):**
+- `Add`-Commit (neues Mitglied kann danach lesen) und `Remove`-Commit (entferntes Mitglied nicht mehr).
+- Heilen: Ein Client sieht `room.member.v1`, hat die Änderung lokal noch nicht angewendet, erzeugt und
+  sendet den fehlenden Commit; ein zweiter Client, der `409 epoch_conflict` bekommt, holt nach und
+  unternimmt keinen zweiten Versuch.
+- Warnung: Ein angewendeter Commit, der ein gemeldetes `Remove` nicht enthält, markiert den Raum als
+  nicht übereinstimmend.
+
+**Frontend Oberfläche + genau ein Playwright mit drei Browserprofilen A (Besitzer), B, C gegen den echten
+Server:**
+- A legt einen `e2e`-Raum an, fügt B und C hinzu; alle drei lesen „geheimer Text 4711“.
+- A entfernt C; A schreibt „nach dem Entfernen 0815“; C kann die Nachricht **nicht** lesen — weder zeigt
+  die Oberfläche sie entschlüsselt, noch kommt sie überhaupt bei C an (beides einzeln geprüft: Cs
+  WebSocket-Verkehr enthält das Ereignis nicht, weil C nach dem `Remove`-Commit kein Mitglied mehr ist und
+  der Raum ihm nichts mehr zustellt).
+- DB-Dump nach dem Testlauf enthält weder „geheimer Text 4711“ noch „nach dem Entfernen 0815“ (wie S2
+  Abschnitt 7, hier mit zwei Nachrichten statt einer).
+- E1 Schritt 2 (A erstellt, lädt B/C ein) und Schritt 8, erster Teil (ein Dritter, der nicht Mitglied des
+  Raums ist, bekommt `403`) sind mit diesem Spec abgedeckt.
+
+## 7. Schnitt in Aufträge
+
+| Teil | Umfang | Anhaltspunkt Agenten-Schritte |
+|---|---|---|
+| **Backend** | Migration `0009_raum_mitgliederwechsel.sql` (unten), `e2e`-Feld bei `POST /api/v1/rooms`, `room.member.v1` bei `PUT`/`DELETE …/members/{username}` und neuem `POST …/leave`, `mls_groups.acked_member_seq` + `membership_pending`-Sperre + `acks_member_seq` bei `POST …/mls/commits`, 50er-Grenze | ≤ 90 |
+| **Frontend Krypto** | `clients/web/src/e2e/`: Add/Remove-Commit, Heilen nach `room.member.v1`/`e2e.device_list_changed`, Warnung bei fehlendem Remove, `acks_member_seq` setzen | ≤ 120 |
+| **Frontend Oberfläche + Playwright** | Raum-mit-E2E anlegen, Mitglieder verwalten mit sichtbarem Verschlüsselungszustand, „kein Gerät“-Hinweis, Warnung bei Nichtübereinstimmung, Austreten-Knopf, das Dreiparteien-Spec aus Abschnitt 6 | ≤ 120 |
+
+Reihenfolge: Backend zuerst (Voraussetzung), Frontend-Krypto kann gegen einen Fake-Server parallel zum
+Ende des Backend-Teils laufen, Oberfläche zuletzt gegen den echten Server.
+
+## Datenbank: Migration im Entwurf (`0009_raum_mitgliederwechsel.sql`)
+
+```sql
+-- M2 Scheibe 3: Mitgliederwechsel in verschlüsselten privaten Räumen (ADR 0016).
+ALTER TABLE mls_groups ADD COLUMN acked_member_seq bigint NOT NULL DEFAULT 0;
+```
+
+Kein neues Ereignis braucht eine eigene Tabelle: `room.member.v1` liegt wie jedes Ereignis in `events`
+(`type = "room.member.v1"`, `enc = "clear"`); `acks_member_seq` einer Commit-Anfrage ist Teil des
+Klartext-JSON der Anfrage an `POST …/mls/commits`, nicht gespeichert außer als `acked_member_seq` der
+Gruppe selbst (der Commit-Inhalt in `events.content` bleibt wie in S2 nur `{"commit":"…"}` — `acks_member_seq`
+steht **neben** `commit` in der HTTP-Anfrage, nicht im gespeicherten Ereignisinhalt, weil der Server es
+selbst auswertet und nicht an Clients weiterreichen muss, die es aus dem Commit-Verlauf ohnehin lokal
+kennen).
