@@ -5,6 +5,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -77,6 +78,14 @@ func (s *Server) e2eHandleErr(w http.ResponseWriter, r *http.Request, err error)
 		writeErr(w, http.StatusForbidden, "device_required", "Diese Sitzung hat kein registriertes Gerät.")
 	case errors.Is(err, e2e.ErrDeviceNotFound):
 		writeErr(w, http.StatusNotFound, "device_not_found", "Dieses Gerät gibt es nicht, gehört nicht zu diesem Konto oder ist widerrufen.")
+	case errors.Is(err, e2e.ErrDeviceAlreadyListed):
+		writeErr(w, http.StatusConflict, "device_already_listed", "Dieses Gerät steht schon in einer Geräteliste.")
+	case errors.Is(err, e2e.ErrTooManyPairings):
+		writeErr(w, http.StatusConflict, "too_many_pairings", "Schon 3 offene Kopplungsanfragen für dieses Konto.")
+	case errors.Is(err, e2e.ErrPairingNotFound):
+		writeErr(w, http.StatusNotFound, "pairing_not_found", "Kopplungsanfrage nicht gefunden.")
+	case errors.Is(err, e2e.ErrPairingClosed):
+		writeErr(w, http.StatusConflict, "pairing_closed", "Diese Kopplungsanfrage ist abgelaufen oder schon erledigt.")
 	case errors.As(err, &ikp):
 		field := ""
 		if ikp.Index >= 0 {
@@ -142,14 +151,16 @@ func (s *Server) routesE2E() []Route {
 					}
 				}
 				u := userFrom(r)
-				createdAt, err := s.e2e.RegisterDevice(r.Context(), u.ID, sessionFrom(r).ID, e2e.RegisterDeviceInput{
+				createdAt, accountKeySet, err := s.e2e.RegisterDevice(r.Context(), u.ID, sessionFrom(r).ID, e2e.RegisterDeviceInput{
 					DeviceID: deviceID, DeviceKey: deviceKey, DisplayName: in.DisplayName, AccountKey: accountKey,
 				})
 				if err != nil {
 					s.e2eHandleErr(w, r, err)
 					return
 				}
-				writeJSON(w, http.StatusCreated, map[string]any{"device_id": in.DeviceID, "created_at": createdAt.UTC().Format(time.RFC3339)})
+				writeJSON(w, http.StatusCreated, map[string]any{
+					"device_id": in.DeviceID, "created_at": createdAt.UTC().Format(time.RFC3339), "account_key_set": accountKeySet,
+				})
 			}),
 		},
 		{
@@ -340,7 +351,7 @@ func (s *Server) routesE2E() []Route {
 		},
 		{
 			Method: "POST", Path: "/api/v1/e2e/users/{user_id}/key-packages/claim", Auth: "Sitzung mit registriertem Gerät", Since: "M2",
-			Summary: "Holt je Gerät eines anderen Kontos ein KeyPackage ab. Genau einmal (Transaktion je Gerät, `FOR UPDATE SKIP LOCKED`): das älteste nicht abgeholte normale Paket, bei leerem Vorrat das `last_resort`-Paket (bleibt liegen, RFC 9420 §16.8), fehlt auch das, steht das Gerät in `missing` (kein Fehler). Meldet `e2e.key_packages_low` an ein Gerät, sobald weniger als 10 normale Pakete übrig sind. Höchstens 30 Abrufe je Minute und Sitzung (ADR 0016, Vertrag M2 S1).",
+			Summary: "Holt je Gerät eines anderen Kontos ein KeyPackage ab; optional `{\"device_ids\":[…]}`, dann nur diese Geräte (unbekannte/widerrufene in `missing`). Genau einmal (Transaktion je Gerät, `FOR UPDATE SKIP LOCKED`): das älteste nicht abgeholte normale Paket, bei leerem Vorrat das `last_resort`-Paket (bleibt liegen, RFC 9420 §16.8), fehlt auch das, steht das Gerät in `missing` (kein Fehler). Meldet `e2e.key_packages_low` an ein Gerät, sobald weniger als 10 normale Pakete übrig sind. Höchstens 30 Abrufe je Minute und Sitzung (ADR 0016, Vertrag M2 S1). Das EIGENE Konto ist nur MIT `device_ids` und ohne das Gerät der Sitzung erlaubt (M2 S6 Abschnitt 2g, für die anderen eigenen Geräte einer Gruppe); sonst weiterhin `400 self_claim`.",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
@@ -348,7 +359,8 @@ func (s *Server) routesE2E() []Route {
 				if rateLimitedHTTP(w, s.rates.e2eClaims, sessionFrom(r).ID) {
 					return
 				}
-				if _, err := s.e2e.RequireDeviceForSession(r.Context(), sessionFrom(r).ID); err != nil {
+				sessionDev, err := s.e2e.RequireDeviceForSession(r.Context(), sessionFrom(r).ID)
+				if err != nil {
 					s.e2eHandleErr(w, r, err)
 					return
 				}
@@ -357,17 +369,46 @@ func (s *Server) routesE2E() []Route {
 					writeErr(w, http.StatusNotFound, "user_not_found", "Dieses Konto gibt es nicht.")
 					return
 				}
+				var in struct {
+					DeviceIDs []string `json:"device_ids,omitempty"`
+				}
+				if !decode(w, r, &in) {
+					return
+				}
+				var onlyDeviceIDs [][]byte
+				if in.DeviceIDs != nil {
+					onlyDeviceIDs = make([][]byte, 0, len(in.DeviceIDs))
+					for i, ds := range in.DeviceIDs {
+						b, ok := decodeB64(ds)
+						if !ok {
+							writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "device_ids enthält kein gültiges base64url.", Field: "device_ids." + strconv.Itoa(i)}})
+							return
+						}
+						onlyDeviceIDs = append(onlyDeviceIDs, b)
+					}
+				}
 				u := userFrom(r)
 				if username == u.Username {
-					writeErr(w, http.StatusBadRequest, "self_claim", "Das eigene Konto kann nicht beansprucht werden.")
-					return
+					// Eigenes Konto: nur mit device_ids UND ohne das Gerät der aktuellen Sitzung darunter
+					// (Vertrag 2g: "nötig, damit ein Gerät die anderen eigenen Geräte in eine Gruppe holen
+					// kann" — das eigene Gerät selbst braucht sich nie sein KeyPackage abzuholen).
+					if onlyDeviceIDs == nil {
+						writeErr(w, http.StatusBadRequest, "self_claim", "Das eigene Konto kann nicht beansprucht werden.")
+						return
+					}
+					for _, id := range onlyDeviceIDs {
+						if bytes.Equal(id, sessionDev.DeviceID) {
+							writeErr(w, http.StatusBadRequest, "self_claim", "Das eigene Konto kann nicht beansprucht werden.")
+							return
+						}
+					}
 				}
 				target, err := s.accounts.UserByUsername(r.Context(), username)
 				if err != nil {
 					writeErr(w, http.StatusNotFound, "user_not_found", "Dieses Konto gibt es nicht.")
 					return
 				}
-				res, err := s.e2e.ClaimKeyPackages(r.Context(), target.ID)
+				res, err := s.e2e.ClaimKeyPackages(r.Context(), target.ID, onlyDeviceIDs)
 				if err != nil {
 					// Abweichend von Endpunkt 4 (lesen): hier ist "noch keine Geräteliste" ein 409, kein
 					// 404 (Vertrag Punkt 3) — das Konto existiert ja, es ist nur noch nicht eingerichtet.

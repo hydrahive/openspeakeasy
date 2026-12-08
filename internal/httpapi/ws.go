@@ -91,6 +91,9 @@ type wsOut struct {
 	UserID   string `json:"user_id,omitempty"`
 	Version  *int64 `json:"version,omitempty"`
 
+	// Mehrere Geräte je Konto (e2e.pairing_completed; M2 S6, Vertrag Abschnitt 2d).
+	PairingID string `json:"pairing_id,omitempty"`
+
 	// MLS-Verschlüsselung (mls.welcome, Fehler epoch_conflict; M2 S2, Teil B).
 	Epoch        *int64 `json:"epoch,omitempty"`
 	CurrentEpoch *int64 `json:"current_epoch,omitempty"`
