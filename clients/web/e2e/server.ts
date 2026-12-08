@@ -128,7 +128,11 @@ export function state(): Running {
  * Go-Test `TestMLSPlaintextNotInDatabaseDump`, internal/httpapi/mls_test.go `pgDump`). `SPEAKEASY_TEST_
  * DATABASE_URL` ist entweder ein Unix-Socket (devdb.sh: `postgres://user@/db?host=/pfad/sock`, kein
  * Passwort nötig) oder eine TCP-Adresse mit Benutzer und Passwort (so in der CI) —
- * beide Formen werden unterstützt, `PGPASSWORD` wird nur gesetzt, wenn ein Passwort in der URL steht. */
+ * beide Formen werden unterstützt, `PGPASSWORD` wird nur gesetzt, wenn ein Passwort in der URL steht.
+ *
+ * Am Ende eines langen Testlaufs (viele Browserprofile/WebRTC-Verbindungen vorher) kann `spawnSync`
+ * vorübergehend mit `ENOBUFS` fehlschlagen (Betriebssystem-Ressourcen kurz erschöpft, nicht die
+ * Datenbank selbst) — bis zu drei Versuche mit kurzer Pause, bevor der Fehler durchschlägt. */
 export function pgDump(): string {
   const dbBase = process.env.SPEAKEASY_TEST_DATABASE_URL;
   if (!dbBase) throw new Error("SPEAKEASY_TEST_DATABASE_URL ist nicht gesetzt");
@@ -144,5 +148,13 @@ export function pgDump(): string {
   if (port !== null) args.push("-p", String(port));
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (pass) env.PGPASSWORD = pass;
-  return execFileSync("pg_dump", args, { env, encoding: "utf8" });
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return execFileSync("pg_dump", args, { env, encoding: "utf8" });
+    } catch (e) {
+      if (attempt === 3 || (e as { code?: string }).code !== "ENOBUFS") throw e;
+      execFileSync("sleep", ["1"]); // synchrone Pause (dieser Aufrufer ist bewusst nicht async)
+    }
+  }
+  throw new Error("unreachable"); // die Schleife wirft oder liefert immer
 }
