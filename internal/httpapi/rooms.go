@@ -257,10 +257,10 @@ func (s *Server) routesRooms() []Route {
 		},
 		{
 			Method: "PUT", Path: "/api/v1/dm/{username}", Auth: "Sitzung", Since: "M1",
-			Summary: "Öffnet die Direktnachricht mit einem anderen Konto und legt sie an, falls es sie noch nicht gibt (201, sonst 200). Für ein Paar gibt es genau einen Raum, gleich wer ihn zuerst öffnet. Es ist ein privater Raum mit zwei Mitgliedern, den auch ein Besitzer nicht lesen kann. Mit dem eigenen Konto: 400 `dm_with_self`; unbekanntes Konto: 404 `user_not_found`. Die Antwort enthält `room.mls_enabled` (M2 S2): bei der Anlage `true`, wenn zu diesem Zeitpunkt beide Konten mindestens ein registriertes, nicht widerrufenes Gerät hatten (sonst `false`, dauerhaft, auch bei späterer Geräteregistrierung — eine bestehende DM wird nicht umgestellt).",
+			Summary: "Öffnet die Direktnachricht mit einem anderen Konto und legt sie an, falls es sie noch nicht gibt (201, sonst 200). Für ein Paar gibt es genau einen Raum, gleich wer ihn zuerst öffnet. Es ist ein privater Raum mit zwei Mitgliedern, den auch ein Besitzer nicht lesen kann. Mit dem eigenen Konto: 400 `dm_with_self`; unbekanntes Konto: 404 `user_not_found`. Die Antwort enthält `room.mls_enabled` (M2 S2): bei der Anlage `true`, wenn der Client mit `?e2e=1` eine verschlüsselte DM wünscht und zu diesem Zeitpunkt beide Konten mindestens ein registriertes, nicht widerrufenes Gerät hatten (sonst `false`, dauerhaft, auch bei späterer Geräteregistrierung — eine bestehende DM wird nicht umgestellt).",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				a := actorFrom(r)
-				room, created, err := s.rooms.OpenDM(r.Context(), a, r.PathValue("username"))
+				room, created, err := s.rooms.OpenDM(r.Context(), a, r.PathValue("username"), r.URL.Query().Get("e2e") == "1")
 				if err != nil {
 					s.handleRoomErr(w, r, err)
 					return

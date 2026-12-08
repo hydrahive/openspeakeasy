@@ -143,6 +143,9 @@ ADR 0004); nur der **Inhalt** der Hülle ist jetzt Chiffrat statt Klartext.
   nie eine Mischung in derselben DM.
 - **Entscheidung — Gruppenräume (S3):** `mls_enabled` gilt nur für DMs in S2; private Räume bekommen ihren
   eigenen Umstellungsweg in S3 (eigener Vertrag, dort auch Entfernen/Hinzufügen bei Mitgliederwechsel).
+- **Entscheidung (Buddy, nach CI-Befund):** Verschlüsselt wird eine neue DM nur, wenn der Client es mit
+  `PUT /api/v1/dm/{username}?e2e=1` anfordert. Seit S1 registriert jeder Web-Client still ein Gerät; ohne diese
+  Anforderung entstünden verschlüsselte DMs, in die ein Client ohne S2-Verschlüsselung nicht schreiben kann.
 - `PUT /api/v1/dm/{username}` (ADR 0006) liefert zusätzlich `"mls_enabled":true|false` in der Antwort, damit der
   Client sofort weiß, ob er verschlüsseln muss, ohne eine zweite Anfrage zu brauchen.
 

@@ -281,7 +281,13 @@ func TestDMOpenSetsMLSEnabledWhenBothHaveDevices(t *testing.T) {
 	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
 	e.registerDeviceWithKey(bob, "bobs Handy", randBytes(t, ed25519.PublicKeySize))
 
-	r := e.do("PUT", "/api/v1/dm/bob", nil, anna)
+	// Ohne Wunsch des Clients bleibt die DM Klartext, auch wenn beide Geräte haben (ältere Clients).
+	if r := e.do("PUT", "/api/v1/dm/anna", nil, bob); r.Code != 201 || r.json()["room"].(map[string]any)["mls_enabled"] == true {
+		t.Fatalf("ohne ?e2e=1 darf keine verschlüsselte DM entstehen: %s", r.Body)
+	}
+	cora := e.account(accounts.RoleMember, "cora")
+	e.registerDeviceWithKey(cora, "coras Handy", randBytes(t, ed25519.PublicKeySize))
+	r := e.do("PUT", "/api/v1/dm/cora?e2e=1", nil, anna)
 	if r.Code != 201 {
 		t.Fatalf("DM anlegen: %d %s", r.Code, r.Body)
 	}
@@ -297,8 +303,9 @@ func TestDMOpenWithoutDeviceStaysPlaintext(t *testing.T) {
 	e := newEnv(t)
 	anna := e.account(accounts.RoleMember, "anna")
 	e.account(accounts.RoleMember, "bob") // kein Gerät für bob
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
 
-	r := e.do("PUT", "/api/v1/dm/bob", nil, anna)
+	r := e.do("PUT", "/api/v1/dm/bob?e2e=1", nil, anna)
 	if r.Code != 201 {
 		t.Fatalf("DM anlegen: %d %s", r.Code, r.Body)
 	}
@@ -325,7 +332,7 @@ func TestDMOpenExistingUnchanged(t *testing.T) {
 	// Jetzt registrieren beide ein Gerät und öffnen die DM erneut: bleibt Klartext (derselbe Raum).
 	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
 	e.registerDeviceWithKey(bob, "bobs Handy", randBytes(t, ed25519.PublicKeySize))
-	again := e.do("PUT", "/api/v1/dm/bob", nil, anna)
+	again := e.do("PUT", "/api/v1/dm/bob?e2e=1", nil, anna)
 	if again.Code != 200 {
 		t.Fatalf("erneutes Öffnen: %d %s", again.Code, again.Body)
 	}

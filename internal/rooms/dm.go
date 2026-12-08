@@ -94,7 +94,9 @@ func dmKey(a, b int64) string {
 
 // OpenDM liefert die Direktnachricht mit einem anderen Konto und legt sie an, falls es sie noch nicht gibt.
 // Für ein Paar gibt es höchstens einen Raum, gleich wer ihn zuerst öffnet. created sagt, ob er neu ist.
-func (s *Service) OpenDM(ctx context.Context, a Actor, username string) (Room, bool, error) {
+// wantMLS: der Client kann Ende-zu-Ende (M2 S2) und wünscht eine verschlüsselte DM. Ohne diesen Wunsch
+// bleibt eine neue DM Klartext, damit ältere Clients keine DM anlegen, in die sie nicht schreiben können.
+func (s *Service) OpenDM(ctx context.Context, a Actor, username string, wantMLS bool) (Room, bool, error) {
 	if d := rights.Can(a.subject(), rights.DMCreate, rights.Resource{}); !d.Allowed {
 		return Room{}, false, ErrForbidden{d.Reason}
 	}
@@ -124,11 +126,13 @@ func (s *Service) OpenDM(ctx context.Context, a Actor, username string) (Room, b
 		// M2 S2 Abschnitt 4). Kein Import von internal/e2e nötig: die Grenze ist eine einfache
 		// EXISTS-Abfrage gegen e2e_devices, direkt hier (sonst Gefahr eines Package-Zyklus).
 		var mlsEnabled bool
-		if err := tx.QueryRow(ctx, `SELECT
+		if wantMLS {
+			if err := tx.QueryRow(ctx, `SELECT
 				EXISTS (SELECT 1 FROM e2e_devices WHERE user_id = $1 AND revoked_at IS NULL)
 				AND EXISTS (SELECT 1 FROM e2e_devices WHERE user_id = $2 AND revoked_at IS NULL)`,
-			a.UserID, peerID).Scan(&mlsEnabled); err != nil {
-			return err
+				a.UserID, peerID).Scan(&mlsEnabled); err != nil {
+				return err
+			}
 		}
 		r = Room{RoomID: rid, Name: DMName, Visibility: rights.VisPrivate, Kind: rights.KindDM, MLSEnabled: mlsEnabled}
 		var id int64
