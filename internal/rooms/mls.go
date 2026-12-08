@@ -39,6 +39,11 @@ var (
 	ErrEncryptionRequired = errors.New("dieser Raum ist verschlüsselt; enc muss mls sein")
 	// ErrEpochConflict meldet, dass ein anderer Commit diese Epoche schon abgelöst hat.
 	ErrEpochConflict = errors.New("ein anderer Commit war schneller")
+	// ErrMembershipPending meldet, dass die letzte Entfernung in diesem Raum noch nicht durch einen
+	// Commit quittiert ist (409 membership_pending, Vertrag M2 S3 Abschnitt 3). Nur beim Senden von
+	// chat.*, nicht bei Commits selbst (die dürfen immer durch, sonst ließe sich die Sperre nie
+	// auflösen).
+	ErrMembershipPending = errors.New("eine Entfernung in diesem Raum ist noch nicht quittiert")
 )
 
 // ErrEpochConflictWith trägt die jetzt gültige Epoche (für die Antwort an den Client, Vertrag:
@@ -70,7 +75,14 @@ type AddMLSCommitResult struct {
 // deviceID ist das Gerät der Sitzung (vom Aufrufer schon mit RequireDeviceForSession geprüft, hier
 // nur noch zur Ablage der Event-Device-Kennung nicht gebraucht — die Ereignis-Hülle leitet device_id
 // weiterhin aus der Sitzung ab, wie jedes andere Ereignis, siehe appendTx/deviceID).
-func (s *Service) AddMLSCommit(ctx context.Context, a Actor, roomID string, epoch int64, commitBytes []byte, groupID []byte, welcomes []MLSWelcomeInput) (AddMLSCommitResult, error) {
+//
+// acksMemberSeq ist M2 S3 (Vertrag Abschnitt 3, optional, nur bei einem Remove-Commit gesetzt): die
+// seq eines room.member.v1 mit change="removed" in diesem Raum, das dieser Commit quittiert. Der
+// Server nimmt den Wert nur an, wenn an dieser seq wirklich eine solche Entfernung steht (sonst
+// ErrInput "invalid_input"), hebt mls_groups.acked_member_seq nur nach oben (GREATEST) und schreibt
+// ihn zusätzlich in den gespeicherten Ereignisinhalt ({"commit":"…","acks_member_seq":n}), damit
+// Clients die Quittung beim Anwenden prüfen können (Vertrag: "Quittung für alle sichtbar").
+func (s *Service) AddMLSCommit(ctx context.Context, a Actor, roomID string, epoch int64, commitBytes []byte, groupID []byte, welcomes []MLSWelcomeInput, acksMemberSeq *int64) (AddMLSCommitResult, error) {
 	var out AddMLSCommitResult
 	err := pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
 		r, member, err := s.roomLookup(ctx, tx, roomID, a.UserID, true)
@@ -85,6 +97,17 @@ func (s *Service) AddMLSCommit(ctx context.Context, a Actor, roomID string, epoc
 		}
 		if string(groupID) != roomID {
 			return ErrInput{"commit", "invalid_input", "group_id des Commits passt nicht zu diesem Raum."}
+		}
+		if acksMemberSeq != nil {
+			var typ string
+			var change *string
+			err := tx.QueryRow(ctx, `SELECT type, content::jsonb->>'change' FROM events WHERE room_pk = $1 AND seq = $2`, r.pk, *acksMemberSeq).Scan(&typ, &change)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && (typ != TypeRoomMember || change == nil || *change != "removed")) {
+				return ErrInput{"acks_member_seq", "invalid_input", "acks_member_seq muss auf ein room.member.v1 mit change removed in diesem Raum zeigen."}
+			}
+			if err != nil {
+				return err
+			}
 		}
 
 		// Anlage bei Epoche 0 (Vertrag Abschnitt 1, "beide legen gleichzeitig an"): Für diese Gruppe
@@ -112,7 +135,22 @@ func (s *Service) AddMLSCommit(ctx context.Context, a Actor, roomID string, epoc
 			return ErrEpochConflictWith{CurrentEpoch: current}
 		}
 
-		canon, err := events.Canonical([]byte(`{"commit":"` + base64.RawURLEncoding.EncodeToString(commitBytes) + `"}`))
+		// acked_member_seq steigt nur (GREATEST, Vertrag: "eine kleinere Quittung senkt nicht").
+		if acksMemberSeq != nil {
+			if _, err := tx.Exec(ctx, `UPDATE mls_groups SET acked_member_seq = GREATEST(acked_member_seq, $2) WHERE room_pk = $1`, r.pk, *acksMemberSeq); err != nil {
+				return err
+			}
+		}
+
+		contentMap := map[string]any{"commit": base64.RawURLEncoding.EncodeToString(commitBytes)}
+		if acksMemberSeq != nil {
+			contentMap["acks_member_seq"] = *acksMemberSeq
+		}
+		contentRaw, err := json.Marshal(contentMap)
+		if err != nil {
+			return err
+		}
+		canon, err := events.Canonical(contentRaw)
 		if err != nil {
 			return err
 		}

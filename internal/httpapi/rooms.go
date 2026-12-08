@@ -67,6 +67,8 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 		writeErr(w, http.StatusBadRequest, "encryption_not_enabled", "Dieser Raum ist nicht für MLS eingerichtet.")
 	case errors.Is(err, rooms.ErrEncryptionRequired):
 		writeErr(w, http.StatusBadRequest, "encryption_required", "Dieser Raum ist verschlüsselt; enc muss \"mls\" sein.")
+	case errors.Is(err, rooms.ErrMembershipPending):
+		writeErr(w, http.StatusConflict, "membership_pending", "Eine Entfernung in diesem Raum ist noch nicht quittiert.")
 	case errors.As(err, &ec):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": apiError{Code: "epoch_conflict", Message: "Ein anderer Commit war schneller."}, "current_epoch": ec.CurrentEpoch})
 	case errors.Is(err, rooms.ErrNoStore):
@@ -135,17 +137,31 @@ func (s *Server) routesRooms() []Route {
 		},
 		{
 			Method: "POST", Path: "/api/v1/rooms", Auth: "Sitzung, Rolle Besitzer", Since: "M1",
-			Summary: "Legt einen Raum an (`community` oder `private`). Das Ereignis `room.created.v1` ist seine erste Position (`seq` 1). Wer einen privaten Raum anlegt, ist dessen Mitglied.",
+			Summary: "Legt einen Raum an (`community` oder `private`). Das Ereignis `room.created.v1` ist seine erste Position (`seq` 1). Wer einen privaten Raum anlegt, ist dessen Mitglied. `e2e: true` (M2 S3, optional) macht einen `private`-Raum verschlüsselt (`mls_enabled`); bei `community` mit `e2e: true` antwortet der Server `400 invalid_input` (Feld `e2e`). `e2e: true` braucht eine Sitzung mit registriertem Gerät (sonst `403 device_required`) — ohne ein Gerät gäbe es niemanden, der die MLS-Gruppe gründen kann.",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				var in struct {
 					Name       string `json:"name"`
 					Visibility string `json:"visibility"`
+					E2E        bool   `json:"e2e,omitempty"`
 				}
 				if !decode(w, r, &in) {
 					return
 				}
+				if in.E2E && in.Visibility != "private" {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "Ende-zu-Ende-Verschlüsselung geht nur bei visibility private.", Field: "e2e"}})
+					return
+				}
+				if in.E2E {
+					if s.e2eUnavailable(w) {
+						return
+					}
+					if _, err := s.e2e.RequireDeviceForSession(r.Context(), sessionFrom(r).ID); err != nil {
+						s.e2eHandleErr(w, r, err)
+						return
+					}
+				}
 				a := actorFrom(r)
-				room, err := s.rooms.CreateRoom(r.Context(), a, in.Name, in.Visibility)
+				room, err := s.rooms.CreateRoom(r.Context(), a, in.Name, in.Visibility, in.E2E)
 				if err != nil {
 					s.handleRoomErr(w, r, err)
 					return
@@ -218,8 +234,19 @@ func (s *Server) routesRooms() []Route {
 			}),
 		},
 		{
+			Method: "POST", Path: "/api/v1/rooms/{room}/leave", Auth: "Sitzung, Mitglied", Since: "M2",
+			Summary: "Verlässt einen privaten Raum (jede Rolle, auch ein Besitzer). Nur private Räume, die keine Direktnachricht sind (`400 invalid_input`: Community-Raum oder DM). In einem Ende-zu-Ende-Raum (M2 S3) schreibt es zusätzlich `room.member.v1` mit `change: \"removed\"`, wie eine Entfernung durch den Besitzer.",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				if err := s.rooms.Leave(r.Context(), actorFrom(r), r.PathValue("room")); err != nil {
+					s.handleRoomErr(w, r, err)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}),
+		},
+		{
 			Method: "PUT", Path: "/api/v1/rooms/{room}/members/{username}", Auth: "Sitzung, Rolle Besitzer", Since: "M1",
-			Summary: "Trägt ein Konto in die Mitgliederliste eines privaten Raums ein. Doppeltes Eintragen ist harmlos.",
+			Summary: "Trägt ein Konto in die Mitgliederliste eines privaten Raums ein. Doppeltes Eintragen ist harmlos. In einem Ende-zu-Ende-Raum (M2 S3) schreibt es zusätzlich `room.member.v1` mit `change: \"added\"` in derselben Transaktion und lehnt ein 51. Mitglied mit `400 too_many_members` ab.",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				if err := s.rooms.AddMember(r.Context(), actorFrom(r), r.PathValue("room"), r.PathValue("username")); err != nil {
 					s.handleRoomErr(w, r, err)
@@ -230,7 +257,7 @@ func (s *Server) routesRooms() []Route {
 		},
 		{
 			Method: "DELETE", Path: "/api/v1/rooms/{room}/members/{username}", Auth: "Sitzung, Rolle Besitzer", Since: "M1",
-			Summary: "Entfernt ein Konto aus der Mitgliederliste eines privaten Raums. Wirkt sofort, auch für offene Echtzeit-Verbindungen.",
+			Summary: "Entfernt ein Konto aus der Mitgliederliste eines privaten Raums. Wirkt sofort, auch für offene Echtzeit-Verbindungen. In einem Ende-zu-Ende-Raum (M2 S3) schreibt es zusätzlich `room.member.v1` mit `change: \"removed\"` in derselben Transaktion; bis ein passender MLS-Commit das quittiert, lehnt der Server `chat.*` mit `enc=\"mls\"` in diesem Raum mit `409 membership_pending` ab (Vertrag Abschnitt 3).",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				if err := s.rooms.RemoveMember(r.Context(), actorFrom(r), r.PathValue("room"), r.PathValue("username")); err != nil {
 					s.handleRoomErr(w, r, err)

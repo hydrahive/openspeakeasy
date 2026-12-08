@@ -301,6 +301,9 @@ func TestSchemasRejectBadMessages(t *testing.T) {
 	v.mustFail("zusätzliches Feld in der Nachricht", "content-chat-message.v1.schema.json", []byte(`{"body":"x","html":"<b>"}`))
 	v.mustFail("Raum ohne Namen", "content-room-created.v1.schema.json", []byte(`{"visibility":"private"}`))
 	v.mustFail("Raum mit falscher Sichtbarkeit", "content-room-created.v1.schema.json", []byte(`{"name":"x","visibility":"geheim"}`))
+	v.mustPass("content-room-member.v1.schema.json", []byte(`{"username":"anna","change":"removed"}`))
+	v.mustFail("Mitgliederwechsel ohne change", "content-room-member.v1.schema.json", []byte(`{"username":"anna"}`))
+	v.mustFail("Mitgliederwechsel mit falschem change", "content-room-member.v1.schema.json", []byte(`{"username":"anna","change":"kicked"}`))
 
 	// Client → Server
 	c := "ws.client.v1.schema.json"

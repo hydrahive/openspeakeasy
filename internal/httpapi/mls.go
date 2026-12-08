@@ -31,9 +31,10 @@ func (s *Server) routesMLS() []Route {
 					return
 				}
 				var in struct {
-					Epoch    int64          `json:"epoch"`
-					Commit   string         `json:"commit"`
-					Welcomes []mlsWelcomeIn `json:"welcomes"`
+					Epoch         int64          `json:"epoch"`
+					Commit        string         `json:"commit"`
+					Welcomes      []mlsWelcomeIn `json:"welcomes"`
+					AcksMemberSeq *int64         `json:"acks_member_seq,omitempty"`
 				}
 				if !decodeWithLimit(w, r, &in, int64(rooms.MaxMLSCommitBytes+rooms.MaxMLSWelcomeBytes*8+4096)) {
 					return
@@ -76,8 +77,12 @@ func (s *Server) routesMLS() []Route {
 					welcomes = append(welcomes, rooms.MLSWelcomeInput{DeviceID: deviceID, Welcome: welBytes})
 				}
 
+				if in.AcksMemberSeq != nil && *in.AcksMemberSeq < 1 {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "acks_member_seq muss eine gültige Position sein.", Field: "acks_member_seq"}})
+					return
+				}
 				a := actorFrom(r)
-				res, err := s.rooms.AddMLSCommit(r.Context(), a, r.PathValue("room"), in.Epoch, commitBytes, parsed.GroupID, welcomes)
+				res, err := s.rooms.AddMLSCommit(r.Context(), a, r.PathValue("room"), in.Epoch, commitBytes, parsed.GroupID, welcomes, in.AcksMemberSeq)
 				if err != nil {
 					s.handleRoomErr(w, r, err)
 					return

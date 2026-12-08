@@ -69,7 +69,7 @@ func msg(body string) json.RawMessage {
 
 func (f *fixture) room(a Actor, vis string) Room {
 	f.t.Helper()
-	r, err := f.svc.CreateRoom(context.Background(), a, "Allgemein", vis)
+	r, err := f.svc.CreateRoom(context.Background(), a, "Allgemein", vis, false)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -110,18 +110,18 @@ func TestCreateRoomWritesFirstEventAndKeyIsStable(t *testing.T) {
 func TestOnlyOwnerCreatesRooms(t *testing.T) {
 	f := newFixture(t)
 	m := f.user("member", "anna")
-	_, err := f.svc.CreateRoom(context.Background(), m, "X", "community")
+	_, err := f.svc.CreateRoom(context.Background(), m, "X", "community", false)
 	var fb ErrForbidden
 	if !errors.As(err, &fb) {
 		t.Fatalf("Mitglied darf keinen Raum anlegen: %v", err)
 	}
 	owner := f.user("owner", "chef")
 	for _, bad := range []string{"", "   ", strings.Repeat("a", 65), "x\x00y", "a\nb"} {
-		if _, err := f.svc.CreateRoom(context.Background(), owner, bad, "community"); err == nil {
+		if _, err := f.svc.CreateRoom(context.Background(), owner, bad, "community", false); err == nil {
 			t.Errorf("Name %q muss abgelehnt werden", bad)
 		}
 	}
-	if _, err := f.svc.CreateRoom(context.Background(), owner, "ok", "geheim"); err == nil {
+	if _, err := f.svc.CreateRoom(context.Background(), owner, "ok", "geheim", false); err == nil {
 		t.Error("unbekannte Sichtbarkeit muss abgelehnt werden")
 	}
 }
