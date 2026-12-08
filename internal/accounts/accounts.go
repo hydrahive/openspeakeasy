@@ -821,6 +821,31 @@ func (s *Service) RevokeAllSessions(ctx context.Context, userID int64) (int64, e
 	return tag.RowsAffected(), nil
 }
 
+// VerifyPassword prüft nur das aktuelle Passwort (ohne es zu ändern) — für Bestätigungen wie
+// "Konto zurücksetzen" (M2 S6, Vertrag docs/entwicklung/m2-s6-vertrag.md Abschnitt 7), die kein
+// neues Passwort brauchen. Dieselbe Sperre wie ChangePassword (Prüfbericht B2: Fehlversuche zählen,
+// gleiche Dauer bei unbekanntem Konto wie bei falschem Passwort).
+func (s *Service) VerifyPassword(ctx context.Context, userID int64, pw string) error {
+	var username, hash string
+	if err := s.db.Pool.QueryRow(ctx, "SELECT username, password_hash FROM users WHERE id = $1", userID).Scan(&username, &hash); err != nil {
+		return err
+	}
+	slot, err := s.throttleReserve(ctx, "password", username, fmt.Sprintf("konto-%d", userID))
+	if err != nil {
+		return err
+	}
+	ok, err := s.verify(ctx, pw, hash)
+	if err != nil {
+		s.throttleRelease(slot)
+		return err
+	}
+	if !ok {
+		return ErrInput{"password", "Das Passwort ist falsch."}
+	}
+	s.throttleRelease(slot)
+	return nil
+}
+
 // CountUsers liefert die Zahl der Konten (für GET /api/v1/admin/status).
 func (s *Service) CountUsers(ctx context.Context) (int64, error) {
 	var n int64

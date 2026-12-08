@@ -76,6 +76,10 @@ func New(d *db.DB) *Service {
 
 func (s *Service) now() time.Time { return s.clock() }
 
+// SetClock ersetzt die Uhr (für Tests der Kopplungs-Frist, Vertrag M2 S6 Abschnitt 2b: "gültig 10
+// Minuten" — ohne das ließe sich das Ablaufen nur mit einem echten 10-Minuten-Schlaf testen).
+func (s *Service) SetClock(f func() time.Time) { s.clock = f }
+
 // Device ist ein registriertes Gerät.
 type Device struct {
 	DeviceID    []byte
@@ -97,73 +101,80 @@ type RegisterDeviceInput struct {
 // RegisterDevice registriert ein Gerät für das Konto userID und bindet es an sessionID (Zuordnung
 // Sitzung→Gerät). Ist noch kein Kontoschlüssel gesetzt und AccountKey mitgegeben, wird er jetzt
 // gesetzt; ist schon einer gesetzt, muss ein mitgegebener gleich sein (Wechsel geht in S1 nicht).
-func (s *Service) RegisterDevice(ctx context.Context, userID, sessionID int64, in RegisterDeviceInput) (createdAt time.Time, err error) {
+// accountKeySet meldet, ob das Konto NACH dieser Registrierung einen Kontoschlüssel hat (Vertrag M2
+// S6 Abschnitt 2a: "Neu: Die Antwort enthält account_key_set") — ein weiteres Gerät ohne eigenen
+// AccountKey bei einem Konto MIT Kontoschlüssel ist dabei ausdrücklich erlaubt (es braucht erst die
+// Kopplung, Abschnitt 1/2b–2e, um den Kontoschlüssel zu bekommen).
+func (s *Service) RegisterDevice(ctx context.Context, userID, sessionID int64, in RegisterDeviceInput) (createdAt time.Time, accountKeySet bool, err error) {
 	if len(in.DeviceID) != DeviceIDLen {
-		return time.Time{}, ErrInput{"device_id", "device_id muss 16 Byte lang sein."}
+		return time.Time{}, false, ErrInput{"device_id", "device_id muss 16 Byte lang sein."}
 	}
 	if len(in.DeviceKey) != Ed25519KeyLen {
-		return time.Time{}, ErrInput{"device_key", "device_key muss 32 Byte lang sein (Ed25519 öffentlich)."}
+		return time.Time{}, false, ErrInput{"device_key", "device_key muss 32 Byte lang sein (Ed25519 öffentlich)."}
 	}
 	if len([]rune(in.DisplayName)) == 0 || len([]rune(in.DisplayName)) > MaxDisplayNameRunes {
-		return time.Time{}, ErrInput{"display_name", "display_name muss 1 bis 64 Zeichen lang sein."}
+		return time.Time{}, false, ErrInput{"display_name", "display_name muss 1 bis 64 Zeichen lang sein."}
 	}
 	if in.AccountKey != nil && len(in.AccountKey) != Ed25519KeyLen {
-		return time.Time{}, ErrInput{"account_key", "account_key muss 32 Byte lang sein (Ed25519 öffentlich)."}
+		return time.Time{}, false, ErrInput{"account_key", "account_key muss 32 Byte lang sein (Ed25519 öffentlich)."}
 	}
 
 	tx, err := s.db.Pool.Begin(ctx)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	// Kontoschlüssel: lesen (mit Zeilensperre, damit zwei gleichzeitige erste Registrierungen sich
 	// nicht gegenseitig überholen) und ggf. setzen/prüfen.
 	var existingAccountKey []byte
+	hasAccountKey := false
 	err = tx.QueryRow(ctx, `SELECT account_key FROM e2e_account_keys WHERE user_id = $1 FOR UPDATE`, userID).Scan(&existingAccountKey)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		if len(in.AccountKey) == Ed25519KeyLen {
 			if _, err := tx.Exec(ctx, `INSERT INTO e2e_account_keys (user_id, account_key) VALUES ($1, $2)`, userID, in.AccountKey); err != nil {
-				return time.Time{}, err
+				return time.Time{}, false, err
 			}
+			hasAccountKey = true
 		}
 		// Ohne AccountKey und ohne vorhandenen Kontoschlüssel: in S1 zulässig (z. B. weiteres Gerät,
 		// bevor die erste Geräteliste geschrieben wurde); der Vertrag verlangt den Kontoschlüssel nur
 		// "beim allerersten Gerät", erzwingt ihn aber nicht serverseitig an dieser Stelle.
 	case err != nil:
-		return time.Time{}, err
+		return time.Time{}, false, err
 	default:
 		if len(in.AccountKey) == Ed25519KeyLen && !bytesEqual(in.AccountKey, existingAccountKey) {
-			return time.Time{}, ErrAccountKeyMismatch
+			return time.Time{}, false, ErrAccountKeyMismatch
 		}
+		hasAccountKey = true
 	}
 
 	// Sitzung hat schon ein Gerät?
 	var sessionDeviceCount int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM e2e_devices WHERE session_id = $1`, sessionID).Scan(&sessionDeviceCount); err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
 	if sessionDeviceCount > 0 {
-		return time.Time{}, ErrSessionHasDevice
+		return time.Time{}, false, ErrSessionHasDevice
 	}
 
 	// device_id schon vergeben?
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM e2e_devices WHERE device_id = $1)`, in.DeviceID).Scan(&exists); err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
 	if exists {
-		return time.Time{}, ErrDeviceExists
+		return time.Time{}, false, ErrDeviceExists
 	}
 
 	// Zahl aktiver Geräte (Grenze 20).
 	var activeCount int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM e2e_devices WHERE user_id = $1 AND revoked_at IS NULL`, userID).Scan(&activeCount); err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
 	if activeCount >= MaxDevicesPerAccount {
-		return time.Time{}, ErrTooManyDevices
+		return time.Time{}, false, ErrTooManyDevices
 	}
 
 	now := s.now()
@@ -171,14 +182,14 @@ func (s *Service) RegisterDevice(ctx context.Context, userID, sessionID int64, i
 		`INSERT INTO e2e_devices (device_id, user_id, session_id, device_key, display_name, created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
 		in.DeviceID, userID, sessionID, in.DeviceKey, in.DisplayName, now); err != nil {
 		if db.IsUniqueViolation(err) {
-			return time.Time{}, ErrDeviceExists
+			return time.Time{}, false, ErrDeviceExists
 		}
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
-	return now, nil
+	return now, hasAccountKey, nil
 }
 
 // DeviceForSession liefert das Gerät, das an diese Sitzung gebunden ist (für "Sitzung mit
@@ -277,81 +288,97 @@ type PutDeviceListInput struct {
 // PutDeviceList schreibt eine neue Geräteliste (Endpunkt 5). userID/userIDStr sind Konto und
 // Kennung der Sitzung ("user_id in den Bytes ist das Konto der Sitzung").
 func (s *Service) PutDeviceList(ctx context.Context, userID int64, userIDStr string, in PutDeviceListInput) (int64, error) {
-	if len(in.Signature) != SignatureLen {
-		return 0, ErrBadSignature
-	}
-
 	tx, err := s.db.Pool.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if _, err := s.writeDeviceListTx(ctx, tx, userID, userIDStr, in); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return in.Version, nil
+}
+
+// writeDeviceListTx prüft und schreibt eine neue Geräteliste INNERHALB einer laufenden Transaktion
+// (dieselben Prüfungen wie der Vertrag für Endpunkt 5: Signatur mit dem Kontoschlüssel, type,
+// user_id, version = gespeicherte + 1, jedes Gerät bekannt und nicht widerrufen). Von PutDeviceList
+// (eigene Transaktion) UND CompletePairing (M2 S6, Abschnitt 2d: "in einer Transaktion" zusammen mit
+// dem Siegel) genutzt — keine Kopie der Prüfungen, Vertrag docs/entwicklung/m2-s6-vertrag.md.
+// Liefert die geparste Liste zurück (CompletePairing braucht sie, um zu prüfen, dass N darin steht).
+func (s *Service) writeDeviceListTx(ctx context.Context, tx pgx.Tx, userID int64, userIDStr string, in PutDeviceListInput) (canonicalDeviceList, error) {
+	if len(in.Signature) != SignatureLen {
+		return canonicalDeviceList{}, ErrBadSignature
+	}
+
 	var accountKey []byte
 	if err := tx.QueryRow(ctx, `SELECT account_key FROM e2e_account_keys WHERE user_id = $1`, userID).Scan(&accountKey); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Ohne Kontoschlüssel kann keine Signatur gültig sein.
-			return 0, ErrBadSignature
+			return canonicalDeviceList{}, ErrBadSignature
 		}
-		return 0, err
+		return canonicalDeviceList{}, err
 	}
 
 	// Signatur über GENAU die vom Client gesendeten Bytes, mit dem Kontext-Präfix. Der Server bildet
 	// die kanonische Form NICHT selbst nach.
 	signed := append([]byte(SignContext), in.List...)
 	if !ed25519.Verify(ed25519.PublicKey(accountKey), signed, in.Signature) {
-		return 0, ErrBadSignature
+		return canonicalDeviceList{}, ErrBadSignature
 	}
 
 	var parsed canonicalDeviceList
 	if err := json.Unmarshal(in.List, &parsed); err != nil {
-		return 0, ErrInput{"list", "list ist kein gültiges JSON-Objekt."}
+		return canonicalDeviceList{}, ErrInput{"list", "list ist kein gültiges JSON-Objekt."}
 	}
 	if parsed.Type != ListType {
-		return 0, ErrInput{"list", fmt.Sprintf("type muss %q sein.", ListType)}
+		return canonicalDeviceList{}, ErrInput{"list", fmt.Sprintf("type muss %q sein.", ListType)}
 	}
 	if parsed.UserID != userIDStr {
-		return 0, ErrUserMismatch
+		return canonicalDeviceList{}, ErrUserMismatch
 	}
 	if parsed.Version != in.Version {
-		return 0, ErrInput{"version", "version im JSON passt nicht zu version in den Bytes."}
+		return canonicalDeviceList{}, ErrInput{"version", "version im JSON passt nicht zu version in den Bytes."}
 	}
 
 	// version muss genau gespeicherte + 1 sein (erste Liste: 1).
 	var currentVersion int64
-	err = tx.QueryRow(ctx, `SELECT version FROM e2e_device_lists WHERE user_id = $1 FOR UPDATE`, userID).Scan(&currentVersion)
+	err := tx.QueryRow(ctx, `SELECT version FROM e2e_device_lists WHERE user_id = $1 FOR UPDATE`, userID).Scan(&currentVersion)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		currentVersion = 0
 	case err != nil:
-		return 0, err
+		return canonicalDeviceList{}, err
 	}
 	if in.Version != currentVersion+1 {
-		return 0, ErrVersionConflictWith{Current: currentVersion}
+		return canonicalDeviceList{}, ErrVersionConflictWith{Current: currentVersion}
 	}
 
 	// Jedes Gerät in der Liste muss für dieses Konto registriert und nicht widerrufen sein.
 	rows, err := tx.Query(ctx, `SELECT device_id FROM e2e_devices WHERE user_id = $1 AND revoked_at IS NULL`, userID)
 	if err != nil {
-		return 0, err
+		return canonicalDeviceList{}, err
 	}
 	known := map[string]bool{}
 	for rows.Next() {
 		var id []byte
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return 0, err
+			return canonicalDeviceList{}, err
 		}
 		known[string(id)] = true
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return canonicalDeviceList{}, err
 	}
 	for _, dv := range parsed.Devices {
 		raw, derr := decodeB64URL(dv.DeviceID)
 		if derr != nil || !known[string(raw)] {
-			return 0, ErrUnknownDevice
+			return canonicalDeviceList{}, ErrUnknownDevice
 		}
 	}
 
@@ -361,12 +388,9 @@ func (s *Service) PutDeviceList(ctx context.Context, userID int64, userIDStr str
 		ON CONFLICT (user_id) DO UPDATE SET version = EXCLUDED.version, list = EXCLUDED.list,
 			signature = EXCLUDED.signature, updated_at = EXCLUDED.updated_at`,
 		userID, in.Version, in.List, in.Signature, now); err != nil {
-		return 0, err
+		return canonicalDeviceList{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
-	return in.Version, nil
+	return parsed, nil
 }
 
 func bytesEqual(a, b []byte) bool {

@@ -102,6 +102,12 @@ func NewServer(d Deps) *Server {
 		rateLimiterConfig{Interval: perSecToInterval(orDefault(cfg.RateUploadsPerSec, 2)), Burst: orDefaultInt(cfg.RateUploadsBurst, 10)},
 		// 30 Claims je Minute und Sitzung (Vertrag M2 S1, Endpunkt 3): Burst = 30, Nachfüllrate 30/Minute.
 		rateLimiterConfig{Interval: time.Minute / 30, Burst: 30},
+		// 5 Lookup-Versuche je 10 Minuten und Konto (Vertrag M2 S6, Abschnitt 2c): Burst = 5, danach
+		// erst nach 10 Minuten wieder ein Token. Zählt jeden Versuch (nicht nur Fehlversuche, anders
+		// als der Vertragswortlaut) — der vorhandene Token-Bucket kennt kein Zurückgeben bei Erfolg;
+		// das ist nicht schlimmer als der Vertrag (ein richtiger Code braucht nie 5 Versuche) und
+		// erfüllt den eigentlichen Zweck (ein 6-stelliger Code bleibt unerratbar).
+		rateLimiterConfig{Interval: e2e.PairingLookupWindow / e2e.PairingLookupMax, Burst: e2e.PairingLookupMax},
 		now,
 	)
 	return s
@@ -183,6 +189,7 @@ func (s *Server) routes() []Route {
 	all := append(append(append(base, s.routesAuth()...), s.routesRooms()...), append(s.routesAttachments(), s.routesWS()...)...)
 	all = append(all, s.routesAdmin()...)
 	all = append(all, s.routesE2E()...)
+	all = append(all, s.routesPairing()...)
 	return append(all, s.routesMLS()...)
 }
 

@@ -86,6 +86,20 @@ func (s *Server) sendDeviceListChanged(userID string, version int64) {
 	}
 }
 
+// sendPairingCompleted meldet N (das koppelnde Gerät), dass die Kopplung abgeschlossen ist (M2 S6,
+// Vertrag Abschnitt 2d: "an Ns Sitzung e2e.pairing_completed {pairing_id}"), falls N gerade
+// verbunden ist. Ohne diesen Weckruf bleibt das Abfragen alle 3 Sekunden (Abschnitt 2e) der
+// verlässliche Weg — wie bei sendMLSWelcome nur eine Abkürzung.
+func (s *Server) sendPairingCompleted(ctx context.Context, deviceID []byte, pairingID string) {
+	sessionID, ok, err := s.e2e.SessionIDForDevice(ctx, deviceID)
+	if err != nil || !ok {
+		return
+	}
+	for _, w := range s.e2eConns.bySessionSnapshot(sessionID) {
+		_ = w.write(wsOut{Type: "e2e.pairing_completed", PairingID: pairingID})
+	}
+}
+
 // sendMLSWelcome meldet dem betroffenen, gerade verbundenen Gerät sofort ein neues Welcome (M2 S2,
 // Vertrag Abschnitt 2: "kein Chiffrat in der WS-Nachricht — nur ein Weckruf"). Ist das Gerät nicht
 // verbunden, passiert nichts (sessionIDForDevice liefert ok=false) — die Abholung über GET

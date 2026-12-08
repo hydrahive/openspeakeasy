@@ -202,7 +202,11 @@ type LowDevice struct {
 // freie normale Paket; bleibt keines, kommt (falls vorhanden) das last_resort-Paket, das NICHT als
 // abgeholt markiert wird (bleibt liegen, Vertrag + RFC 9420 §16.8). Fehlt auch das: device_id in
 // Missing, kein Fehler.
-func (s *Service) ClaimKeyPackages(ctx context.Context, targetUserID int64) (ClaimResult, error) {
+//
+// onlyDeviceIDs ist das gezielte Abholen (M2 S6, Vertrag Abschnitt 2g): nil/leer = alle aktiven
+// Geräte (wie bisher); sonst NUR diese Geräte — unbekannte oder widerrufene device_ids landen in
+// Missing statt eines Fehlers (Vertrag: "unbekannte/widerrufene stehen in missing").
+func (s *Service) ClaimKeyPackages(ctx context.Context, targetUserID int64, onlyDeviceIDs [][]byte) (ClaimResult, error) {
 	var version int64
 	if err := s.db.Pool.QueryRow(ctx, `SELECT version FROM e2e_device_lists WHERE user_id = $1`, targetUserID).Scan(&version); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -215,6 +219,7 @@ func (s *Service) ClaimKeyPackages(ctx context.Context, targetUserID int64) (Cla
 	if err != nil {
 		return ClaimResult{}, err
 	}
+	activeDevices := map[string]bool{}
 	var deviceIDs [][]byte
 	for rows.Next() {
 		var id []byte
@@ -222,6 +227,7 @@ func (s *Service) ClaimKeyPackages(ctx context.Context, targetUserID int64) (Cla
 			rows.Close()
 			return ClaimResult{}, err
 		}
+		activeDevices[string(id)] = true
 		deviceIDs = append(deviceIDs, id)
 	}
 	rows.Close()
@@ -230,6 +236,18 @@ func (s *Service) ClaimKeyPackages(ctx context.Context, targetUserID int64) (Cla
 	}
 
 	res := ClaimResult{DeviceListVersion: version}
+	if onlyDeviceIDs != nil {
+		// Gezieltes Abholen: nur die angefragten, unbekannte/widerrufene direkt in Missing.
+		deviceIDs = nil
+		for _, id := range onlyDeviceIDs {
+			if activeDevices[string(id)] {
+				deviceIDs = append(deviceIDs, id)
+			} else {
+				res.Missing = append(res.Missing, id)
+			}
+		}
+	}
+
 	for _, devID := range deviceIDs {
 		cp, low, err := s.claimOneDevice(ctx, devID)
 		if err != nil {

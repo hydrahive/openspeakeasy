@@ -220,6 +220,14 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		// Konto; die Prüfung von Besitz/Signatur/Umhängen übernimmt bind_test.go im Detail.
 		"GET /api/v1/e2e/devices/{device_id}/session":  false,
 		"POST /api/v1/e2e/devices/{device_id}/session": false,
+		// Mehrere Geräte je Konto, Kopplung per Code (M2 S6, ADR 0016): jedes angemeldete Konto; die
+		// Prüfung von Code/Signatur/Reset übernehmen pairing_test.go und revoke_test.go im Detail.
+		"POST /api/v1/e2e/pairing":                       false,
+		"POST /api/v1/e2e/pairing/lookup":                false,
+		"POST /api/v1/e2e/pairing/{pairing_id}/complete": false,
+		"GET /api/v1/e2e/pairing/{pairing_id}":           false,
+		"DELETE /api/v1/e2e/devices/{device_id}":         false,
+		"POST /api/v1/e2e/account/reset":                 false,
 		// Verschlüsselte Direktnachrichten (M2 S2, ADR 0016): Mitglied des Raums, Gerät der Sitzung;
 		// den Raumzugriff prüft T3, 409/epoch_conflict und Formfehler prüft mls_test.go im Detail.
 		"POST /api/v1/rooms/{room}/mls/commits": false,
@@ -250,6 +258,7 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		path = strings.ReplaceAll(path, "{username}", "nobody")
 		path = strings.ReplaceAll(path, "{device_id}", "AAAAAAAAAAAAAAAA")
 		path = strings.ReplaceAll(path, "{user_id}", "@nobody:a.example.org")
+		path = strings.ReplaceAll(path, "{pairing_id}", "AAAAAAAAAAAAAAAA")
 		if r := e.do(method, path, map[string]any{}, nil); r.Code != 401 {
 			t.Errorf("%s ohne Anmeldung: %d statt 401", k, r.Code)
 		}

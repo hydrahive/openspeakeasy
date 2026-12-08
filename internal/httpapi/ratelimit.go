@@ -92,14 +92,19 @@ type rateLimiters struct {
 	// über die SITZUNG, nicht das Konto: Mehrere Geräte/Sitzungen desselben Kontos sollen sich nicht
 	// gegenseitig die Claims wegnehmen, anders als bei den übrigen (kontobezogenen) Drosseln.
 	e2eClaims *rateLimiter
+	// pairingLookup drosselt 2c (M2 S6, Vertrag: "höchstens 5 Fehlversuche je Konto in 10 Minuten") -
+	// über das KONTO (wie die übrigen kontobezogenen Drosseln): A soll den Code nicht beliebig oft
+	// über mehrere eigene Sitzungen/Geräte hinweg raten können.
+	pairingLookup *rateLimiter
 }
 
-func newRateLimiters(msg, call, upload, e2eClaims rateLimiterConfig, now func() time.Time) *rateLimiters {
+func newRateLimiters(msg, call, upload, e2eClaims, pairingLookup rateLimiterConfig, now func() time.Time) *rateLimiters {
 	return &rateLimiters{
-		messages:  newRateLimiter(msg, now),
-		calls:     newRateLimiter(call, now),
-		uploads:   newRateLimiter(upload, now),
-		e2eClaims: newRateLimiter(e2eClaims, now),
+		messages:      newRateLimiter(msg, now),
+		calls:         newRateLimiter(call, now),
+		uploads:       newRateLimiter(upload, now),
+		e2eClaims:     newRateLimiter(e2eClaims, now),
+		pairingLookup: newRateLimiter(pairingLookup, now),
 	}
 }
 
