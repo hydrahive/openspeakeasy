@@ -3,6 +3,7 @@ package httpapi
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -28,6 +29,46 @@ func (e *env) send(c *http.Cookie, room, body, txn string) resp {
 	}, c)
 }
 
+// tlsVarBytes kodiert ein Feld nach RFC 9420 §2.1.2 (nur die 1-Byte- und 2-Byte-Präfixe, hier
+// ausreichend für Testdaten im Wortsinn "nicht länger als 63 Byte").
+func tlsVarBytes(b []byte) []byte {
+	if len(b) >= 64 {
+		panic("tlsVarBytes: Testhelfer nur für kurze Felder")
+	}
+	return append([]byte{byte(len(b))}, b...)
+}
+
+// minimalMLSCommit baut die kürzesten Bytes, die ParseCommit (internal/e2e/mlsmessage.go) als
+// gültigen Commit liest: MLSMessage mit wire_format=mls_private_message, content_type=commit,
+// gegebener group_id, leere authenticated_data/encrypted_sender_data/ciphertext (deren Inhalt prüft
+// der Server ohnehin nicht). Für Tests, die nur bis zur Mitgliedschafts-/Epochenprüfung kommen
+// müssen, nicht für echte MLS-Semantik.
+func minimalMLSCommit(groupID string) []byte { return minimalMLSPrivate(groupID, 0, 3) }
+
+// minimalMLSPrivate baut eine minimale PrivateMessage mit Epoche und content_type (1 application,
+// 3 commit) im Klartext-Kopf.
+func minimalMLSPrivate(groupID string, epoch uint64, contentType byte) []byte {
+	out := []byte{0, 1, 0, 2} // version=mls10(1), wire_format=mls_private_message(2)
+	out = append(out, tlsVarBytes([]byte(groupID))...)
+	out = binary.BigEndian.AppendUint64(out, epoch)
+	out = append(out, contentType)
+	out = append(out, tlsVarBytes(nil)...) // authenticated_data
+	out = append(out, tlsVarBytes(nil)...) // encrypted_sender_data
+	out = append(out, tlsVarBytes(nil)...) // ciphertext
+	return out
+}
+
+// minimalMLSWelcome baut die kürzesten Bytes, die ParseWelcome (internal/e2e/mlsmessage.go) als
+// gültiges Welcome liest: MLSMessage mit wire_format=mls_welcome, cipher_suite egal (nicht geprüft),
+// keine Secrets, leeres encrypted_group_info.
+func minimalMLSWelcome() []byte {
+	out := []byte{0, 1, 0, 3}              // version=mls10(1), wire_format=mls_welcome(3)
+	out = append(out, 0, 1)                // cipher_suite (Wert irrelevant für die Formprüfung)
+	out = append(out, tlsVarBytes(nil)...) // secrets: leere Liste
+	out = append(out, tlsVarBytes(nil)...) // encrypted_group_info
+	return out
+}
+
 // T3, zweiter Teil: Jede raumbezogene Route verweigert einem Nicht-Mitglied eines privaten Raums den Zugriff
 // mit 403, und einem unbekannten Raum antwortet sie mit 404. Die Liste führt alle Routen mit {room}:
 // Eine neue Raum-Route, die hier fehlt, lässt den Test scheitern.
@@ -37,12 +78,16 @@ func TestRoomRoutesDenyNonMembersEverywhere(t *testing.T) {
 	anna := e.account(accounts.RoleMember, "anna")
 	e.account(accounts.RoleMember, "bob")
 	priv := e.createRoom(owner, "Geheim", "private")
+	// mls/commits braucht ein registriertes Gerät der Sitzung (wie e2e-Endpunkte); ohne das käme vor
+	// der Raum-/Mitgliedschaftsprüfung schon 403 device_required statt des erwarteten 403/404 hier.
+	e.registerDeviceWithKey(anna, "annas Handy", randBytes(t, ed25519.PublicKeySize))
 
 	type call struct {
 		method, path string
 		body         any
 	}
 	msgBody := map[string]any{"type": "chat.message.v1", "content": map[string]any{"body": "x"}, "txn_id": "t1"}
+	mlsBody := map[string]any{"epoch": 0, "commit": base64.RawURLEncoding.EncodeToString(minimalMLSCommit(priv)), "welcomes": []any{}}
 	calls := map[string]call{
 		"GET /api/v1/rooms/{room}/events":                {"GET", "/api/v1/rooms/{room}/events", nil},
 		"POST /api/v1/rooms/{room}/events":               {"POST", "/api/v1/rooms/{room}/events", msgBody},
@@ -51,6 +96,7 @@ func TestRoomRoutesDenyNonMembersEverywhere(t *testing.T) {
 		"PUT /api/v1/rooms/{room}/read":                  {"PUT", "/api/v1/rooms/{room}/read", map[string]any{"seq": 1}},
 		"GET /api/v1/rooms/{room}/members":               {"GET", "/api/v1/rooms/{room}/members", nil},
 		"POST /api/v1/rooms/{room}/attachments":          {"POST", "/api/v1/rooms/{room}/attachments?name=a.txt", nil},
+		"POST /api/v1/rooms/{room}/mls/commits":          {"POST", "/api/v1/rooms/{room}/mls/commits", mlsBody},
 	}
 	// Vollständigkeit: jede Route der Tabelle mit {room} muss hier stehen
 	for _, d := range Docs() {

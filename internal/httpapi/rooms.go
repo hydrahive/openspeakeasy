@@ -56,11 +56,16 @@ func roomView(a rooms.Actor, r rooms.Room) roomJSON {
 func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error) {
 	var fb rooms.ErrForbidden
 	var ie rooms.ErrInput
+	var ec rooms.ErrEpochConflictWith
 	switch {
 	case errors.As(err, &fb):
 		writeErr(w, http.StatusForbidden, "forbidden", "Dafür fehlt dir die Berechtigung.")
 	case errors.Is(err, rooms.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", "Diesen Raum gibt es nicht.")
+	case errors.Is(err, rooms.ErrNotMLSEnabled):
+		writeErr(w, http.StatusBadRequest, "encryption_not_enabled", "Dieser Raum ist nicht für MLS eingerichtet.")
+	case errors.As(err, &ec):
+		writeJSON(w, http.StatusConflict, map[string]any{"error": apiError{Code: "epoch_conflict", Message: "Ein anderer Commit war schneller."}, "current_epoch": ec.CurrentEpoch})
 	case errors.Is(err, rooms.ErrNoStore):
 		writeErr(w, http.StatusServiceUnavailable, "attachments_off", "Anhänge sind auf diesem Server nicht eingerichtet.")
 	case errors.Is(err, rooms.ErrInsufficientStorage):

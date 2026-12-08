@@ -14,6 +14,12 @@ import (
 // Enc nennt, ob der Inhalt im Klartext steht. In M1 ist es immer EncClear.
 const EncClear = "clear"
 
+// EncMLS nennt, dass content Chiffrat ist (MLS, M2 Scheibe 2, Vertrag docs/entwicklung/m2-s2-vertrag.md):
+// bei chat.message.v1/chat.edit.v1/chat.delete.v1 ist content dann {"ciphertext":"…"}, bei
+// mls.commit.v1 ist content {"commit":"…"}. Der Server prüft dabei nur Form (lesbare MLSMessage),
+// nicht den Inhalt — die Hülle selbst (dieses Package) bleibt in jedem Fall Klartext-Metadaten.
+const EncMLS = "mls"
+
 // Event ist die Ereignis-Hülle (Nahtstelle N2). Die Felder entsprechen dem Plan, Abschnitt 5.7.
 type Event struct {
 	EventID  string          `json:"event_id"`

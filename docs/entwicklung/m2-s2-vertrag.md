@@ -48,7 +48,7 @@ Recht: Mitglied des Raums, Sitzung mit registriertem Gerät (wie S1 Endpunkt 3).
 
 Anfrage:
 ```json
-{"epoch":3, "commit":"<MLSMessage wire_format=mls_commit, TLS-kodiert>",
+{"epoch":3, "commit":"<MLSMessage wire_format=mls_private_message, content_type=commit, TLS-kodiert>",
  "welcomes":[{"device_id":"…","welcome":"<MLSMessage wire_format=mls_welcome>"}]}
 ```
 Antwort `200`: `{"epoch":4}` (die neue, jetzt gültige Epoche).
@@ -62,9 +62,12 @@ Antwort `200`: `{"epoch":4}` (die neue, jetzt gültige Epoche).
     Commits nach (Abholen, unten), wendet sie lokal an, baut seinen eigenen Commit **neu** gegen die neue Epoche
     und versucht es erneut. Kein automatischer Rückzug im Server — das bleibt Client-Logik wie bei jedem
     MLS-Client.
-- **Form, keine MLS-Logik:** Der Server prüft nur, dass `commit` als `MLSMessage` mit `wire_format = mls_commit`
-  lesbar ist und zur Gruppe (`group_id = room_id`) passt, und dass jedes `welcome` als `MLSMessage` mit
-  `wire_format = mls_welcome` lesbar ist. Er prüft **nicht**, ob der Commit kryptografisch gültig ist (das kann er
+- **Form, keine MLS-Logik:** Ein eigenes `wire_format` für Commits gibt es in RFC 9420 nicht. Ein Commit reist als
+  `MLSMessage` mit `wire_format = mls_private_message`; im unverschlüsselten Kopf stehen `group_id`, `epoch` und
+  `content_type`. Der Server prüft nur: lesbar, `content_type = commit`, `group_id = room_id`, Epoche im Kopf
+  gleich `epoch` der Anfrage (sonst `400 invalid_input`), und jedes `welcome` ist als `MLSMessage` mit
+  `wire_format = mls_welcome` lesbar. Umgekehrt müssen Nachrichten (`chat.*`, Abschnitt 3) `content_type =
+  application` haben; einen Commit im Nachrichtenweg lehnt der Server mit `400 invalid_input` ab. Er prüft **nicht**, ob der Commit kryptografisch gültig ist (das kann er
   nicht, er hat keinen privaten Schlüssel) — Fehlerbehandlung bei einem *inhaltlich* falschen Commit ist
   Client-Sache (der Empfänger lehnt beim Anwenden ab, siehe Abschnitt 5).
 - **Speicherung** (Migration im Entwurf unten): Jeder angenommene Commit wird als **Ereignis** `mls.commit.v1`
@@ -176,7 +179,7 @@ Versuch bekommt `409 epoch_conflict`, sieht beim Nachholen, dass das Gerät scho
 **Backend (Go-Tests gegen echtes PostgreSQL, mit Gegenprobe):**
 - Zwei gleichzeitige Commits auf derselben Epoche: genau einer bekommt `200`, der andere `409 epoch_conflict`
   mit der jetzt gültigen `current_epoch` (20 gleichzeitige Versuche, Test wie S1 „KeyPackage genau einmal“).
-- Ein Commit mit falscher Form (kein `mls_commit`) wird abgelehnt, `current_epoch` bleibt unverändert.
+- Ein Commit mit falscher Form (nicht lesbar, `content_type` nicht commit, fremde `group_id`, Epoche im Kopf ungleich Anfrage) wird abgelehnt, `current_epoch` bleibt unverändert.
 - Welcomes werden je Gerät genau einmal über `GET …/mls/welcomes` ausgeliefert (kein zweites Mal).
 - `chat.message.v1` mit `enc="mls"` in einem `mls_enabled=false`-Raum: `400 encryption_not_enabled`; umgekehrt
   `400 encryption_required`.

@@ -228,6 +228,20 @@ Zwei neue Ereignisse im Echtzeit-Kanal (`ws.server.v1.schema.json`):
 - `e2e.key_packages_low`: an die Sitzung, die an das betroffene Gerät gebunden ist, sobald weniger als 10 normale KeyPackages übrig sind.
 - `e2e.device_list_changed`: an alle offenen Sitzungen des Servers, nachdem ein Konto eine neue Geräteliste geschrieben hat (S1: ohne gezielte Auswahl der Betroffenen).
 
+## Verschlüsselte Direktnachrichten (M2 Scheibe 2, Teil A)
+
+Vertrag `docs/entwicklung/m2-s2-vertrag.md`. Eine verschlüsselte Direktnachricht ist eine MLS-Gruppe, deren
+Gruppen-ID gleich der `room_id` ist. `POST /api/v1/rooms/{room}/mls/commits` ordnet die Commits je Gruppe über
+eine **Epoche**: Der Server nimmt einen Commit nur an, wenn die mitgeschickte `epoch` genau der gespeicherten
+entspricht (atomar), sonst `409 epoch_conflict` mit der jetzt gültigen Epoche; die erste Epoche (0) legt der
+Server beim ersten erfolgreichen Commit selbst an. Ein angenommener Commit wird als Ereignis `mls.commit.v1`
+(`enc = "mls"`) in die normale Ereigniskette des Raums eingetragen — er holt sich also wie jede Nachricht über
+die vorhandene `since`-Fortsetzung nach, keine eigene Nachholschnittstelle nötig. Mitgeschickte Welcomes legt
+der Server geräteweise ab (Abholung: Teil B). Geprüft wird **nur Form** (lesbar als `MLSMessage`, Commit als
+`wire_format = mls_private_message` mit `content_type = commit`, Welcome als `wire_format = mls_welcome`,
+`group_id` passend zum Raum), keine MLS-Logik (ADR 0016). Nur Räume mit `mls_enabled = true` nehmen Commits an
+(`rooms.mls_enabled`, in Scheibe 2 nur für Direktnachrichten; das Setzen beim Anlegen macht Teil B).
+
 ## Anwesenheit
 
 Der Server zählt die offenen Echtzeit-Verbindungen je Konto im Arbeitsspeicher; **nichts davon wird gespeichert** ([ADR 0008](../../adr/0008-anwesenheit.md)). Ein Konto ist online, solange eine Verbindung offen ist, und danach noch 3 Sekunden (Schonfrist gegen Aufblitzen beim Neuladen). Eine still abgerissene Leitung erkennt der Server am ausbleibenden Ping (Takt 7 Sekunden, Antwort binnen 4 Sekunden): rechnerisch höchstens 14 Sekunden bis „offline“ (**nur gerechnet**, nicht gemessen; gemessen ist das ordentliche Schließen: 3,3 Sekunden im Browser). Die Liste enthält alle Konten des Servers, die online sind; es gibt keine Möglichkeit, unsichtbar zu sein.
