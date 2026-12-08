@@ -35,11 +35,14 @@ export async function write(page: Page, text: string): Promise<void> {
   await page.getByRole("button", { name: "Senden", exact: true }).click();
 }
 
-/** Raum anlegen: Knopf „+“ neben der Kategorie „Räume“ öffnet den Dialog (Vorschau-Stil). */
-export async function createRoom(page: Page, name: string, visibility: "community" | "private"): Promise<void> {
+/** Raum anlegen: Knopf „+“ neben der Kategorie „Räume“ öffnet den Dialog (Vorschau-Stil). `encrypted`
+ * (M2 S3 Auftrag Punkt 1) setzt den Schalter „Ende-zu-Ende verschlüsselt“ — nur bei `visibility: "private"`
+ * sichtbar, setzt also voraus, dass der Aufrufer `encrypted` nur zusammen mit `"private"` übergibt. */
+export async function createRoom(page: Page, name: string, visibility: "community" | "private", encrypted = false): Promise<void> {
   await page.getByRole("button", { name: "Raum anlegen" }).click();
   await page.getByLabel("Raumname").fill(name);
   await page.getByLabel("Sichtbarkeit").selectOption(visibility);
+  if (encrypted) await page.getByLabel("Ende-zu-Ende verschlüsselt").check();
   await page.getByRole("button", { name: "Raum anlegen" }).last().click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 }
