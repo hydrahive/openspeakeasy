@@ -89,6 +89,18 @@ export async function foundGroup(store: DeviceStorage, authService: Authenticati
  * Credential-Identity … zu diesen Konten gehört"). Gebraucht von `removeMembers` UND von Teil B
  * (Mismatch-Prüfung: "an dieser seq entfernte Konto mit keinem Leaf mehr in der Gruppe"). */
 function leafIndicesForUsers(state: ClientState, userIds: ReadonlySet<string>): number[] {
+  return leafIndicesMatching(state, (parsed) => userIds.has(parsed.userId));
+}
+
+/** Wie `leafIndicesForUsers`, aber auf Geräte-Ebene (M2 S6 Vertrag Abschnitt 5: "kein Blatt gehört zu
+ * einem Gerät, das nicht in der Liste steht") — `deviceIds` sind volle `"<user_id>/<device_id>"`-Paare,
+ * nicht nur `device_id` (dieselbe `device_id` könnte theoretisch bei zwei Konten vorkommen; die Identity
+ * macht sie eindeutig). */
+function leafIndicesForDevices(state: ClientState, devices: ReadonlySet<string>): number[] {
+  return leafIndicesMatching(state, (parsed) => devices.has(`${parsed.userId}/${parsed.deviceId}`));
+}
+
+function leafIndicesMatching(state: ClientState, matches: (parsed: { userId: string; deviceId: string }) => boolean): number[] {
   const out: number[] = [];
   for (let nodeIndex = 0; nodeIndex < state.ratchetTree.length; nodeIndex += 2) {
     const node = state.ratchetTree[nodeIndex];
@@ -96,7 +108,7 @@ function leafIndicesForUsers(state: ClientState, userIds: ReadonlySet<string>): 
     const credential = node.leaf.credential;
     if (!isDefaultCredential(credential) || credential.credentialType !== defaultCredentialTypes.basic) continue;
     const parsed = parseIdentity(credential.identity);
-    if (parsed && userIds.has(parsed.userId)) out.push(nodeIndex / 2);
+    if (parsed && matches(parsed)) out.push(nodeIndex / 2);
   }
   return out;
 }
@@ -190,23 +202,125 @@ export async function addMembers(
   return { added: remaining.filter((u) => alreadyIn.has(u)), skipped: remaining.filter((u) => !alreadyIn.has(u)) };
 }
 
+/** Ein Wunsch nach GEZIELTEN Geräten eines Kontos (M2 S6 Vertrag Abschnitt 5), anders als `addMembers`
+ * (das immer ALLE Geräte eines Kontos claimt): für das Nachziehen einzelner neuer/anderer eigener Geräte,
+ * ohne das ganze Konto neu zu claimen. */
+export interface DeviceAddRequest {
+  userId: string;
+  deviceIds: string[];
+}
+
+/** Ergebnis von `addDevices`: volle Identitäten (`"<user_id>/<device_id>"`) der tatsächlich per Commit
+ * hinzugefügten bzw. nicht geclaimten Geräte (Vertrag Abschnitt 5/2g: "unbekannte/widerrufene in missing"). */
+export interface AddDevicesResult {
+  added: string[];
+  skipped: string[];
+}
+
+/**
+ * Wie `addMembers`, aber auf GERÄTE-Ebene (M2 S6 Vertrag Abschnitt 5): fügt genau die in `requests`
+ * genannten Geräte (nicht zwangsläufig alle Geräte des jeweiligen Kontos) per EINEM Commit hinzu.
+ * `claimForDevices(userId, deviceIds)` claimt gezielt (Endpunkt 2g, `E2EImpl.claimKeyPackages` mit
+ * `deviceIds`); liefert sie für ein Gerät nichts, bleibt es `skipped` (widerrufen/unbekannt geworden,
+ * kein Fehler — derselbe Umgang wie bei einem Konto ohne Gerät in `addMembers`).
+ *
+ * Schon in der Gruppe stehende Geräte (volle Identität) werden vor dem Claim herausgefiltert (Gewinner
+ * eines Wettlaufs); bleibt danach nichts zu tun, wird nicht committet. Bei `409 epoch_conflict`: wie
+ * `addMembers`, `catchUp` und genau ein weiterer Versuch mit den dann noch fehlenden Geräten.
+ */
+export async function addDevices(
+  store: DeviceStorage,
+  api: E2EApi,
+  authService: AuthenticationService,
+  roomId: string,
+  requests: readonly DeviceAddRequest[],
+  claimForDevices: (userId: string, deviceIds: string[]) => Promise<{ deviceId: string; keyPackage: Uint8Array }[]>,
+  catchUp: () => Promise<void>,
+): Promise<AddDevicesResult> {
+  let remaining: DeviceAddRequest[] = requests.filter((r) => r.deviceIds.length > 0);
+  for (let attemptNo = 0; attemptNo < 2; attemptNo++) {
+    if (remaining.length === 0) break;
+    const state = await loadGroupState(store, roomId);
+    if (!state) throw new E2EError("storage", `Keine lokale Gruppe für ${roomId} (foundGroup/ensureGroup zuerst).`);
+
+    const alreadyIn = new Set((await groupMemberDevices(store, roomId)).map((d) => `${d.userId}/${d.deviceId}`));
+    const toClaim = remaining.map((r) => ({ userId: r.userId, deviceIds: r.deviceIds.filter((d) => !alreadyIn.has(`${r.userId}/${d}`)) })).filter((r) => r.deviceIds.length > 0);
+    const added: string[] = [];
+    const skipped: string[] = [];
+    const extraProposals: Proposal[] = [];
+    const welcomeDeviceIds: string[] = [];
+    for (const req of toClaim) {
+      const keyPackages = await claimForDevices(req.userId, req.deviceIds);
+      const claimedDeviceIds = new Set(keyPackages.map((k) => k.deviceId));
+      for (const deviceId of req.deviceIds) if (!claimedDeviceIds.has(deviceId)) skipped.push(`${req.userId}/${deviceId}`);
+      for (const kp of keyPackages) {
+        const decoded = decode(mlsMessageDecoder, kp.keyPackage);
+        if (!decoded || decoded.wireformat !== wireformats.mls_key_package) {
+          throw new E2EError("key_mismatch", `KeyPackage von Gerät ${kp.deviceId} ist nicht lesbar.`);
+        }
+        welcomeDeviceIds.push(kp.deviceId);
+        extraProposals.push({ proposalType: defaultProposalTypes.add, add: { keyPackage: decoded.keyPackage } });
+        added.push(`${req.userId}/${kp.deviceId}`);
+      }
+    }
+    if (added.length === 0) return { added, skipped };
+
+    const context = await makeContext(authService);
+    const { newState, commit, welcome } = await createCommit({ context, state, extraProposals, ratchetTreeExtension: true });
+    if (!welcome) throw new E2EError("server", "createCommit hat kein Welcome erzeugt (Add-Proposal fehlt?).");
+    const welcomeWire = toBase64Url(encode(mlsMessageEncoder, welcome));
+    const welcomesOut = welcomeDeviceIds.map((deviceId) => ({ device_id: deviceId, welcome: welcomeWire }));
+
+    try {
+      await api.sendMLSCommit(roomId, { epoch: Number(state.groupContext.epoch), commit: toBase64Url(encode(mlsMessageEncoder, commit)), welcomes: welcomesOut });
+    } catch (e) {
+      if (e instanceof EpochConflictError) {
+        await catchUp();
+        remaining = toClaim;
+        continue;
+      }
+      throw e;
+    }
+    await saveGroupState(store, roomId, newState);
+    return { added, skipped };
+  }
+  const alreadyIn = new Set((await groupMemberDevices(store, roomId)).map((d) => `${d.userId}/${d.deviceId}`));
+  const flatRemaining = remaining.flatMap((r) => r.deviceIds.map((d) => `${r.userId}/${d}`));
+  return { added: flatRemaining.filter((id) => alreadyIn.has(id)), skipped: flatRemaining.filter((id) => !alreadyIn.has(id)) };
+}
+
 /** Konten, die laut der lokalen MLS-Gruppe aktuell Mitglied sind (Vertrag Abschnitt 2: Grundlage für
  * Heilen/Anzeige — hier als eigenständige Abfrage, Teil B nutzt sie für den Soll-Ist-Vergleich). Ein Konto
  * mit mehreren Geräten in der Gruppe steht nur einmal in der Rückgabe; Leafs mit einer nicht lesbaren
  * Identity werden übersprungen (kommt bei Mitgliedern dieses Clients nicht vor, siehe `parseIdentity`). */
 export async function groupMemberUserIds(store: DeviceStorage, roomId: string): Promise<string[]> {
+  const devices = await groupMemberDevices(store, roomId);
+  return [...new Set(devices.map((d) => d.userId))];
+}
+
+/** Ein Blatt der lokalen MLS-Gruppe, aufgeschlüsselt nach Konto und Gerät (M2 S6 Vertrag Abschnitt 5:
+ * "Jedes nicht widerrufene Gerät aus der geprüften Geräteliste jedes Mitglieds ist ein Blatt"). Grundlage
+ * des Geräte-Ebene-Soll-Ist-Vergleichs in `heal.ts`. */
+export interface MemberDevice {
+  userId: string;
+  deviceId: string;
+}
+
+/** Alle Blätter der lokalen MLS-Gruppe von `roomId`, als `{userId, deviceId}` (Vertrag Abschnitt 5). Leafs
+ * mit einer nicht lesbaren Identity werden übersprungen (siehe `groupMemberUserIds`). */
+export async function groupMemberDevices(store: DeviceStorage, roomId: string): Promise<MemberDevice[]> {
   const state = await loadGroupState(store, roomId);
   if (!state) return [];
-  const out = new Set<string>();
+  const out: MemberDevice[] = [];
   for (let nodeIndex = 0; nodeIndex < state.ratchetTree.length; nodeIndex += 2) {
     const node = state.ratchetTree[nodeIndex];
     if (node?.nodeType !== nodeTypes.leaf) continue;
     const credential = node.leaf.credential;
     if (!isDefaultCredential(credential) || credential.credentialType !== defaultCredentialTypes.basic) continue;
     const parsed = parseIdentity(credential.identity);
-    if (parsed) out.add(parsed.userId);
+    if (parsed) out.push(parsed);
   }
-  return [...out];
+  return out;
 }
 
 /**
@@ -263,4 +377,49 @@ export async function removeMembers(
   // dritter Commit-Versuch (Vertrag: "kein zweiter Versuch" bei einem Verlierer).
   const stillIn = new Set(await groupMemberUserIds(store, roomId));
   return { removed: userIds.filter((u) => !stillIn.has(u)) };
+}
+
+/**
+ * Entfernt genau die in `deviceIds` genannten Geräte (volle Identität `"<user_id>/<device_id>"`) aus der
+ * lokalen MLS-Gruppe von `roomId` per EINEM Commit — anders als `removeMembers` OHNE `acks_member_seq`
+ * (M2 S6 Vertrag Abschnitt 5: "bei reinem Geräte-Widerruf ohne acks", weil es sich um ein widerrufenes
+ * GERÄT handelt, nicht um ein aus `room.member.v1` entferntes KONTO, das Abschnitt 3 meint). Sonst
+ * dasselbe Verhalten wie `removeMembers`: kein Leaf gefunden → kein Commit; bei `409 epoch_conflict`
+ * `catchUp` und genau ein weiterer Versuch.
+ */
+export async function removeDevices(
+  store: DeviceStorage,
+  api: E2EApi,
+  authService: AuthenticationService,
+  roomId: string,
+  deviceIds: readonly string[],
+  catchUp: () => Promise<void>,
+): Promise<{ removed: string[] }> {
+  const deviceIdSet = new Set(deviceIds);
+  for (let attemptNo = 0; attemptNo < 2; attemptNo++) {
+    const state = await loadGroupState(store, roomId);
+    if (!state) throw new E2EError("storage", `Keine lokale Gruppe für ${roomId} (foundGroup/ensureGroup zuerst).`);
+
+    const leafIndices = leafIndicesForDevices(state, deviceIdSet);
+    if (leafIndices.length === 0) return { removed: [] };
+
+    const extraProposals: Proposal[] = leafIndices.map((removed) => ({ proposalType: defaultProposalTypes.remove, remove: { removed } }));
+    const context = await makeContext(authService);
+    const { newState, commit } = await createCommit({ context, state, extraProposals });
+
+    try {
+      await api.sendMLSCommit(roomId, { epoch: Number(state.groupContext.epoch), commit: toBase64Url(encode(mlsMessageEncoder, commit)), welcomes: [] });
+    } catch (e) {
+      if (e instanceof EpochConflictError) {
+        await catchUp();
+        continue;
+      }
+      throw e;
+    }
+    await saveGroupState(store, roomId, newState);
+    const stillInAfter = new Set((await groupMemberDevices(store, roomId)).map((d) => `${d.userId}/${d.deviceId}`));
+    return { removed: deviceIds.filter((id) => !stillInAfter.has(id)) };
+  }
+  const stillIn = new Set((await groupMemberDevices(store, roomId)).map((d) => `${d.userId}/${d.deviceId}`));
+  return { removed: deviceIds.filter((id) => !stillIn.has(id)) };
 }

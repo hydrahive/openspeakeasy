@@ -21,7 +21,7 @@ import type { DecryptResult, E2E, MLSCiphertext } from "./e2e";
 // ins Startbundle zu ziehen, weil es dann sowohl statisch (hier) als auch dynamisch (e2eDevice.ts)
 // gebraucht würde. Weder `./e2e/api` noch `./e2e/heal` importieren ts-mls (siehe dort).
 import { EpochConflictError, MembershipPendingError } from "./e2e/api";
-import { addedAccountsMissingFromGroup, removedAccountsStillInGroup, userIdFromUsername, usernameForRemovalSeq, type MemberEvent } from "./e2e/heal";
+import { addedAccountsMissingFromGroup, removedAccountsStillInGroup, revokedDevicesStillInGroup, userIdFromUsername, usernameForRemovalSeq, type MemberEvent } from "./e2e/heal";
 
 /** `room.member.v1` (M2 S3 Vertrag Abschnitt 2) hat in timeline.ts keine eigene Konstante — anders als
  * `mls.commit.v1` steht es nicht in den von timeline.ts verarbeiteten Nachrichtentypen, sondern wird hier
@@ -42,8 +42,12 @@ export class MembershipNotHealedError extends Error {
 }
 
 /** Minimale Teilmenge von `E2E`, die dieses Modul braucht (erleichtert Fake-Objekte in Tests: kein
- * echtes `createE2E`/`ts-mls` nötig, siehe mlsRoom.test.ts). */
-export type MLSRoomE2E = Pick<E2E, "ensureGroup" | "encrypt" | "decrypt" | "processCommit" | "sendWithEpochRetry" | "groupMemberUserIds" | "addMembers" | "removeMembers" | "healRoom">;
+ * echtes `createE2E`/`ts-mls` nötig, siehe mlsRoom.test.ts). `fetchDeviceList` ist hier bewusst NICHT aus
+ * `E2E` gepickt (der echte Rückgabetyp `VerifiedDeviceList` hat mehr Felder, als `revokedDevicesIn`
+ * braucht — ein Fake müsste sie trotzdem alle vortäuschen); nur `devices` zählt für die Sendesperre. */
+export type MLSRoomE2E = Pick<E2E, "ensureGroup" | "encrypt" | "decrypt" | "processCommit" | "sendWithEpochRetry" | "groupMemberUserIds" | "addMembers" | "removeMembers" | "healRoom" | "groupMemberDevices"> & {
+  fetchDeviceList(userId: string): Promise<{ devices: { deviceId: string }[] }>;
+};
 
 /** Eine Inbox verarbeitet Ereignisse eines einzelnen Raums streng in der Reihenfolge, in der `push`
  * aufgerufen wird — JEDER Aufruf wartet intern auf den vorigen (eine Promise-Kette), damit z. B. eine
@@ -217,6 +221,26 @@ export interface SendEncryptedArgs {
   memberEvents?: readonly MemberEvent[];
 }
 
+/** M2 S6 Vertrag Abschnitt 5 ("Sendesperre … zusätzlich sperren, solange die Gruppe ein Gerät enthält, das
+ * in der Liste seines Kontos nicht mehr steht"): holt für jedes Konto, das laut der aktuellen Blätter
+ * Mitglied ist, die geprüfte Geräteliste (ein Konto ohne abrufbare Liste zählt NICHT als Grundlage für
+ * einen Widerruf, siehe `revokedDevicesStillInGroup`) und liefert die widerrufenen Blätter. */
+async function revokedDevicesIn(e2e: MLSRoomE2E, roomId: string): Promise<string[]> {
+  const devices = await e2e.groupMemberDevices(roomId);
+  const userIds = [...new Set(devices.map((d) => d.userId))];
+  const deviceListsByUser = new Map<string, ReadonlySet<string>>();
+  for (const userId of userIds) {
+    try {
+      const list = await e2e.fetchDeviceList(userId);
+      deviceListsByUser.set(userId, new Set(list.devices.map((d) => d.deviceId)));
+    } catch {
+      // keine Liste abrufbar: dieses Konto bleibt außerhalb von deviceListsByUser, siehe
+      // revokedDevicesStillInGroup ("kein Mismatch feststellbar" statt das Gegenteil anzunehmen).
+    }
+  }
+  return revokedDevicesStillInGroup(devices, deviceListsByUser);
+}
+
 /** Reicht Fehler von `sendWire` durch, übersetzt aber einen `409 epoch_conflict`/`409 membership_pending`
  * (am `code`-Feld erkannt — RealtimeError aus realtime.ts hat genau dieses Feld, ohne dass dieses Modul
  * realtime.ts kennen muss) in `EpochConflictError` bzw. `MembershipPendingError`, die `sendWithEpochRetry`
@@ -281,6 +305,16 @@ export async function sendEncrypted(args: SendEncryptedArgs): Promise<void> {
     await args.e2e.healRoom(args.roomId, memberEvents, args.catchUp);
     const afterHeal = removedAccountsStillInGroup(args.roomId, memberEvents, await args.e2e.groupMemberUserIds(args.roomId));
     if (afterHeal.length > 0) throw new MembershipNotHealedError(args.roomId);
+  }
+
+  // M2 S6 Vertrag Abschnitt 5: zusätzlich sperren, solange die Gruppe ein WIDERRUFENES GERÄT enthält (auch
+  // wenn das zugehörige KONTO weiterhin Mitglied ist) — erst heilen (Geräte-Ebene läuft in `healRoom` mit),
+  // bleibt danach ein widerrufenes Gerät drin, derselbe Fehler wie bei einem entfernten Konto.
+  const revokedBefore = await revokedDevicesIn(args.e2e, args.roomId);
+  if (revokedBefore.length > 0) {
+    await args.e2e.healRoom(args.roomId, memberEvents, args.catchUp);
+    const revokedAfter = await revokedDevicesIn(args.e2e, args.roomId);
+    if (revokedAfter.length > 0) throw new MembershipNotHealedError(args.roomId);
   }
 
   const plaintextJSON = new TextEncoder().encode(JSON.stringify(args.plaintext));

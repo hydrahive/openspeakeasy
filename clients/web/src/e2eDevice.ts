@@ -40,6 +40,23 @@ function notifyJoined(n: number): void {
   if (n > 0) for (const f of joinedListeners) f();
 }
 
+// M2 S6 Vertrag Abschnitt 5 ("Auslöser: e2e.device_list_changed für ein Konto, mit dem das Gerät eine
+// Gruppe teilt … healRoom für jede betroffene Gruppe"): wie `onGroupsJoined`, aber mit dem betroffenen
+// `userId` — RoomView entscheidet selbst, ob der gerade offene Raum dieses Konto als Mitglied hat (diese
+// Datei kennt keine Räume/Gruppen, nur die Realtime-Meldung).
+const deviceListChangedListeners = new Set<(userId: string) => void>();
+/** Meldet sich für "die Geräteliste EINES Kontos hat sich geändert" an (Gerät gekoppelt/widerrufen);
+ * Rückgabe meldet wieder ab. */
+export function onDeviceListChanged(f: (userId: string) => void): () => void {
+  deviceListChangedListeners.add(f);
+  return () => {
+    deviceListChangedListeners.delete(f);
+  };
+}
+function notifyDeviceListChanged(userId: string): void {
+  for (const f of deviceListChangedListeners) f(userId);
+}
+
 // Alle Welcome-Abholungen laufen NACHEINANDER (eine Kette je Tab): zwei parallele `joinFromWelcomes`
 // würden dasselbe Welcome doppelt anwenden wollen. Jeder Aufruf holt nach dem vorigen neu ab, ein
 // Weckruf während einer laufenden Abholung geht so nicht verloren.
@@ -154,6 +171,7 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null
         return;
       }
       if (msg.type === "mls.welcome") void joinWelcomes(s.e2e, "mls.welcome");
+      if (msg.type === "e2e.device_list_changed") notifyDeviceListChanged(msg.userId);
     });
   }, [rt, user]);
 

@@ -4,9 +4,16 @@
 // (addMembers/removeMembers/groupMemberUserIds) um den Soll-Ist-Vergleich; wie members.ts selbst nur
 // dieser Ordner importiert ts-mls (hier indirekt über members.ts).
 //
-// Ausgelöst wird healRoom vom Aufrufer (mlsRoom.ts, Teil B: Sendesperre; später die Oberfläche bei
+// Ausgelöst wird healRoom vom Aufrufer (mlsRoom.ts: Sendesperre; e2eDevice.ts/RoomView.tsx: bei
 // e2e.device_list_changed, Vertrag Abschnitt 4) — diese Datei kennt keine Ereigniskette, nur die fertige
 // Liste der gesehenen room.member.v1-Ereignisse.
+//
+// M2 Scheibe 6 (Teil B, Vertrag docs/entwicklung/m2-s6-vertrag.md Abschnitt 5): healRoom rechnet NACH der
+// Konto-Ebene (oben, unverändert aus S3) zusätzlich auf GERÄTE-Ebene: Soll = alle Geräte aus der geprüften
+// Liste jedes relevanten Kontos (laut room.member.v1 Mitglied, bei DMs beide Konten der Gruppe) PLUS die
+// eigenen Geräte. Fehlende Geräte → gezieltes Add (addDevices, Endpunkt 2g); Blätter von Geräten, die nicht
+// (mehr) in der Liste ihres Kontos stehen (widerrufen) → Remove OHNE acks_member_seq (removeDevices — das
+// ist ein Geräte-, kein Konto-Widerruf, Abschnitt 3 gilt dafür nicht).
 
 /** Ein gesehenes `room.member.v1`-Ereignis (Vertrag Abschnitt 2: `{"username":"…","change":"added"|"removed"}`,
  * dazu die `seq` aus der normalen Ereigniskette). `username` ist der lokale Teil ohne `@`/Servername (so
@@ -61,11 +68,25 @@ export function userIdFromUsername(roomId: string, username: string): string {
 }
 
 /** Minimale Teilmenge von `E2E`, die `healRoom` braucht (wie `MLSRoomE2E` in mlsRoom.ts: erleichtert
- * Fake-Objekte in Tests, ohne echtes `createE2E`). */
+ * Fake-Objekte in Tests, ohne echtes `createE2E`). M2 S6 Vertrag Abschnitt 5 ("Soll = Geräte aus den
+ * Listen der Konten … PLUS die eigenen Geräte") ergänzt um die Geräte-Ebene: `groupMemberDevices`/
+ * `fetchDeviceList`/`addDevices`/`removeDevices`, dazu `userId` (das eigene Konto gehört immer zum Soll,
+ * unabhängig von `room.member.v1`). */
 export interface HealE2E {
+  userId: string;
   groupMemberUserIds(roomId: string): Promise<string[]>;
+  groupMemberDevices(roomId: string): Promise<{ userId: string; deviceId: string }[]>;
+  /** Wirft, wenn es für `userId` keine geprüfte Geräteliste gibt (Vertrag Abschnitt 5: "Ein Konto ohne
+   * Liste wird übersprungen wie bisher") — `healRoom` fängt das ab. */
+  fetchDeviceList(userId: string): Promise<{ devices: { deviceId: string }[] }>;
   addMembers(roomId: string, userIds: string[], catchUp: () => Promise<void>): Promise<{ added: string[]; skipped: string[] }>;
   removeMembers(roomId: string, userIds: string[], acksMemberSeq: number, catchUp: () => Promise<void>): Promise<{ removed: string[] }>;
+  /** Fügt gezielt Geräte hinzu (Endpunkt 2g) — für fehlende Geräte bestehender Mitglieder, nicht für neue
+   * Konten (die laufen weiterhin über `addMembers`). */
+  addDevices(roomId: string, requests: { userId: string; deviceIds: string[] }[], catchUp: () => Promise<void>): Promise<{ added: string[]; skipped: string[] }>;
+  /** Entfernt gezielt Geräte OHNE `acks_member_seq` (Vertrag Abschnitt 5: "bei reinem Geräte-Widerruf ohne
+   * acks" — anders als ein per `room.member.v1` entferntes KONTO). */
+  removeDevices(roomId: string, deviceIds: string[], catchUp: () => Promise<void>): Promise<{ removed: string[] }>;
 }
 
 /**
@@ -80,6 +101,21 @@ export function removedAccountsStillInGroup(roomId: string, memberEvents: readon
   const shouldBeInIds = new Set([...shouldBeIn].map((u) => userIdFromUsername(roomId, u)));
   const removedIds = new Set([...removalSeqByUsername.keys()].map((u) => userIdFromUsername(roomId, u)));
   return currentMembers.filter((u) => removedIds.has(u) && !shouldBeInIds.has(u));
+}
+
+/** M2 S6 Vertrag Abschnitt 5 ("Sendesperre … solange die Gruppe ein widerrufenes Gerät enthält"): volle
+ * Identitäten (`"<user_id>/<device_id>"`) aus `currentDevices`, deren Gerät NICHT (mehr) in der geprüften
+ * Liste seines Kontos steht (`deviceListsByUser`, von `fetchDeviceList` je im Blatt vorkommenden Konto).
+ * Ein Konto ganz ohne Eintrag in `deviceListsByUser` (der Aufrufer konnte keine Liste holen, z. B.
+ * Netzwerkfehler) gilt NICHT als widerrufen — "kein Mismatch feststellbar" statt das Gegenteil anzunehmen,
+ * dieselbe Vorsicht wie `usernameForRemovalSeq`. */
+export function revokedDevicesStillInGroup(currentDevices: readonly { userId: string; deviceId: string }[], deviceListsByUser: ReadonlyMap<string, ReadonlySet<string>>): string[] {
+  const out: string[] = [];
+  for (const d of currentDevices) {
+    const allowed = deviceListsByUser.get(d.userId);
+    if (allowed && !allowed.has(d.deviceId)) out.push(`${d.userId}/${d.deviceId}`);
+  }
+  return out;
 }
 
 /** Konten, die laut den gesehenen `room.member.v1` Mitglied sein sollen, in der lokalen MLS-Gruppe aber
@@ -144,6 +180,48 @@ export async function healRoom(e2e: HealE2E, roomId: string, memberEvents: reado
       const highestSeq = Math.max(...excess.map((u) => removalSeqByUserId.get(u)!));
       const result = await e2e.removeMembers(roomId, excess, highestSeq, catchUp);
       for (const u of result.removed) totalRemoved.add(u);
+    }
+  }
+
+  // M2 S6 Vertrag Abschnitt 5: Geräte-Ebene, NACH der Konto-Ebene (oben unverändert aus S3). "Soll = Geräte
+  // aus den Listen der Konten, die laut room.member.v1 Mitglied sind, PLUS die eigenen Geräte." Für eine DM
+  // gibt es kein room.member.v1 (`memberEvents` bleibt leer) — dort bleiben "wie bisher die beiden Konten
+  // aus der Gruppe" (die aktuellen Mitglieder NACH der Konto-Ebene oben) relevant.
+  const accountsAfterRound = new Set(await e2e.groupMemberUserIds(roomId));
+  const relevantAccounts = new Set(memberEvents.length > 0 ? [...shouldBeInIds].filter((u) => accountsAfterRound.has(u)) : accountsAfterRound);
+  relevantAccounts.add(e2e.userId); // "PLUS die eigenen Geräte", auch wenn kein room.member.v1 je das eigene Konto nennt
+
+  for (let round = 0; round < 3; round++) {
+    const currentDevices = await e2e.groupMemberDevices(roomId);
+    const addRequests: { userId: string; deviceIds: string[] }[] = [];
+    const removeDeviceIds: string[] = [];
+
+    for (const userId of relevantAccounts) {
+      let list: { devices: { deviceId: string }[] };
+      try {
+        list = await e2e.fetchDeviceList(userId);
+      } catch {
+        continue; // Konto ohne Liste wird übersprungen wie bisher (Vertrag Abschnitt 5)
+      }
+      const shouldDeviceIds = new Set(list.devices.map((d) => d.deviceId));
+      const currentDeviceIds = new Set(currentDevices.filter((d) => d.userId === userId).map((d) => d.deviceId));
+
+      const missingDeviceIds = [...shouldDeviceIds].filter((id) => !currentDeviceIds.has(id));
+      if (missingDeviceIds.length > 0) addRequests.push({ userId, deviceIds: missingDeviceIds });
+
+      for (const id of currentDeviceIds) if (!shouldDeviceIds.has(id)) removeDeviceIds.push(`${userId}/${id}`);
+    }
+
+    if (addRequests.length === 0 && removeDeviceIds.length === 0) break; // Sollzustand erreicht
+
+    if (addRequests.length > 0) {
+      const result = await e2e.addDevices(roomId, addRequests, catchUp);
+      for (const id of result.added) totalAdded.add(id);
+      for (const id of result.skipped) totalSkipped.add(id);
+    }
+    if (removeDeviceIds.length > 0) {
+      const result = await e2e.removeDevices(roomId, removeDeviceIds, catchUp);
+      for (const id of result.removed) totalRemoved.add(id);
     }
   }
 

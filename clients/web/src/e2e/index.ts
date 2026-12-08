@@ -24,9 +24,12 @@ import {
 } from "./group";
 import { healRoom as doHealRoom, type HealResult, type MemberEvent } from "./heal";
 import {
+  addDevices as membersAddDevices,
   addMembers as membersAddMembers,
   foundGroup as membersFoundGroup,
+  groupMemberDevices as membersGroupMemberDevices,
   groupMemberUserIds as membersGroupMemberUserIds,
+  removeDevices as membersRemoveDevices,
   removeMembers as membersRemoveMembers,
 } from "./members";
 import { generatePairingKeyPair, openAccountKeyChecked, pairingInfo, sealAccountKey } from "./pairing";
@@ -57,6 +60,10 @@ export function bindSignedBytes(deviceId: Uint8Array, challenge: Uint8Array): Ui
 }
 
 export interface E2E {
+  /** Die Kennung (`@name:server`), mit der `init` zuletzt aufgerufen wurde ("" davor). M2 S6 Vertrag
+   * Abschnitt 5: `healRoom` braucht das eigene Konto, um es dem Soll hinzuzufügen ("PLUS die eigenen
+   * Geräte", unabhängig von `room.member.v1`). */
+  readonly userId: string;
   /** Öffnet bzw. legt den Gerätespeicher an. Beim ersten Mal: Geräte-, ggf. Kontoschlüssel, Registrierung (1),
    *  erste Geräteliste (5), 25 KeyPackages + 1 Last-Resort (2). Idempotent.
    *
@@ -129,8 +136,25 @@ export interface E2E {
   /** Vergleicht die gesehenen `room.member.v1`-Ereignisse (`memberEvents`) mit der lokalen MLS-Gruppe und
    * zieht fehlende Adds/Removes nach (Vertrag Abschnitt 2: "erzeugt selbst den fehlenden Commit"). Für
    * Mitglieder ohne Gerät (Abschnitt 4) genauso gebraucht wie für das Heilen eines ausgefallenen eigenen
-   * Commits — der Aufrufer entscheidet, WANN er `healRoom` ruft (hier nur das WAS). */
+   * Commits — der Aufrufer entscheidet, WANN er `healRoom` ruft (hier nur das WAS). M2 S6 Abschnitt 5:
+   * zieht danach zusätzlich die GERÄTE-Ebene nach (fehlende/widerrufene Geräte bestehender Mitglieder). */
   healRoom(roomId: string, memberEvents: readonly MemberEvent[], catchUp: () => Promise<void>): Promise<HealResult>;
+
+  // ---- M2 Scheibe 6 (Teil B): Gruppen auf Geräte-Ebene (Vertrag Abschnitt 5) ----
+
+  /** Alle Blätter der Gruppe, aufgeschlüsselt nach Konto und Gerät (Grundlage des Geräte-Ebene-Soll-Ist-
+   * Vergleichs in `healRoom`). Leer, wenn lokal keine Gruppe besteht. */
+  groupMemberDevices(roomId: string): Promise<{ userId: string; deviceId: string }[]>;
+  /** Fügt gezielt Geräte bestehender Mitglieder hinzu (Endpunkt 2g, `device_ids` je Konto), NICHT neue
+   * Konten (dafür weiterhin `addMembers`). Ein Gerät ohne abholbares KeyPackage wird übersprungen
+   * (`skipped`, wie bei `addMembers`). Bei `409 epoch_conflict` holt `catchUp` nach, höchstens ein
+   * weiterer Versuch. */
+  addDevices(roomId: string, requests: { userId: string; deviceIds: string[] }[], catchUp: () => Promise<void>): Promise<{ added: string[]; skipped: string[] }>;
+  /** Entfernt gezielt Geräte (volle Identität `"<user_id>/<device_id>"`) aus der Gruppe per einem Commit,
+   * OHNE `acksMemberSeq` (Abschnitt 5: "bei reinem Geräte-Widerruf ohne acks" — anders als `removeMembers`
+   * für ein per `room.member.v1` entferntes Konto). Bei `409 epoch_conflict` holt `catchUp` nach, höchstens
+   * ein weiterer Versuch. */
+  removeDevices(roomId: string, deviceIds: string[], catchUp: () => Promise<void>): Promise<{ removed: string[] }>;
 
   // ---- M2 Scheibe 6 (Kern): mehrere Geräte je Konto (Vertrag docs/entwicklung/m2-s6-vertrag.md) ----
 
@@ -196,7 +220,9 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 
 class E2EImpl implements E2E {
   private storage: DeviceStorage | null = null;
-  private userId = "";
+  /** Nicht `private`: `E2E.userId` ist Teil des öffentlichen Interface (M2 S6, `healRoom`-Aufrufer über
+   * `HealE2E`), bleibt aber nur über `init` änderbar (kein öffentlicher Setter). */
+  userId = "";
   private deviceId = "";
   // M2 S6: der private Kopplungsschlüssel (Endpunkt 2b, `startPairing`) lebt NUR hier im Speicher dieser
   // Instanz (Vertrag Abschnitt 3: "hält den privaten Teil nur im Speicher bis zur Abholung") — ein
@@ -398,9 +424,16 @@ class E2EImpl implements E2E {
   }
 
   async claimKeyPackages(userId: string): Promise<{ deviceId: DeviceId; keyPackage: Uint8Array; lastResort: boolean }[]> {
+    return this.claimKeyPackagesChecked(userId, undefined);
+  }
+
+  /** Wie `claimKeyPackages`, aber mit optionaler gezielter Geräteliste (M2 S6 Endpunkt 2g: "die anderen
+   * eigenen Geräte" beim Anlegen/Heilen, Vertrag Abschnitt 5) — für das EIGENE Konto ist `deviceIds`
+   * Pflicht (sonst `400 self_claim` vom Server, `claimOwnOtherDevices` reicht immer eine Liste). */
+  private async claimKeyPackagesChecked(userId: string, deviceIds: string[] | undefined): Promise<{ deviceId: DeviceId; keyPackage: Uint8Array; lastResort: boolean }[]> {
     // Gegen die geprüfte Geräteliste validieren (Vertrag: „prüft jedes gegen die Geräteliste“, Grundlage für S2).
     const list = await this.fetchDeviceList(userId);
-    const res = await this.api.claimKeyPackages(userId);
+    const res = await this.api.claimKeyPackages(userId, deviceIds);
     const out: { deviceId: DeviceId; keyPackage: Uint8Array; lastResort: boolean }[] = [];
     for (const item of res.key_packages) {
       const device = list.devices.find((d) => d.deviceId === item.device_id);
@@ -415,6 +448,30 @@ class E2EImpl implements E2E {
       out.push({ deviceId: item.device_id, keyPackage: wireBytes, lastResort: item.last_resort });
     }
     return out;
+  }
+
+  /** M2 S6 Vertrag Abschnitt 5 ("Anlegen … ZUSÄTZLICH für die anderen eigenen Geräte, Endpunkt 2g"): holt
+   * KeyPackages für alle Geräte des EIGENEN Kontos außer diesem hier — leer, wenn es (noch) keine weiteren
+   * gibt (einzelnes Gerät) oder keine geprüfte Liste besteht (noch nie `fetchDeviceList` fürs eigene Konto,
+   * z. B. ein druckfrisches erstes Gerät: dann ist "andere eigene Geräte" ohnehin leer). Nie ein Fehler —
+   * ein Problem beim eigenen Claim darf das Anlegen/Heilen der Gruppe für die ANDEREN Mitglieder nicht
+   * verhindern (anders als `ensureGroup`s harte Prüfung beim Peer, der die Gruppe ohne Sinn hätte). */
+  private async claimOwnOtherDevices(): Promise<{ deviceId: string; keyPackage: Uint8Array }[]> {
+    let list: VerifiedDeviceList;
+    try {
+      list = await this.fetchDeviceList(this.userId);
+    } catch {
+      return [];
+    }
+    const otherDeviceIds = list.devices.map((d) => d.deviceId).filter((id) => id !== this.deviceId);
+    if (otherDeviceIds.length === 0) return [];
+    try {
+      const claimed = await this.claimKeyPackagesChecked(this.userId, otherDeviceIds);
+      return claimed.map((c) => ({ deviceId: c.deviceId, keyPackage: c.keyPackage }));
+    } catch (e) {
+      console.warn("Claim der anderen eigenen Geräte fehlgeschlagen (Gruppe entsteht trotzdem):", e);
+      return [];
+    }
   }
 
   async wipe(): Promise<void> {
@@ -450,13 +507,20 @@ class E2EImpl implements E2E {
     // Server-Client-Widerspruch, kein Fall, den diese Funktion heilen kann.
     if (peerKeyPackages.length === 0) throw new E2EError("unknown_device", `${peerUserId} hat kein abholbares KeyPackage (Gerät fehlt oder Vorrat leer).`);
 
+    // M2 S6 Vertrag Abschnitt 5 ("Anlegen … ZUSÄTZLICH die anderen eigenen Geräte aufnehmen"): nur
+    // relevant, wenn diese Gruppe hier WIRKLICH neu entsteht (createGroup oben hat die lokale Gruppe schon
+    // in Epoche 0 erzeugt, bevor `groupEnsureGroup` ggf. feststellt, dass sie lokal schon bestand — das
+    // claimt also auch dann unnötig, wenn `ensureGroup` am Ende gar nicht committet; harmlos, weil
+    // `claimOwnOtherDevices` selbst nie wirft, nur etwas unnötige Arbeit beim allerersten Aufruf).
+    const ownOtherDevices = await this.claimOwnOtherDevices();
+
     const result = await groupEnsureGroup(
       store,
       this.api,
       this.authService(),
       roomId,
       { publicPackage: own.publicPackage, privatePackage: own.privatePackage },
-      peerKeyPackages.map((p) => ({ deviceId: p.deviceId, keyPackage: p.keyPackage })),
+      [...peerKeyPackages.map((p) => ({ deviceId: p.deviceId, keyPackage: p.keyPackage })), ...ownOtherDevices],
     );
     return { createdHere: result.createdHere };
   }
@@ -536,6 +600,38 @@ class E2EImpl implements E2E {
 
   async removeMembers(roomId: string, userIds: string[], acksMemberSeq: number, catchUp: () => Promise<void>): Promise<{ removed: string[] }> {
     return membersRemoveMembers(this.store(), this.api, this.authService(), roomId, userIds, acksMemberSeq, catchUp);
+  }
+
+  // ---- M2 Scheibe 6 (Teil B) ----
+
+  async groupMemberDevices(roomId: string): Promise<{ userId: string; deviceId: string }[]> {
+    return membersGroupMemberDevices(this.store(), roomId);
+  }
+
+  async addDevices(roomId: string, requests: { userId: string; deviceIds: string[] }[], catchUp: () => Promise<void>): Promise<{ added: string[]; skipped: string[] }> {
+    return membersAddDevices(
+      this.store(),
+      this.api,
+      this.authService(),
+      roomId,
+      requests,
+      // Für FREMDE Konten: normaler gezielter Claim (Endpunkt 2g). Für das EIGENE Konto reicht derselbe Weg
+      // genauso (claimKeyPackagesChecked erzwingt dann nur, dass der Server mit device_ids antwortet — das
+      // eigene Gerät dieser Sitzung steht nie in `deviceIds`, healRoom filtert sich selbst nie als "fehlend"
+      // heraus, weil groupMemberDevices das eigene Blatt immer schon zeigt).
+      async (userId, deviceIds) => {
+        try {
+          return await this.claimKeyPackagesChecked(userId, deviceIds);
+        } catch {
+          return [];
+        }
+      },
+      catchUp,
+    );
+  }
+
+  async removeDevices(roomId: string, deviceIds: string[], catchUp: () => Promise<void>): Promise<{ removed: string[] }> {
+    return membersRemoveDevices(this.store(), this.api, this.authService(), roomId, deviceIds, catchUp);
   }
 
   // Heilen je Raum NACHEINANDER: mehrere gleichzeitige healRoom-Aufrufe desselben Geräts (je ein
