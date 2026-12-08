@@ -20,15 +20,25 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const bin = join(root, "bin/speakeasyd");
 export const stateFile = join(tmpdir(), "speakeasy-e2e-state.json");
 
-function freePort(): Promise<number> {
-  return new Promise((res, rej) => {
-    const s = createServer();
-    s.listen(0, "127.0.0.1", () => {
-      const p = (s.address() as { port: number }).port;
-      s.close(() => res(p));
-    });
-    s.on("error", rej);
-  });
+/** Liefert `n` VERSCHIEDENE freie Ports. Alle Probe-Sockets bleiben offen, bis jeder einen Port hat — sonst
+ * kann der Kern denselben gerade freigegebenen Port zweimal vergeben (Fund: HTTP und Medienserver bekamen
+ * dieselbe Nummer, „address already in use“, ganze CI-Läufe rot). Prüft TCP auf allen Adressen, weil der
+ * Medienserver auf `:port` lauscht, nicht nur auf 127.0.0.1. */
+export async function freePorts(n: number): Promise<number[]> {
+  const servers = Array.from({ length: n }, () => createServer());
+  try {
+    return await Promise.all(
+      servers.map(
+        (s) =>
+          new Promise<number>((res, rej) => {
+            s.on("error", rej);
+            s.listen(0, () => res((s.address() as { port: number }).port));
+          }),
+      ),
+    );
+  } finally {
+    await Promise.all(servers.map((s) => new Promise<void>((r) => (s.listening ? s.close(() => r()) : r()))));
+  }
 }
 
 function run(env: NodeJS.ProcessEnv, args: string[]): string {
@@ -46,7 +56,7 @@ export async function start(): Promise<Running> {
   // die URL-Klasse nicht annimmt; deshalb wird der Suchpfad als Text angehängt.
   const dbURL = dbBase + (dbBase.includes("?") ? "&" : "?") + "search_path=" + schema;
 
-  const port = await freePort();
+  const [port, mediaPort] = await freePorts(2);
   const baseURL = `http://127.0.0.1:${port}`;
   const dir = mkdtempSync(join(tmpdir(), "speakeasy-e2e-"));
   const env: NodeJS.ProcessEnv = {
@@ -58,7 +68,7 @@ export async function start(): Promise<Running> {
     SPEAKEASY_DATABASE_URL: dbURL,
     SPEAKEASY_LISTEN: `127.0.0.1:${port}`,
     // Medienserver für Anrufe (ADR 0010): eigener freier Port, Loopback erlaubt (nur für diesen Test).
-    SPEAKEASY_MEDIA_PORT: String(await freePort()),
+    SPEAKEASY_MEDIA_PORT: String(mediaPort),
     SPEAKEASY_MEDIA_ALLOW_LOOPBACK: "true",
     // Drosselung je Konto (Prüfbericht M1): Einzelne Tests senden absichtlich viele Nachrichten in Folge (z. B. 60 zum
     // Nachladen älterer Seiten). Sie prüfen den Verlauf, nicht die Drosselung; die prüfen die Go-Tests. Darum großer Puffer.

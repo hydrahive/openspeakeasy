@@ -9,7 +9,9 @@ export default defineConfig({
   workers: 1,
   reporter: [["list"]],
   use: {
-    trace: "off",
+    // Bei Fehlern Bild und Ablauf aufheben (CI lädt test-results/ dann hoch); bei grünen Tests kostet das nichts.
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
     locale: "de-DE",
     timezoneId: "Europe/Berlin",
     // Anrufe brauchen ein Mikrofon: Chromium liefert mit diesen Schaltern ein simuliertes Gerät (Testton) und

@@ -5,24 +5,13 @@
 // von e2e/server.ts (dort läuft der Server immer schon fertig eingerichtet).
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
-import { createServer } from "node:net";
+import { freePorts } from "./server";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const bin = join(root, "bin/speakeasyd");
-
-function freePort(): Promise<number> {
-  return new Promise((res, rej) => {
-    const s = createServer();
-    s.listen(0, "127.0.0.1", () => {
-      const p = (s.address() as { port: number }).port;
-      s.close(() => res(p));
-    });
-    s.on("error", rej);
-  });
-}
 
 /** Sucht alle laufenden PostgreSQL-Prozesse, deren Datenverzeichnis unter `dataDir` liegt (verwaltete
  * Instanz des Einrichtungsassistenten bzw. des Normalbetriebs danach). Nur für die Aufräum-Prüfung am
@@ -53,9 +42,8 @@ test.describe.serial("Einrichtungsassistent #/einrichtung (eigene, vom Server ve
     if (!existsSync(bin)) throw new Error(`${bin} fehlt: erst \`make build\` ausführen`);
     dataDir = mkdtempSync(join("/tmp", "sp-setup-"));
     configFile = join(dataDir, "speakeasy.env"); // existiert bewusst noch nicht: config.findConfigFile -> found=false
-    const port = await freePort();
+    const [port, mediaPort] = await freePorts(2);
     listen = `127.0.0.1:${port}`;
-    const mediaPort = await freePort();
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH,
       SPEAKEASY_SETUP_LISTEN: listen,
@@ -199,14 +187,14 @@ test.describe.serial("Einrichtungsassistent mit selbst erzeugtem Zertifikat", ()
   test.beforeAll(async () => {
     if (!existsSync(bin)) throw new Error(`${bin} fehlt: erst \`make build\` ausführen`);
     dataDir = mkdtempSync(join("/tmp", "sp-setls-"));
-    const port = await freePort();
+    const [port, mediaPort2] = await freePorts(2);
     listen = `127.0.0.1:${port}`;
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH,
       SPEAKEASY_SETUP_LISTEN: listen,
       SPEAKEASY_CONFIG_FILE: join(dataDir, "speakeasy.env"),
       SPEAKEASY_LISTEN: listen,
-      SPEAKEASY_MEDIA_PORT: String(await freePort()),
+      SPEAKEASY_MEDIA_PORT: String(mediaPort2),
       SPEAKEASY_MEDIA_ALLOW_LOOPBACK: "true",
     };
     child = spawn(bin, [], { env, stdio: ["ignore", "ignore", "pipe"] });

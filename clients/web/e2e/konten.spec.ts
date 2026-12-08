@@ -126,7 +126,11 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     // nur in der Geräteliste, nicht der Menü-Knopf "Abmelden" (der meldet das eigene Gerät ab)
     const buttons = a.p.locator("main").getByRole("button", { name: "Abmelden", exact: true });
     await expect(buttons.first()).toBeVisible();
+    // Erst warten, bis der Server die Abmeldung bestätigt hat (Listener VOR dem Klick), sonst lädt b
+    // manchmal neu, bevor die Sitzung weg ist (Wackler in der CI).
+    const ended = a.p.waitForResponse((r) => r.url().includes("/api/v1/sessions/") && r.request().method() === "DELETE");
     await buttons.first().click();
+    expect((await ended).ok()).toBe(true);
     // Gerät b ist jetzt abgemeldet, ohne dass es etwas getan hat
     await b.p.reload();
     await expect(b.p.getByRole("heading", { name: "Anmelden" })).toBeVisible();
