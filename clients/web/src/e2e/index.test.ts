@@ -7,7 +7,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { decode, mlsMessageDecoder, wireformats } from "ts-mls";
 import { createE2E } from "./index";
 import { fromBase64Url, toBase64Url } from "./base64url";
-import { suite } from "./device";
+import { generateAccountKey, suite } from "./device";
+import { IDBFactory } from "fake-indexeddb";
+import { publicKeyFromSeed } from "./pairing";
 
 interface FakeDevice {
   device_id: string;
@@ -26,6 +28,7 @@ interface FakeAccount {
 function makeFakeServer() {
   const accounts = new Map<string, FakeAccount>();
   const bindCalls: string[] = [];
+  const pairings = new Map<string, { userId: string; deviceId: string; pairingKey: string; code: string; sealed: string | null; status: string }>();
   let refCounter = 0;
 
   function account(userId: string): FakeAccount {
@@ -114,6 +117,55 @@ function makeFakeServer() {
       const acc = accounts.get(userId);
       if (!acc || !acc.deviceList) return json(404, { error: { code: "no_device_list", message: "keine Geräteliste" } });
       return json(200, { user_id: userId, account_key: acc.account_key, version: acc.deviceList.version, list: acc.deviceList.list, signature: acc.deviceList.signature, updated_at: acc.deviceList.updated_at });
+    }
+
+    // ---- M2 S6: Kopplung (2b–2e) und Widerruf (2f), nur Form; Listensignatur prüft der echte Server ----
+    const writeList = (acc: FakeAccount, dl: { version: number; list: string; signature: string }) => {
+      const expected = (acc.deviceList?.version ?? 0) + 1;
+      if (dl.version !== expected) return json(409, { error: { code: "version_conflict", message: "falsche Version" } });
+      acc.deviceList = { version: dl.version, list: new TextDecoder().decode(fromBase64Url(dl.list)), signature: dl.signature, updated_at: new Date().toISOString() };
+      return null;
+    };
+    if (method === "POST" && url === "/api/v1/e2e/pairing") {
+      const id = "p" + pairings.size;
+      const code = String(100000 + pairings.size);
+      pairings.set(id, { userId: sessionUserId, deviceId: body.device_id, pairingKey: body.pairing_key, code, sealed: null, status: "pending" });
+      return json(201, { pairing_id: id, code: code.slice(0, 3) + " " + code.slice(3), expires_at: new Date(Date.now() + 600_000).toISOString() });
+    }
+    if (method === "POST" && url === "/api/v1/e2e/pairing/lookup") {
+      for (const [id, p] of pairings) {
+        if (p.userId === sessionUserId && p.code === body.code && p.status === "pending") {
+          const dev = account(sessionUserId).devices.get(p.deviceId)!;
+          return json(200, { pairing_id: id, device_id: p.deviceId, device_key: dev.device_key, display_name: dev.display_name, pairing_key: p.pairingKey, created_at: new Date().toISOString() });
+        }
+      }
+      return json(404, { error: { code: "pairing_not_found", message: "nicht gefunden" } });
+    }
+    const pComplete = url.match(/^\/api\/v1\/e2e\/pairing\/([^/]+)\/complete$/);
+    if (method === "POST" && pComplete) {
+      const p = pairings.get(decodeURIComponent(pComplete[1]!));
+      if (!p || p.userId !== sessionUserId) return json(404, { error: { code: "pairing_not_found", message: "nicht gefunden" } });
+      const err = writeList(account(sessionUserId), body.device_list);
+      if (err) return err;
+      p.sealed = body.sealed_account_key;
+      p.status = "completed";
+      return json(200, {});
+    }
+    const pGet = url.match(/^\/api\/v1\/e2e\/pairing\/([^/]+)$/);
+    if (method === "GET" && pGet) {
+      const p = pairings.get(decodeURIComponent(pGet[1]!));
+      if (!p || p.userId !== sessionUserId) return json(404, { error: { code: "pairing_not_found", message: "nicht gefunden" } });
+      const sealed = p.sealed;
+      p.sealed = null; // genau einmal
+      return json(200, { status: p.status, ...(sealed ? { sealed_account_key: sealed } : {}) });
+    }
+    const revoke = url.match(/^\/api\/v1\/e2e\/devices\/([^/]+)$/);
+    if (method === "DELETE" && revoke) {
+      const acc = account(sessionUserId);
+      const err = writeList(acc, body.device_list);
+      if (err) return err;
+      acc.devices.delete(decodeURIComponent(revoke[1]!));
+      return json(200, {});
     }
 
     if (method === "PUT" && url === "/api/v1/e2e/users/me/devices") {
@@ -261,3 +313,59 @@ describe("createE2E: Zusammenspiel Gerät, Geräteliste, KeyPackages (gegen eine
     expect(second.paired).toBe(false); // noch nicht gekoppelt
   });
 });
+
+/** Zwei Geräte DESSELBEN Kontos im selben Test brauchen getrennte Browser-Speicher: `init` öffnet die
+ * IndexedDB über das globale `indexedDB`; danach arbeitet die Instanz über die offene Verbindung weiter. */
+async function initOnOwnDevice(e2e: ReturnType<typeof createE2E>, userId: string, name: string) {
+  const saved = globalThis.indexedDB;
+  globalThis.indexedDB = new IDBFactory();
+  try {
+    return await e2e.init({ userId, displayName: name });
+  } finally {
+    globalThis.indexedDB = saved;
+  }
+}
+
+describe("M2 S6: zweites Gerät koppeln und Gerät entfernen (gegen einen Fake-Server)", () => {
+  let server: ReturnType<typeof makeFakeServer>;
+  beforeEach(() => {
+    server = makeFakeServer();
+  });
+
+  it("A koppelt N per Code: N hat danach den Kontoschlüssel, Liste v2 mit beiden; N entfernt danach A (Liste v3)", async () => {
+    const userId = "@anna" + Math.random().toString(36).slice(2, 8) + ":srv";
+    const a = createE2E({ fetch: server.fetchAs(userId) });
+    const n = createE2E({ fetch: server.fetchAs(userId) });
+    const devA = await initOnOwnDevice(a, userId, "Anna PC");
+    expect(devA.paired).toBe(true);
+    const devN = await initOnOwnDevice(n, userId, "Anna Handy");
+    expect(devN.paired).toBe(false);
+
+    const started = await n.startPairing();
+    expect(started.code).toMatch(/^\d{3} \d{3}$/);
+    const lookup = await a.lookupPairing(started.code);
+    expect(lookup.displayName).toBe("Anna Handy");
+    expect(lookup.deviceId).toBe(devN.deviceId);
+    await a.approvePairing(lookup);
+    await n.finishPairing(started.pairingId);
+
+    const list = await a.fetchDeviceList(userId);
+    expect(list.version).toBe(2);
+    expect(list.devices.map((d) => d.deviceId).sort()).toEqual([devA.deviceId, devN.deviceId].sort());
+
+    // N kann jetzt selbst Listen unterschreiben (hat den Kontoschlüssel): A entfernen.
+    await n.revokeDevice(devA.deviceId);
+    const after = await n.fetchDeviceList(userId);
+    expect(after.version).toBe(3);
+    expect(after.devices.map((d) => d.deviceId)).toEqual([devN.deviceId]);
+  });
+
+  it("der Seed aus einem echten Kontoschlüssel (generateAccountKey, gespeicherte Form) ergibt denselben öffentlichen Schlüssel", async () => {
+    // accountSeed() nimmt die letzten 32 Byte der gespeicherten Form; das muss für die echte Form gelten.
+    const k = await generateAccountKey();
+    const seed = k.signKey.slice(k.signKey.length - 32);
+    expect(seed.length).toBe(32);
+    expect(toBase64Url(await publicKeyFromSeed(seed))).toBe(toBase64Url(k.publicKey));
+  });
+});
+

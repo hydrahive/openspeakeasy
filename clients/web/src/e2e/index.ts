@@ -558,20 +558,14 @@ class E2EImpl implements E2E {
 
   async startPairing(): Promise<{ pairingId: string; code: string; expiresAt: string }> {
     const kp = await generatePairingKeyPair();
-    let res: { code: string; expires_at: string; pairing_id?: string };
+    let res: { pairing_id: string; code: string; expires_at: string };
     try {
       res = await this.api.startPairing({ device_id: this.deviceId, pairing_key: toBase64Url(kp.publicKey) });
     } catch (e) {
       throw e instanceof E2EError ? e : new E2EError("server", String(e));
     }
-    // ABWEICHUNG vom Vertragstext, siehe api.ts StartPairingResponse: Der Vertrag beschreibt für 2b nur
-    // code/expires_at, aber 2e (Abholen) braucht pairing_id im Pfad. Bevorzugt die vom Server gelieferte
-    // pairing_id (Normalfall, siehe Bericht); fehlt sie, Rückfall auf den normalisierten Code (ohne
-    // Leerzeichen) als Ersatzschlüssel — funktioniert nur, wenn ein evtl. echter Server denselben Fallback
-    // ebenfalls kennt (unwahrscheinlich; der Rückfall ist nur eine Absicherung gegen einen leeren String,
-    // kein echter Produktionsweg).
-    const normalizedCode = res.code.replace(/\s+/g, "");
-    const pairingId = res.pairing_id ?? normalizedCode;
+    if (!res.pairing_id) throw new E2EError("server", "Der Server hat keine pairing_id geliefert (Vertrag M2 S6, Endpunkt 2b).");
+    const pairingId = res.pairing_id;
     this.pendingPairing = { pairingId, privateKey: kp.privateKey };
     return { pairingId, code: res.code, expiresAt: res.expires_at };
   }
