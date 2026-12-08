@@ -30,6 +30,17 @@ export class EpochConflictError extends Error {
   }
 }
 
+/** `409 membership_pending` (Vertrag M2 S3 Abschnitt 3): der Server lehnt `chat.*` mit `enc="mls"` ab,
+ * solange die letzte Entfernung in diesem Raum noch nicht durch einen Commit quittiert ist. Eigener Typ
+ * (statt generisch "server"), damit der Aufrufer (mlsRoom.ts, Teil B) gezielt heilen und erneut senden
+ * kann, statt den Fehler nur anzuzeigen. */
+export class MembershipPendingError extends Error {
+  constructor() {
+    super("membership_pending: eine Entfernung in diesem Raum ist noch nicht quittiert.");
+    this.name = "MembershipPendingError";
+  }
+}
+
 async function call<T>(fetchFn: typeof fetch, method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -52,6 +63,10 @@ async function call<T>(fetchFn: typeof fetch, method: string, path: string, body
     // 409 epoch_conflict (Vertrag M2 S2 Abschnitt 2/3): current_epoch steht neben error auf oberster Ebene.
     if (res.status === 409 && data && typeof (data as Record<string, unknown>).current_epoch === "number") {
       throw new EpochConflictError((data as { current_epoch: number }).current_epoch);
+    }
+    // 409 membership_pending (Vertrag M2 S3 Abschnitt 3): nur beim Senden von chat.*, kein current_epoch.
+    if (res.status === 409 && (data as ApiErrorBody | null)?.error.code === "membership_pending") {
+      throw new MembershipPendingError();
     }
     throw toE2EError(res.status, data as ApiErrorBody | null);
   }
@@ -107,11 +122,14 @@ export interface PutDeviceListResponse {
   version: number;
 }
 
-// ---- 6. Commit (+ Welcomes) an eine Gruppe senden (M2 S2 Abschnitt 2) ----
+// ---- 6. Commit (+ Welcomes) an eine Gruppe senden (M2 S2 Abschnitt 2, M2 S3 Abschnitt 3: acks_member_seq) ----
 export interface SendMLSCommitRequest {
   epoch: number;
   commit: string;
   welcomes: { device_id: string; welcome: string }[];
+  /** Nur bei einem Remove-Commit gesetzt (M2 S3 Abschnitt 3): die `seq` des `room.member.v1`-Ereignisses
+   * (`change: "removed"`), das dieser Commit quittiert — bei mehreren entfernten Konten die höchste. */
+  acks_member_seq?: number;
 }
 export interface SendMLSCommitResponse {
   epoch: number;

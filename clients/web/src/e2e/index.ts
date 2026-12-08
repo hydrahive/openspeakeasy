@@ -21,6 +21,12 @@ import {
   type MLSCiphertext,
   type MLSCommitEvent,
 } from "./group";
+import {
+  addMembers as membersAddMembers,
+  foundGroup as membersFoundGroup,
+  groupMemberUserIds as membersGroupMemberUserIds,
+  removeMembers as membersRemoveMembers,
+} from "./members";
 import { DeviceStorage } from "./storage";
 
 export type { DeviceId, DeviceInfo, VerifiedDeviceList };
@@ -74,6 +80,25 @@ export interface E2E {
    * dann mit dem jetzt aktuellen Gruppenzustand neu und versucht `sendFn` ein zweites, letztes Mal (Vertrag
    * Auftrag Punkt 5). */
   sendWithEpochRetry(roomId: string, plaintextJSON: Uint8Array, sendFn: (ciphertext: MLSCiphertext) => Promise<void>, catchUp: () => Promise<void>): Promise<void>;
+
+  // ---- M2 Scheibe 3: Mitgliederwechsel in privaten Räumen (Vertrag docs/entwicklung/m2-s3-vertrag.md) ----
+
+  /** Legt die Gruppe für `roomId` NUR LOKAL an, ohne Commit an den Server (Vertrag Abschnitt 4: "Der
+   * Ersteller legt die Gruppe nur lokal an (Epoche 0)"). Für den Ersteller eines neuen `e2e`-Raums direkt
+   * nach `POST /api/v1/rooms`; besteht lokal schon ein Zustand für diesen Raum, passiert nichts. */
+  foundGroup(roomId: string): Promise<void>;
+  /** Konten, die laut der lokalen MLS-Gruppe aktuell Mitglied sind (Vertrag Abschnitt 2, Grundlage für
+   * Heilen/Anzeige in Teil B dieses Auftrags). Leer, wenn lokal keine Gruppe besteht. */
+  groupMemberUserIds(roomId: string): Promise<string[]>;
+  /** Fügt `userIds` der Gruppe per einem Commit hinzu (Vertrag Abschnitt 2): claimt KeyPackages je Konto
+   * (S1 Endpunkt 3, geprüft gegen die Geräteliste wie `ensureGroup`), Konten ohne abholbares KeyPackage
+   * werden übersprungen (`skipped`, Abschnitt 4: "bleibt in room_members, aber nicht in der MLS-Gruppe").
+   * Bei `409 epoch_conflict` holt `catchUp` nach, höchstens ein weiterer Versuch. */
+  addMembers(roomId: string, userIds: string[], catchUp: () => Promise<void>): Promise<{ added: string[]; skipped: string[] }>;
+  /** Entfernt alle Leafs von `userIds` aus der Gruppe per einem Commit, mit `acksMemberSeq` als Quittung
+   * (Vertrag Abschnitt 3: "die seq des aufgelösten room.member.v1-Ereignisses"). Bei `409 epoch_conflict`
+   * holt `catchUp` nach, höchstens ein weiterer Versuch. */
+  removeMembers(roomId: string, userIds: string[], acksMemberSeq: number, catchUp: () => Promise<void>): Promise<{ removed: string[] }>;
 }
 
 /** Unverschlüsselte Metadaten je Konto: die höchste gesehene `version` und der gemerkte `account_key`
@@ -320,6 +345,49 @@ class E2EImpl implements E2E {
   /** NUR für Tests (group.test.ts): siehe group.ts, `rotateOwnLeafForTests`. Kein Teil des `E2E`-Interface. */
   async rotateOwnLeafForTests(roomId: string): Promise<void> {
     return groupRotateOwnLeafForTests(this.store(), this.api, this.authService(), roomId);
+  }
+
+  // ---- M2 Scheibe 3 ----
+
+  async foundGroup(roomId: string): Promise<void> {
+    const store = this.store();
+    const deviceKeyBytes = await store.getSecret("device");
+    const devicePublicKeyStr = await store.getMeta<string>("devicePublicKey");
+    if (!deviceKeyBytes || !devicePublicKeyStr) throw new E2EError("storage", "Kein Geräteschlüssel gespeichert.");
+    const deviceKey: SignatureKeyPair = { signKey: deviceKeyBytes, publicKey: fromBase64Url(devicePublicKeyStr) };
+    const identity = `${this.userId}/${this.deviceId}`;
+    const own = await generateOwnKeyPackage(deviceKey, identity);
+    await membersFoundGroup(store, this.authService(), roomId, { publicPackage: own.publicPackage, privatePackage: own.privatePackage });
+  }
+
+  async groupMemberUserIds(roomId: string): Promise<string[]> {
+    return membersGroupMemberUserIds(this.store(), roomId);
+  }
+
+  async addMembers(roomId: string, userIds: string[], catchUp: () => Promise<void>): Promise<{ added: string[]; skipped: string[] }> {
+    return membersAddMembers(
+      this.store(),
+      this.api,
+      this.authService(),
+      roomId,
+      userIds,
+      // Vertrag Abschnitt 4: "Hat das neue Mitglied kein Gerät, bleibt es in room_members, aber nicht in
+      // der MLS-Gruppe (kein KeyPackage zu claimen)." Ein Konto ganz ohne Geräteliste (claimKeyPackages
+      // wirft dann, S1/S2 kennen diesen Fall nicht als "leeres Ergebnis") ist derselbe Fall aus Sicht von
+      // addMembers — überspringen statt die ganze Operation abzubrechen.
+      async (userId) => {
+        try {
+          return await this.claimKeyPackages(userId);
+        } catch {
+          return [];
+        }
+      },
+      catchUp,
+    );
+  }
+
+  async removeMembers(roomId: string, userIds: string[], acksMemberSeq: number, catchUp: () => Promise<void>): Promise<{ removed: string[] }> {
+    return membersRemoveMembers(this.store(), this.api, this.authService(), roomId, userIds, acksMemberSeq, catchUp);
   }
 }
 
