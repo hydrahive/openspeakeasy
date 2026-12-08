@@ -89,14 +89,16 @@ describe("useE2EDevice: Einbindung nach dem Login", () => {
     const fetchFn = vi.fn(makeFakeE2EServer());
     vi.stubGlobal("fetch", fetchFn);
 
-    const { rerender } = renderHook(({ u }: { u: User | null }) => useE2EDevice(null, u), { initialProps: { u: null as User | null } });
+    const { rerender, result } = renderHook(({ u }: { u: User | null }) => useE2EDevice(null, u), { initialProps: { u: null as User | null } });
     expect(fetchFn).not.toHaveBeenCalled();
+    expect(result.current.paired).toBeNull(); // noch keine Sitzung, keine Aussage möglich
 
     const anna = user(freshUserId("anna"), "anna");
     rerender({ u: anna });
     await waitFor(() => expect(fetchFn.mock.calls.some((c) => c[0] === "/api/v1/e2e/devices")).toBe(true));
     const registerCalls = fetchFn.mock.calls.filter((c) => c[0] === "/api/v1/e2e/devices");
     await waitFor(() => expect(fetchFn.mock.calls.some((c) => (c[0] as string) === "/api/v1/e2e/users/me/devices")).toBe(true));
+    await waitFor(() => expect(result.current.paired).toBe(true)); // erstes Gerät: erzeugt den Kontoschlüssel selbst
 
     // Erneutes Rendern mit demselben Nutzer löst KEIN zweites init() aus.
     rerender({ u: anna });
@@ -207,5 +209,37 @@ describe("useE2EDevice: Einbindung nach dem Login", () => {
     act(() => socket.deliver({ type: "e2e.key_packages_low", device_id: "ein-ganz-anderes-geraet" }));
     await new Promise((r) => setTimeout(r, 20));
     expect(uploadCount).toBe(1);
+  });
+
+  it("M2 S6: e2e.pairing_completed für eine FREMDE/unbekannte pairingId löst keinen Fehler für das UI aus (finishPairing wirft intern, wird verschluckt)", async () => {
+    const fetchFn = vi.fn(makeFakeE2EServer());
+    vi.stubGlobal("fetch", fetchFn);
+
+    const rt = makeRt();
+    const anna = user(freshUserId("anna"), "anna");
+    const { result } = renderHook(() => useE2EDevice(rt, anna));
+    await waitFor(() => expect(result.current.paired).toBe(true));
+
+    const socket = last();
+    // Diese Instanz hat NIE startPairing() aufgerufen (hat schon einen Kontoschlüssel, erstes Gerät) —
+    // ein pairing_completed-Weckruf für irgendeine pairingId darf trotzdem nicht nach außen werfen.
+    act(() => socket.deliver({ type: "e2e.pairing_completed", pairing_id: "p-irgendwas" }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(result.current.paired).toBe(true); // unverändert, keine Exception hat den Hook zum Absturz gebracht
+  });
+
+  it("M2 S6: refreshPaired() liefert den aktuellen Stand (lokal, ohne Netzwerkzugriff)", async () => {
+    const fetchFn = vi.fn(makeFakeE2EServer());
+    vi.stubGlobal("fetch", fetchFn);
+
+    const rt = makeRt();
+    const anna = user(freshUserId("anna"), "anna");
+    const { result } = renderHook(() => useE2EDevice(rt, anna));
+    await waitFor(() => expect(result.current.paired).toBe(true));
+
+    const callsBefore = fetchFn.mock.calls.length;
+    const p = await result.current.refreshPaired();
+    expect(p).toBe(true);
+    expect(fetchFn.mock.calls.length).toBe(callsBefore); // kein zusätzlicher Netzwerkzugriff
   });
 });

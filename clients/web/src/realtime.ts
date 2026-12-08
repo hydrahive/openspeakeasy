@@ -16,11 +16,14 @@ export type ConnState = "connecting" | "online" | "offline";
 /** `e2e.key_packages_low` (an die Sitzung des betroffenen Geräts), `e2e.device_list_changed` (an alle
  * Sitzungen) oder `mls.welcome` (M2 S2: Weckruf an das gerade verbundene Zielgerät eines neuen Welcome,
  * kein Chiffrat — der Inhalt kommt über GET …/mls/welcomes bzw. GET /api/v1/e2e/welcomes, Vertrag
- * docs/entwicklung/m2-s2-vertrag.md Abschnitt 2), siehe protocol/schemas/ws.server.v1.schema.json. */
+ * docs/entwicklung/m2-s2-vertrag.md Abschnitt 2), oder `e2e.pairing_completed` (M2 S6 Vertrag Abschnitt 2d:
+ * Weckruf an Ns Sitzung, sobald A die Kopplung beglaubigt hat — N fragt danach `finishPairing` ab, statt
+ * nur alle 3 s zu pollen), siehe protocol/schemas/ws.server.v1.schema.json. */
 export type E2EMessage =
   | { type: "e2e.key_packages_low"; deviceId: string }
   | { type: "e2e.device_list_changed"; userId: string; version: number }
-  | { type: "mls.welcome"; roomId: string; epoch: number };
+  | { type: "mls.welcome"; roomId: string; epoch: number }
+  | { type: "e2e.pairing_completed"; pairingId: string };
 
 export interface Ack {
   seq: number;
@@ -453,6 +456,12 @@ export class Realtime {
         const epoch = Number(m.epoch);
         if (!roomId || !Number.isFinite(epoch)) return;
         for (const cb of [...this.e2eCbs]) cb({ type: "mls.welcome", roomId, epoch });
+        return;
+      }
+      case "e2e.pairing_completed": {
+        const pairingId = typeof m.pairing_id === "string" ? m.pairing_id : "";
+        if (!pairingId) return;
+        for (const cb of [...this.e2eCbs]) cb({ type: "e2e.pairing_completed", pairingId });
         return;
       }
       case "error": {
