@@ -20,7 +20,7 @@ import { listInputDevices, MediaCall, microphoneErrorText, MIC_STORAGE_KEY, type
 import { RealtimeError, type Realtime } from "../realtime";
 import { installAutoplayUnlock, isAudioUnlocked, onAudioUnlocked, startRingtone, stopRingtone, type RingtoneKind } from "../ringtone";
 import { Button } from "./ui";
-import { IconHangup, IconMic } from "../icons/Icons";
+import { IconHangup, IconLockOpen, IconMic } from "../icons/Icons";
 
 /** Medienzustand dieses Tabs, getrennt vom Gesprächszustand aus calls.ts (ringing/active/ended). */
 export type MediaStatus = "idle" | "connecting" | "connected" | "reconnecting" | "failed" | "unavailable";
@@ -399,6 +399,16 @@ export function CallBar(props: {
       </span>
       <span className="call-state" role="status">
         {stateText}
+      </span>
+      {/* T14: Der Ton läuft über den Medienserver und ist bis M3 (SFrame) nicht Ende-zu-Ende verschlüsselt,
+          auch wenn die DM selbst es ist. Deshalb steht der Hinweis an der Anrufleiste, nicht am Raum. */}
+      <span
+        className="e2e-note"
+        role="img"
+        aria-label="Nicht Ende-zu-Ende verschlüsselt: Der Ton läuft über den Medienserver und ist dort technisch abhörbar."
+        title="Nicht Ende-zu-Ende verschlüsselt: Der Ton läuft über den Medienserver und ist dort technisch abhörbar."
+      >
+        <IconLockOpen aria-hidden="true" size={15} />
       </span>
       {call.state === "active" && (
         <>
