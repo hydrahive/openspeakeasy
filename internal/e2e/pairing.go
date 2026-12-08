@@ -90,19 +90,19 @@ func pairingCodeHash(code string, pairingID []byte) []byte {
 // Aufrufer schon als "gehört zu userID" und "ist Gerät der Sitzung" geprüft) muss noch in KEINER
 // Geräteliste stehen (sonst ErrDeviceAlreadyListed) — ein schon gekoppeltes Gerät braucht keine neue
 // Kopplung. Höchstens 3 offene Anfragen je Konto (ältere, abgelaufene werden vorher aufgeräumt).
-func (s *Service) CreatePairing(ctx context.Context, userID int64, deviceID, pairingKey []byte) (code string, expiresAt time.Time, err error) {
+func (s *Service) CreatePairing(ctx context.Context, userID int64, deviceID, pairingKey []byte) (pairingID []byte, code string, expiresAt time.Time, err error) {
 	if len(pairingKey) != PairingKeyLen {
-		return "", time.Time{}, ErrInput{"pairing_key", "pairing_key muss 32 Byte lang sein (X25519 öffentlich)."}
+		return nil, "", time.Time{}, ErrInput{"pairing_key", "pairing_key muss 32 Byte lang sein (X25519 öffentlich)."}
 	}
 
 	tx, err := s.db.Pool.Begin(ctx)
 	if err != nil {
-		return "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if err := s.expireOldPairings(ctx, tx, userID); err != nil {
-		return "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 
 	// Steht deviceID schon in der aktuellen Geräteliste? Dann ist es längst gekoppelt.
@@ -115,27 +115,27 @@ func (s *Service) CreatePairing(ctx context.Context, userID int64, deviceID, pai
 			WHERE dl.user_id = $1 AND dev->>'device_id' = $2
 		)`, userID, base64.RawURLEncoding.EncodeToString(deviceID)).Scan(&listed)
 	if err != nil {
-		return "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 	if listed {
-		return "", time.Time{}, ErrDeviceAlreadyListed
+		return nil, "", time.Time{}, ErrDeviceAlreadyListed
 	}
 
 	var openCount int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM e2e_pairings WHERE user_id = $1 AND status = 'pending'`, userID).Scan(&openCount); err != nil {
-		return "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 	if openCount >= MaxOpenPairings {
-		return "", time.Time{}, ErrTooManyPairings
+		return nil, "", time.Time{}, ErrTooManyPairings
 	}
 
-	pairingID := make([]byte, pairingIDLen)
+	pairingID = make([]byte, pairingIDLen)
 	if _, err := rand.Read(pairingID); err != nil {
-		return "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 	code, err = randomPairingCode()
 	if err != nil {
-		return "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 	now := s.now()
 	expiresAt = now.Add(PairingCodeTTL)
@@ -145,12 +145,12 @@ func (s *Service) CreatePairing(ctx context.Context, userID int64, deviceID, pai
 		INSERT INTO e2e_pairings (pairing_id, user_id, device_id, code_hash, pairing_key, status, created_at, expires_at)
 		VALUES ($1,$2,$3,$4,$5,'pending',$6,$7)`,
 		pairingID, userID, deviceID, codeHash, pairingKey, now, expiresAt); err != nil {
-		return "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return "", time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
-	return code, expiresAt, nil
+	return pairingID, code, expiresAt, nil
 }
 
 // LookupPairing schlägt einen Code nach (2c): nur innerhalb desselben Kontos (userID), nur

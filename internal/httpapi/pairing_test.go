@@ -139,6 +139,10 @@ func TestPairingCreateAndLookupOwnAccount(t *testing.T) {
 	if lr.json()["pairing_key"] != b64(pairingKey) {
 		t.Fatalf("falscher pairing_key: %v", lr.json())
 	}
+	// N braucht die pairing_id schon aus 2b (für das Abholen nach 2e), sie muss zu der aus 2c passen.
+	if pid, _ := r.json()["pairing_id"].(string); pid == "" || pid != lr.json()["pairing_id"] {
+		t.Fatalf("pairing_id aus 2b (%v) passt nicht zu 2c (%v)", r.json()["pairing_id"], lr.json()["pairing_id"])
+	}
 }
 
 // TestPairingLookupOnlyOwnAccount: der Code gilt nur innerhalb des EIGENEN Kontos — ein anderes Konto

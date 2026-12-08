@@ -13,7 +13,7 @@ func (s *Server) routesPairing() []Route {
 	return []Route{
 		{
 			Method: "POST", Path: "/api/v1/e2e/pairing", Auth: "Sitzung mit Gerät der Sitzung", Since: "M2",
-			Summary: "Stellt eine Kopplungsanfrage (auf N, Vertrag Abschnitt 2b): `pairing_key` ist Ns X25519-Schlüssel für die Versiegelung (Abschnitt 3). Das Gerät der Sitzung darf noch in KEINER Geräteliste stehen. Antwort: ein 6-stelliger Kopplungscode, 10 Minuten gültig, höchstens 3 offene Anfragen je Konto (ältere verfallen).",
+			Summary: "Stellt eine Kopplungsanfrage (auf N, Vertrag Abschnitt 2b): `pairing_key` ist Ns X25519-Schlüssel für die Versiegelung (Abschnitt 3). Das Gerät der Sitzung darf noch in KEINER Geräteliste stehen. Antwort: `pairing_id` (für das Abholen nach 2e) und ein 6-stelliger Kopplungscode, 10 Minuten gültig, höchstens 3 offene Anfragen je Konto (ältere verfallen).",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
@@ -40,12 +40,12 @@ func (s *Server) routesPairing() []Route {
 					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "pairing_key ist kein gültiges base64url.", Field: "pairing_key"}})
 					return
 				}
-				code, expiresAt, err := s.e2e.CreatePairing(r.Context(), userFrom(r).ID, deviceID, pairingKey)
+				pairingID, code, expiresAt, err := s.e2e.CreatePairing(r.Context(), userFrom(r).ID, deviceID, pairingKey)
 				if err != nil {
 					s.e2eHandleErr(w, r, err)
 					return
 				}
-				writeJSON(w, http.StatusCreated, map[string]any{"code": formatPairingCode(code), "expires_at": expiresAt.UTC().Format(time.RFC3339)})
+				writeJSON(w, http.StatusCreated, map[string]any{"pairing_id": encodeB64(pairingID), "code": formatPairingCode(code), "expires_at": expiresAt.UTC().Format(time.RFC3339)})
 			}),
 		},
 		{

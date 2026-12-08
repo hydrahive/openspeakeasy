@@ -52,7 +52,7 @@ registriertes Gerät steht noch in **keiner** Geräteliste und bekommt deshalb v
 
 ### 2b. Kopplungsanfrage stellen (auf N)
 `POST /api/v1/e2e/pairing` mit `{"device_id":"…","pairing_key":"<X25519 öffentlich, 32 Byte>"}`
-→ `201 {"code":"483 921","expires_at":"…"}`.
+→ `201 {"pairing_id":"…","code":"483 921","expires_at":"…"}` (`pairing_id` braucht N für 2e; Nachtrag beim Bau).
 - Recht: Sitzung mit Gerät N (Gerät der Sitzung), N gehört dem Konto, N steht noch in keiner Liste.
 - Der Server erzeugt den **Kopplungscode**: 6 Ziffern, zufällig, je Konto eindeutig unter den offenen Anfragen,
   gültig **10 Minuten**, höchstens **3 offene** Anfragen je Konto (ältere verfallen).
