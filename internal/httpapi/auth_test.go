@@ -221,6 +221,7 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"POST /api/v1/rooms/{room}/mls/commits": false,
 		"GET /api/v1/rooms/{room}/mls/welcomes": false,
 		"GET /api/v1/e2e/welcomes":              false,
+		"POST /api/v1/rooms/{room}/leave":       false,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/openspeakeasy/server": true,

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.invalid/speakeasy/content-room-member.v1.schema.json",
+  "title": "Inhalt von room.member.v1 (enc=\"clear\", vom Server geschrieben, nur in Ende-zu-Ende-Räumen)",
+  "description": "Meldet eine Änderung der Mitgliederliste, damit die Geräte der Mitglieder die MLS-Gruppe nachziehen (Vertrag docs/entwicklung/m2-s3-vertrag.md Abschnitt 2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["username", "change"],
+  "properties": {
+    "username": { "type": "string", "minLength": 1 },
+    "change": { "enum": ["added", "removed"] }
+  }
+}

@@ -30,6 +30,7 @@ Die maschinenlesbaren Schemas liegen im Repository unter `protocol/schemas/` (JS
 | `content-chat-edit.v1.schema.json` | Inhalt von `chat.edit.v1` |
 | `content-chat-delete.v1.schema.json` | Inhalt von `chat.delete.v1` |
 | `content-room-created.v1.schema.json` | Inhalt von `room.created.v1` |
+| `content-room-member.v1.schema.json` | Inhalt von `room.member.v1` (M2 S3) |
 | `ws.client.v1.schema.json` | Nachrichten des Clients im Echtzeit-Kanal |
 | `ws.server.v1.schema.json` | Nachrichten des Servers im Echtzeit-Kanal |
 
@@ -83,6 +84,7 @@ Jede Nachricht und jede Änderung in einem Raum ist ein **Ereignis**. Beispiel, 
 | `chat.edit.v1` | `{"target": "$…", "body": "neuer Text"}` | nur der Verfasser der Nachricht |
 | `chat.delete.v1` | `{"target": "$…"}` | nur der Verfasser der Nachricht |
 | `room.created.v1` | `{"name": "…", "visibility": "community"\|"private"}` | der Server (immer `seq` 1) |
+| `room.member.v1` | `{"username": "…", "change": "added"\|"removed"}` | der Server, nur in Ende-zu-Ende-Räumen (M2 S3) |
 
 Ein Text ist höchstens 16 384 Bytes lang und nicht leer. Unbekannte Felder werden abgelehnt.
 
@@ -257,6 +259,23 @@ und die Epoche im Kopf gleich der aktuellen `current_epoch` der Gruppe ist (sons
 lehnt `enc = "mls"` ab (`400 encryption_not_enabled`) — es gibt pro Raum nie eine Mischung. In einem
 verschlüsselten Raum gibt es keine serverseitig geprüften und gezählten Erwähnungen; der Ungelesen-Zähler zählt
 jede nicht gelöschte `chat.message.v1` unabhängig von `enc` weiter (ADR 0006 §4).
+
+### Verschlüsselte private Räume (M2 Scheibe 3)
+
+Nach dem Vertrag `docs/entwicklung/m2-s3-vertrag.md`. `POST /api/v1/rooms` mit `"e2e": true` legt einen privaten
+Raum mit `mls_enabled = true` an (nur `visibility: private`, sonst `400 invalid_input`; nur mit registriertem Gerät,
+sonst `403 device_required`). Alles aus Scheibe 2 (Epochen, Commits, Welcomes, Durchsetzung von `enc`) gilt
+unverändert. Neu:
+
+- **`room.member.v1`:** Jede echte Änderung der Mitgliederliste eines solchen Raums (`PUT`/`DELETE
+  …/members/{username}`, `POST …/leave`) schreibt in derselben Transaktion `{"username","change"}` mit
+  `enc = "clear"` in die Kette. Doppeltes Hinzufügen oder das Entfernen eines Nicht-Mitglieds schreibt nichts.
+  Die Geräte der Mitglieder ziehen die MLS-Gruppe per Commit nach. Höchstens 50 Mitglieder (`400 too_many_members`).
+- **Sperre nach dem Entfernen:** Solange die letzte Entfernung nicht quittiert ist, lehnt der Server
+  verschlüsselte `chat.*` mit `409 membership_pending` ab. Quittiert wird mit `"acks_member_seq": <seq>` in
+  `POST …/mls/commits`; der Wert muss auf eine Entfernung in diesem Raum zeigen (sonst `400 invalid_input`),
+  steigt nur und steht zusätzlich im gespeicherten `mls.commit.v1`, damit jedes Mitglied ihn prüfen kann.
+- **`POST /api/v1/rooms/{room}/leave`:** Austritt aus einem privaten Raum (nicht DM, nicht Community: `400`).
 
 ## Anwesenheit
 

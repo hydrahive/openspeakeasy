@@ -38,6 +38,9 @@ const (
 	TypeMessage     = "chat.message.v1"
 	TypeEdit        = "chat.edit.v1"
 	TypeDelete      = "chat.delete.v1"
+	// TypeRoomMember ist das Klartext-Ereignis bei Mitgliederwechsel in einem mls_enabled-Raum
+	// (M2 S3, Vertrag Abschnitt 2): {"username":"…","change":"added"|"removed"}.
+	TypeRoomMember = "room.member.v1"
 )
 
 // threadRootRE ist die Form einer Ereigniskennung.
@@ -402,7 +405,12 @@ func checkContent(typ string, raw json.RawMessage) (parsed, error) {
 // ---- Räume ----
 
 // CreateRoom legt einen Raum an. Das Ereignis room.created.v1 ist seq 1.
-func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility string) (Room, error) {
+//
+// e2e ist M2 S3 (Vertrag Abschnitt 1): nur bei visibility=private erlaubt (sonst ErrInput, Feld
+// "e2e"); setzt mls_enabled. Die Prüfung "Sitzung mit registriertem Gerät" (403 device_required,
+// Vertrag Abschnitt 4: "sonst gäbe es niemanden, der die Gruppe gründen kann") macht der Aufrufer
+// (httpapi, wie bei POST …/mls/commits), nicht dieses Paket — rooms kennt internal/e2e nicht direkt.
+func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility string, e2e bool) (Room, error) {
 	if d := rights.Can(a.subject(), rights.RoomCreate, rights.Resource{}); !d.Allowed {
 		return Room{}, ErrForbidden{d.Reason}
 	}
@@ -413,15 +421,18 @@ func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility stri
 	if visibility != rights.VisCommunity && visibility != rights.VisPrivate {
 		return Room{}, ErrInput{"visibility", "invalid_visibility", "Die Sichtbarkeit muss community oder private sein."}
 	}
+	if e2e && visibility != rights.VisPrivate {
+		return Room{}, ErrInput{"e2e", "invalid_input", "Ende-zu-Ende-Verschlüsselung geht nur bei visibility private."}
+	}
 	rid, err := ids.NewRoom(s.server)
 	if err != nil {
 		return Room{}, err
 	}
 	var r Room
 	err = pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
-		r = Room{RoomID: rid.String(), Name: name, Visibility: visibility, Kind: rights.KindRoom}
-		if err := tx.QueryRow(ctx, `INSERT INTO rooms (room_id, name, visibility, created_by) VALUES ($1,$2,$3,$4)
-			RETURNING id, (extract(epoch from created_at)*1000)::bigint`, r.RoomID, name, visibility, a.UserID).Scan(&r.pk, &r.CreatedAt); err != nil {
+		r = Room{RoomID: rid.String(), Name: name, Visibility: visibility, Kind: rights.KindRoom, MLSEnabled: e2e}
+		if err := tx.QueryRow(ctx, `INSERT INTO rooms (room_id, name, visibility, created_by, mls_enabled) VALUES ($1,$2,$3,$4,$5)
+			RETURNING id, (extract(epoch from created_at)*1000)::bigint`, r.RoomID, name, visibility, a.UserID, e2e).Scan(&r.pk, &r.CreatedAt); err != nil {
 			return err
 		}
 		if visibility == rights.VisPrivate {
@@ -549,6 +560,11 @@ func (s *Service) RemoveMember(ctx context.Context, a Actor, roomID, username st
 	return s.changeMember(ctx, a, roomID, username, false)
 }
 
+// MaxMLSMembers ist die größte Mitgliederzahl in einem mls_enabled-Raum (Vertrag M2 S3 Abschnitt 4):
+// Ein Add-Commit und seine Welcomes wachsen mit der Mitgliederzahl; 50 ist ein großzügiger, aber
+// endlicher Rahmen, keine MLS-Grenze.
+const MaxMLSMembers = 50
+
 func (s *Service) changeMember(ctx context.Context, a Actor, roomID, username string, add bool) error {
 	r, member, err := s.roomLookup(ctx, s.db.Pool, roomID, a.UserID, false)
 	if errors.Is(err, ErrNotFound) {
@@ -575,15 +591,109 @@ func (s *Service) changeMember(ctx context.Context, a Actor, roomID, username st
 	if err != nil {
 		return err
 	}
-	if add {
-		_, err = s.db.Pool.Exec(ctx, `INSERT INTO room_members (room_pk, user_id, joined_seq)
-			SELECT $1, $2, last_seq FROM rooms WHERE id = $1 ON CONFLICT DO NOTHING`, r.pk, uid)
-	} else {
-		_, err = s.db.Pool.Exec(ctx, `DELETE FROM room_members WHERE room_pk = $1 AND user_id = $2`, r.pk, uid)
+	if err := s.changeMemberTx(ctx, a, &r, uid, username, add); err != nil {
+		return err
 	}
-	if err == nil {
-		s.hub.Notify() // offene Verbindungen prüfen ihre Rechte neu
+	s.hub.Notify() // offene Verbindungen prüfen ihre Rechte neu
+	return nil
+}
+
+// changeMemberTx trägt uid in room_members ein oder aus und schreibt bei einem mls_enabled-Raum
+// zusätzlich room.member.v1 in DERSELBEN Transaktion (Vertrag M2 S3 Abschnitt 2: "schreibt dabei
+// zusätzlich ein Klartext-Ereignis"). Die Raumzeile wird dafür gesperrt (FOR UPDATE, wie bei SendEnc/
+// AddMLSCommit): Die 50er-Grenze (Abschnitt 4) braucht eine konsistente Zählung ohne Wettlauf.
+func (s *Service) changeMemberTx(ctx context.Context, a Actor, r *Room, uid int64, username string, add bool) error {
+	return pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
+		// Erneut lesen UNTER der Sperre: r kommt aus einer ungesperrten Abfrage des Aufrufers
+		// (changeMember prüft Rechte vor der Sperre, wie überall in diesem Paket), mls_enabled und
+		// last_seq müssen aber der frischeste Stand sein.
+		locked, _, err := s.roomLookup(ctx, tx, r.RoomID, a.UserID, true)
+		if err != nil {
+			return err
+		}
+		*r = locked
+		if add {
+			var already bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM room_members WHERE room_pk = $1 AND user_id = $2)`, r.pk, uid).Scan(&already); err != nil {
+				return err
+			}
+			if r.MLSEnabled && !already {
+				var n int
+				if err := tx.QueryRow(ctx, `SELECT count(*) FROM room_members WHERE room_pk = $1`, r.pk).Scan(&n); err != nil {
+					return err
+				}
+				if n >= MaxMLSMembers {
+					return ErrInput{"username", "too_many_members", fmt.Sprintf("Ein Ende-zu-Ende-Raum hat höchstens %d Mitglieder.", MaxMLSMembers)}
+				}
+			}
+		}
+		// Nur eine echte Änderung schreibt room.member.v1. Sonst würde z. B. das Entfernen eines
+		// Nicht-Mitglieds die Sendesperre (membership_pending) setzen, die kein Commit je quittieren
+		// kann, weil es in der MLS-Gruppe nichts zu entfernen gibt.
+		var changed bool
+		if add {
+			tag, err := tx.Exec(ctx, `INSERT INTO room_members (room_pk, user_id, joined_seq)
+				SELECT $1, $2, last_seq FROM rooms WHERE id = $1 ON CONFLICT DO NOTHING`, r.pk, uid)
+			if err != nil {
+				return err
+			}
+			changed = tag.RowsAffected() > 0
+		} else {
+			tag, err := tx.Exec(ctx, `DELETE FROM room_members WHERE room_pk = $1 AND user_id = $2`, r.pk, uid)
+			if err != nil {
+				return err
+			}
+			changed = tag.RowsAffected() > 0
+		}
+		if r.MLSEnabled && changed {
+			if err := s.appendMemberEventTx(ctx, tx, r, a, username, add); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Leave entfernt den Handelnden selbst aus der Mitgliederliste eines privaten Raums (Vertrag M2 S3
+// Abschnitt 5: "POST /api/v1/rooms/{room}/leave", Recht: Mitglied, jede Rolle). Nur in privaten
+// Räumen, die keine DM sind (eine DM verlässt man nicht, man löscht sie — nicht Teil dieses
+// Vertrags; ein Community-Raum kennt kein Verlassen, ADR 0004 unverändert). Schreibt bei einem
+// mls_enabled-Raum zusätzlich room.member.v1 removed, wie eine Entfernung durch den Besitzer.
+func (s *Service) Leave(ctx context.Context, a Actor, roomID string) error {
+	r, member, err := s.roomLookup(ctx, s.db.Pool, roomID, a.UserID, false)
+	if err != nil {
+		return err
 	}
+	if r.Visibility != rights.VisPrivate || r.Kind == rights.KindDM {
+		return ErrInput{"room", "invalid_input", "Nur private Räume (keine Direktnachrichten) lassen sich verlassen."}
+	}
+	if !member {
+		return ErrForbidden{"not_member"}
+	}
+	if err := s.changeMemberTx(ctx, a, &r, a.UserID, a.Username, false); err != nil {
+		return err
+	}
+	s.hub.Notify()
+	return nil
+}
+
+// appendMemberEventTx schreibt room.member.v1 (Vertrag M2 S3 Abschnitt 2: {"username":"…","change":
+// "added"|"removed"}, enc="clear" auch in einem verschlüsselten Raum — Mitgliedschaft ist keine
+// vertrauliche Information gegenüber den Mitgliedern selbst).
+func (s *Service) appendMemberEventTx(ctx context.Context, tx pgx.Tx, r *Room, a Actor, username string, add bool) error {
+	change := "added"
+	if !add {
+		change = "removed"
+	}
+	content, err := json.Marshal(map[string]string{"username": username, "change": change})
+	if err != nil {
+		return err
+	}
+	canon, err := events.Canonical(content)
+	if err != nil {
+		return err
+	}
+	_, err = s.appendTx(ctx, tx, r, a, TypeRoomMember, events.EncClear, canon, meta{})
 	return err
 }
 
@@ -689,14 +799,27 @@ func (s *Service) SendEnc(ctx context.Context, a Actor, roomID, typ, enc string,
 		// Epoche einer mls-Nachricht muss die GÜLTIGE sein (Vertrag Abschnitt 3: "gleich current_epoch,
 		// sonst 409 epoch_conflict"). Erst HIER geprüft (nicht in checkMLSContent), weil current_epoch
 		// erst nach der Raumsperre oben sicher aktuell ist (dieselbe Zeilensperre wie bei AddMLSCommit).
+		// Dieselbe Sperre/Abfrage prüft auch membership_pending (M2 S3 Abschnitt 3): Solange die
+		// seq der letzten room.member.v1-Entfernung in diesem Raum größer als acked_member_seq ist,
+		// lehnt der Server chat.* mit enc=mls ab (409 membership_pending) — Commits selbst sind davon
+		// nicht betroffen (AddMLSCommit prüft das nicht, sonst ließe sich die Sperre nie auflösen).
 		if enc == events.EncMLS && isMessageType {
-			var current int64
-			if err := tx.QueryRow(ctx, `SELECT current_epoch FROM mls_groups WHERE room_pk = $1`, r.pk).Scan(&current); err != nil {
+			var current, acked int64
+			err := tx.QueryRow(ctx, `SELECT current_epoch, acked_member_seq FROM mls_groups WHERE room_pk = $1`, r.pk).Scan(&current, &acked)
+			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
-					current = 0 // noch keine Gruppe: Nachrichten vor dem ersten Commit sind nicht möglich, aber der Fehler bleibt epoch_conflict statt eines internen Fehlers
+					current, acked = 0, 0 // noch keine Gruppe: Nachrichten vor dem ersten Commit sind nicht möglich, aber der Fehler bleibt epoch_conflict statt eines internen Fehlers
 				} else {
 					return err
 				}
+			}
+			var lastRemoved int64
+			err = tx.QueryRow(ctx, `SELECT seq FROM events WHERE room_pk = $1 AND type = $2 AND content::jsonb->>'change' = 'removed' ORDER BY seq DESC LIMIT 1`, r.pk, TypeRoomMember).Scan(&lastRemoved)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if lastRemoved > acked {
+				return ErrMembershipPending
 			}
 			if p.mlsEpoch != uint64(current) {
 				return ErrEpochConflictWith{CurrentEpoch: current}

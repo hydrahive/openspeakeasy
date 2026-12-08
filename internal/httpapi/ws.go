@@ -435,6 +435,8 @@ func (w *wsConn) roomErr(id string, err error) {
 		w.fail(id, "encryption_not_enabled", "Dieser Raum ist nicht für MLS eingerichtet.")
 	case errors.Is(err, rooms.ErrEncryptionRequired):
 		w.fail(id, "encryption_required", "Dieser Raum ist verschlüsselt; enc muss \"mls\" sein.")
+	case errors.Is(err, rooms.ErrMembershipPending):
+		w.fail(id, "membership_pending", "Eine Entfernung in diesem Raum ist noch nicht quittiert.")
 	case errors.As(err, &ec):
 		cur := ec.CurrentEpoch
 		_ = w.write(wsOut{Type: "error", ID: id, Code: "epoch_conflict", Message: "Ein anderer Commit war schneller.", CurrentEpoch: &cur})

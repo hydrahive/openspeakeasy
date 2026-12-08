@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.invalid/speakeasy/content-mls-commit.v1.schema.json",
   "title": "Inhalt von mls.commit.v1 (enc=\"mls\"): ein angenommener MLS-Commit, roh und für den Server undurchsichtig.",
-  "description": "commit sind die TLS-kodierten Bytes der MLSMessage (wire_format mls_private_message, content_type commit, RFC 9420), base64url ohne Füllzeichen (RFC 4648 §5). Der Server prüft nur Form, nicht den Inhalt (ADR 0016, Vertrag M2 S2).",
+  "description": "commit sind die TLS-kodierten Bytes der MLSMessage (wire_format mls_private_message, content_type commit, RFC 9420), base64url ohne Füllzeichen (RFC 4648 §5). acks_member_seq (M2 S3, optional) ist die seq eines room.member.v1 mit change=removed in diesem Raum, das dieser Commit quittiert; steht hier zusätzlich zur Anfrage, damit Clients die Quittung beim Anwenden prüfen können (Vertrag docs/entwicklung/m2-s3-vertrag.md Abschnitt 3). Der Server prüft nur Form, nicht den Inhalt des Commits (ADR 0016, Vertrag M2 S2).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,6 +12,10 @@
     "commit": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "acks_member_seq": {
+      "type": "integer",
+      "minimum": 1
     }
   }
 }
