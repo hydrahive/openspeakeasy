@@ -6,6 +6,9 @@ import { countFor, type UnreadApi } from "../../unread";
 import { isOnline, type Online } from "../../presence";
 import { IconDirectMessage, IconGear, IconPlus, IconRoom } from "../../icons/Icons";
 import { CallButton, Counts, Dot, EmptyState, type StartCall, useRoomsState } from "./shared";
+// Reiner Typ-Import (verschwindet beim Kompilieren): Sidebar.tsx referenziert ts-mls dadurch NICHT, der
+// dynamische import() bleibt allein in e2eDevice.ts (Vertrag "Nur src/e2e/ importiert ts-mls").
+import type { E2E } from "../../e2e";
 
 /** Startseite ohne gewählten Raum: im Rahmen der abgenommenen Vorschau (leerer Hauptbereich statt
  * Formularseite). Raum anlegen und Direktnachricht beginnen laufen über die „+“-Knöpfe der Kanalliste
@@ -47,10 +50,15 @@ export function RoomList({ user, unread }: { user: User; unread: UnreadApi }) {
   );
 }
 
-/** Formular „Raum anlegen“ im Dialog hinter dem „+“ neben der Kategorie „Räume“. */
-function CreateRoomDialogContent({ onDone }: { onDone: () => void }) {
+/** Formular „Raum anlegen“ im Dialog hinter dem „+“ neben der Kategorie „Räume“. M2 S3 Abschnitt 1: Bei
+ * `visibility: "private"` ein zusätzlicher Schalter „Ende-zu-Ende verschlüsselt“, nur aktiv, wenn die
+ * eigene E2E-Sitzung bereit ist (`e2e !== null`) — ohne registriertes Gerät lehnt der Server `e2e: true`
+ * ohnehin mit `403 device_required` ab (Abschnitt 4: "ohne ein Gerät gäbe es niemanden, der die MLS-Gruppe
+ * gründen kann"), der Schalter zeigt das schon vorher an statt den Fehlversuch abzuwarten. */
+export function CreateRoomDialogContent({ onDone, e2e }: { onDone: () => void; e2e: E2E | null }) {
   const [name, setName] = useState("");
   const [vis, setVis] = useState<"community" | "private">("community");
+  const [encrypted, setEncrypted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [createErr, setCreateErr] = useState<string | null>(null);
 
@@ -58,7 +66,11 @@ function CreateRoomDialogContent({ onDone }: { onDone: () => void }) {
     setBusy(true);
     setCreateErr(null);
     try {
-      const { room } = await api.createRoom(name, vis);
+      const wantsE2E = vis === "private" && encrypted && e2e !== null;
+      const { room } = await api.createRoom(name, vis, wantsE2E);
+      // Vertrag Abschnitt 4: Der Ersteller legt die MLS-Gruppe nur LOKAL an (kein Commit) — erst das
+      // Hinzufügen eines weiteren Mitglieds committet (Auftrag Punkt 1: "Nach dem Anlegen foundGroup(roomId)").
+      if (wantsE2E && e2e) await e2e.foundGroup(room.room_id).catch((err: unknown) => console.warn("foundGroup fehlgeschlagen:", err));
       setName("");
       onDone();
       navigate("/raum/" + encodeURIComponent(room.room_id));
@@ -81,6 +93,15 @@ function CreateRoomDialogContent({ onDone }: { onDone: () => void }) {
             <option value="private">Privat: nur eingetragene Mitglieder</option>
           </select>
         </div>
+        {vis === "private" && (
+          <div className="field">
+            <label>
+              <input type="checkbox" checked={encrypted} disabled={e2e === null} onChange={(ev) => setEncrypted(ev.target.checked)} />
+              {" Ende-zu-Ende verschlüsselt"}
+            </label>
+            {e2e === null && <p className="hint">Erst möglich, sobald die Ende-zu-Ende-Verschlüsselung dieses Geräts bereit ist.</p>}
+          </div>
+        )}
         <ErrorBox error={createErr} />
         <div className="row end">
           <Button type="submit" kind="primary" busy={busy}>
@@ -109,6 +130,7 @@ export function Sidebar({
   onCall,
   callBusy,
   e2eReady,
+  e2e,
 }: {
   user: User;
   unread: UnreadApi;
@@ -122,6 +144,9 @@ export function Sidebar({
   /** `true`, wenn die eigene E2E-Sitzung bereit ist (M2 S2): eine neue Direktnachricht wird dann mit
    * `?e2e=1` angefordert (Vertrag Abschnitt 4). Ohne eigenes Gerät entsteht sie als Klartext. */
   e2eReady: boolean;
+  /** Dieselbe Sitzung wie `e2eReady` (`null` genau dann, wenn `e2eReady` falsch ist) — für `foundGroup`
+   * nach dem Anlegen eines verschlüsselten Raums (M2 S3 Auftrag Punkt 1). */
+  e2e: E2E | null;
 }) {
   const { rooms } = useRoomsState(unread);
   const roomsOnly = (rooms ?? []).filter((r) => r.kind !== "dm");
@@ -227,7 +252,7 @@ export function Sidebar({
       </div>
       {dialog === "room" && (
         <dialog open aria-label="Raum anlegen">
-          <CreateRoomDialogContent onDone={() => setDialog(null)} />
+          <CreateRoomDialogContent onDone={() => setDialog(null)} e2e={e2e} />
         </dialog>
       )}
       {dialog === "dm" && (

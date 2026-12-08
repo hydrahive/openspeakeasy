@@ -277,7 +277,11 @@ export const api = {
     request<{ invite: Invite; link: string }>("POST", "/api/v1/invites", p),
   revokeInvite: (id: number) => request<void>("DELETE", `/api/v1/invites/${id}`),
   rooms: () => request<{ rooms: RoomInfo[] }>("GET", "/api/v1/rooms"),
-  createRoom: (name: string, visibility: string) => request<{ room: RoomInfo }>("POST", "/api/v1/rooms", { name, visibility }),
+  /** `e2e: true` (M2 S3, Vertrag Abschnitt 1) macht einen `private`-Raum verschlüsselt; nur zusammen mit
+   * `visibility: "private"` sinnvoll (bei `community` lehnt der Server mit `400 invalid_input` ab). */
+  createRoom: (name: string, visibility: string, e2e?: boolean) => request<{ room: RoomInfo }>("POST", "/api/v1/rooms", e2e ? { name, visibility, e2e: true } : { name, visibility }),
+  /** Verlässt einen privaten Raum (M2 S3 Vertrag Abschnitt 5); nicht für Community-Räume oder DMs. */
+  leaveRoom: (room: string) => request<void>("POST", `/api/v1/rooms/${encodeURIComponent(room)}/leave`),
   /** Die jüngsten Ereignisse (before = 0) oder die davor. Aufsteigend sortiert. */
   eventsBefore: (room: string, before: number, limit = 50) =>
     request<{ events: WireEvent[]; last_seq: number }>("GET", `/api/v1/rooms/${encodeURIComponent(room)}/events?before=${before}&limit=${limit}`),

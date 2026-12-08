@@ -188,12 +188,12 @@ describe("createInbox", () => {
     const { e2e } = fakeE2E();
     const onMember = vi.fn();
     const inbox = createInbox(e2e, "!room:srv", { onMember });
-    const memberEv = ev({ seq: 7, type: "room.member.v1", enc: "clear", content: { username: "carl", change: "removed" } });
+    const memberEv = ev({ seq: 7, type: "room.member.v1", enc: "clear", sender: "@owner:srv", content: { username: "carl", change: "removed" } });
 
     const out = await inbox.push([memberEv]);
 
     expect(out).toEqual([]); // keine Nachricht
-    expect(onMember).toHaveBeenCalledWith({ seq: 7, username: "carl", change: "removed" });
+    expect(onMember).toHaveBeenCalledWith({ seq: 7, username: "carl", change: "removed" }, "@owner:srv");
     expect(inbox.memberEvents()).toEqual([{ seq: 7, username: "carl", change: "removed" }]);
   });
 

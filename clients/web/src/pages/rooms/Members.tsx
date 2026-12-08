@@ -3,10 +3,25 @@ import { api, type Member, type User } from "../../api";
 import { Avatar, Button, errorText, Field, Form } from "../../components/ui";
 import { isOnline, type Online } from "../../presence";
 import { type UnreadApi } from "../../unread";
+import type { E2E } from "../../e2e";
+import type { MemberEvent } from "../../e2e/heal";
 import { Dot, useRoomsState, type StartCall } from "./shared";
 import { UserCard } from "./UserCard";
 
-export function Members({ roomId }: { roomId: string }) {
+/** Kennung (`@name:server`) → lokaler Benutzername, für die Anzeige der "kein Gerät"-Meldung
+ * (Auftrag Punkt 2). Umkehrung von `userIdFromUsername` (e2e/heal.ts); hier nicht importiert, um diese
+ * Datei nicht unnötig an `./e2e/heal` zu koppeln — die Form ist einfach genug für eine eigene Regex. */
+function localPartOf(userId: string): string {
+  return /^@([^:]+):/.exec(userId)?.[1] ?? userId;
+}
+
+/** Mitgliederverwaltung des Besitzers. M2 S3 Auftrag Punkt 2: In einem `mls_enabled`-Raum zieht diese
+ * Komponente nach einem erfolgreichen PUT/DELETE SOFORT selbst `healRoom` nach (statt auf den nächsten
+ * Live-Push oder ein Neuladen zu warten) — `catchUp` holt dafür zuerst das soeben geschriebene
+ * `room.member.v1` über die normale Ereigniskette (RoomView liefert `catchUp`/`getMemberEvents`, dieselben
+ * wie bei `sendEncrypted`). Ein Konto ohne Gerät bleibt laut Vertrag Abschnitt 4 Mitglied, aber außerhalb
+ * der MLS-Gruppe — `result.skipped` macht das hier sichtbar. */
+export function Members({ roomId, mlsEnabled, e2e, catchUp, getMemberEvents }: { roomId: string; mlsEnabled: boolean; e2e: E2E | null; catchUp: () => Promise<void>; getMemberEvents: () => readonly MemberEvent[] }) {
   const [name, setName] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   async function act(add: boolean) {
@@ -17,6 +32,15 @@ export function Members({ roomId }: { roomId: string }) {
       else await api.removeMember(roomId, name);
       setMsg({ ok: true, text: add ? `${n} ist jetzt Mitglied.` : `${n} ist kein Mitglied mehr.` });
       setName("");
+      if (mlsEnabled && e2e) {
+        await catchUp(); // holt das soeben geschriebene room.member.v1 in die Inbox, bevor healRoom rechnet
+        const result = await e2e.healRoom(roomId, getMemberEvents(), catchUp);
+        if (result.skipped.length > 0) {
+          const names = result.skipped.map(localPartOf);
+          const text = names.map((x) => `${x} kann den Raum erst lesen, wenn ${x} sich einmal angemeldet hat.`).join(" ");
+          setMsg({ ok: true, text });
+        }
+      }
     } catch (e) {
       setMsg({ ok: false, text: errorText(e) });
     }
@@ -41,6 +65,48 @@ export function Members({ roomId }: { roomId: string }) {
         )}
       </Form>
     </details>
+  );
+}
+
+/** Knopf „Raum verlassen“ (M2 S3 Auftrag Punkt 3): nur für private Räume, die keine Direktnachricht sind
+ * (RoomView zeigt diese Komponente entsprechend bedingt, siehe Vertrag Abschnitt 5: "eine DM verlässt man
+ * nicht, man löscht sie"). Mit Bestätigung (zweiter Klick), wie „Sperren“/„Sitzungen beenden“ in
+ * UserCard.tsx/Admin.tsx. Nach Erfolg navigiert der Aufrufer weg (`onLeft`) — diese Komponente kennt keine
+ * Route. */
+export function LeaveRoomButton({ roomId, onLeft }: { roomId: string; onLeft: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function leave() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.leaveRoom(roomId);
+      onLeft();
+    } catch (e) {
+      setErr(errorText(e));
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="leave-room">
+      {confirm ? (
+        <>
+          <span>Diesen Raum wirklich verlassen?</span>
+          <Button kind="danger" busy={busy} onClick={() => void leave()}>
+            Wirklich verlassen
+          </Button>
+          <Button onClick={() => setConfirm(false)}>Abbrechen</Button>
+        </>
+      ) : (
+        <Button onClick={() => setConfirm(true)}>Raum verlassen</Button>
+      )}
+      {err && (
+        <p className="error-box" role="alert">
+          {err}
+        </p>
+      )}
+    </div>
   );
 }
 

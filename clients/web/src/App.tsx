@@ -189,6 +189,7 @@ export function App() {
             onCall={callsEnabled ? callSession.startCall : undefined}
             callBusy={callSession.view.call !== null}
             e2eReady={e2e !== null}
+            e2e={e2e}
           />
           <main className="room-main">
             {(route.name === "home" || route.name === "login" || route.name === "invite") && <RoomList user={user} unread={unread} />}
