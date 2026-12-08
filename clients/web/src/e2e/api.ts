@@ -13,7 +13,7 @@ export interface ApiErrorBody {
 function toE2EError(status: number, body: ApiErrorBody | null): E2EError {
   const code = body?.error.code;
   const message = body?.error.message ?? `Unerwartete Antwort des Servers (${status}).`;
-  if (code === "unknown_device" || code === "device_required") return new E2EError("unknown_device", message);
+  if (code === "unknown_device" || code === "device_required" || code === "device_not_found") return new E2EError("unknown_device", message);
   if (code === "key_mismatch" || code === "wrong_ciphersuite" || code === "invalid_key_package") return new E2EError("key_mismatch", message);
   if (code === "account_key_mismatch") return new E2EError("account_key_changed", message);
   if (code === "bad_signature") return new E2EError("bad_signature", message);
@@ -83,6 +83,15 @@ export interface RegisterDeviceRequest {
 export interface RegisterDeviceResponse {
   device_id: string;
   created_at: string;
+}
+
+// ---- 1b. Gerät an die aktuelle Sitzung binden (Nachtrag: nach erneutem Anmelden) ----
+export interface BindChallengeResponse {
+  challenge: string;
+}
+export interface BindDeviceRequest {
+  challenge: string;
+  signature: string;
 }
 
 // ---- 2. KeyPackages hochladen ----
@@ -159,6 +168,10 @@ export interface SendEventResponse {
 
 export interface E2EApi {
   registerDevice(req: RegisterDeviceRequest): Promise<RegisterDeviceResponse>;
+  /** Holt die aktuell gültige Challenge, um `deviceId` an diese Sitzung zu binden (GET). */
+  getBindChallenge(deviceId: string): Promise<BindChallengeResponse>;
+  /** Bindet `deviceId` (Besitznachweis per Signatur über die Challenge) an diese Sitzung. */
+  bindDevice(deviceId: string, req: BindDeviceRequest): Promise<void>;
   uploadKeyPackages(deviceId: string, req: UploadKeyPackagesRequest): Promise<UploadKeyPackagesResponse>;
   claimKeyPackages(userId: string): Promise<ClaimKeyPackagesResponse>;
   getDeviceList(userId: string): Promise<GetDeviceListResponse>;
@@ -174,6 +187,8 @@ export interface E2EApi {
 export function createE2EApi(fetchFn: typeof fetch): E2EApi {
   return {
     registerDevice: (req) => call(fetchFn, "POST", "/api/v1/e2e/devices", req),
+    getBindChallenge: (deviceId) => call(fetchFn, "GET", `/api/v1/e2e/devices/${encodeURIComponent(deviceId)}/session`),
+    bindDevice: (deviceId, req) => call(fetchFn, "POST", `/api/v1/e2e/devices/${encodeURIComponent(deviceId)}/session`, req),
     uploadKeyPackages: (deviceId, req) => call(fetchFn, "POST", `/api/v1/e2e/devices/${encodeURIComponent(deviceId)}/key-packages`, req),
     claimKeyPackages: (userId) => call(fetchFn, "POST", `/api/v1/e2e/users/${encodeURIComponent(userId)}/key-packages/claim`, {}),
     getDeviceList: (userId) => call(fetchFn, "GET", `/api/v1/e2e/users/${encodeURIComponent(userId)}/devices`),

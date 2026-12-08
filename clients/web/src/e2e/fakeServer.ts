@@ -80,6 +80,7 @@ export function makeFakeServer() {
     return r.events.some((e) => e.seq === seq && e.type === "room.member.v1" && (e.content as { change: string }).change === "removed");
   }
 
+  let bindCalls = 0;
   async function handle(url: string, init?: RequestInit): Promise<Response> {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(init.body as string) : undefined;
@@ -95,6 +96,17 @@ export function makeFakeServer() {
       if (acc.devices.has(body.device_id)) return json(409, { error: { code: "device_exists", message: "schon da" } });
       acc.devices.set(body.device_id, { device_id: body.device_id, device_key: body.device_key, display_name: body.display_name, key_packages: [] });
       return json(201, { device_id: body.device_id, created_at: new Date().toISOString() });
+    }
+
+    // Neu-Bindung nach erneutem Anmelden (Nachtrag zu M2 S1): feste Challenge; die Signatur prüft nur der
+    // echte Server (bind_test.go). Hier zählt, dass ein eigenes, bekanntes Gerät gebunden wird.
+    const bind = url.match(/^\/api\/v1\/e2e\/devices\/([^/]+)\/session$/);
+    if (bind) {
+      const deviceId = decodeURIComponent(bind[1]!);
+      if (method === "GET") return json(200, { challenge: "Y2hhbGxlbmdl" });
+      if (!accounts.get(sessionUserId)?.devices.has(deviceId)) return json(404, { error: { code: "device_not_found", message: "kein eigenes Gerät" } });
+      bindCalls++;
+      return json(200, { device_id: deviceId });
     }
 
     const kpUpload = url.match(/^\/api\/v1\/e2e\/devices\/([^/]+)\/key-packages$/);
@@ -286,6 +298,6 @@ export function makeFakeServer() {
     (last.content as { ciphertext: string }).ciphertext = b64;
   }
 
-  return { fetchAs, commitEventsSince, eventsSince, addMemberEvent, tamperLastEvent };
+  return { fetchAs, commitEventsSince, eventsSince, addMemberEvent, tamperLastEvent, bindCount: () => bindCalls };
 }
 

@@ -216,6 +216,10 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"PUT /api/v1/e2e/users/me/devices":                    false,
 		"POST /api/v1/e2e/devices/{device_id}/key-packages":   false,
 		"POST /api/v1/e2e/users/{user_id}/key-packages/claim": false,
+		// Neu-Bindung eines Geräts an die aktuelle Sitzung (Nachtrag zu M2 S1): jedes angemeldete
+		// Konto; die Prüfung von Besitz/Signatur/Umhängen übernimmt bind_test.go im Detail.
+		"GET /api/v1/e2e/devices/{device_id}/session":  false,
+		"POST /api/v1/e2e/devices/{device_id}/session": false,
 		// Verschlüsselte Direktnachrichten (M2 S2, ADR 0016): Mitglied des Raums, Gerät der Sitzung;
 		// den Raumzugriff prüft T3, 409/epoch_conflict und Formfehler prüft mls_test.go im Detail.
 		"POST /api/v1/rooms/{room}/mls/commits": false,

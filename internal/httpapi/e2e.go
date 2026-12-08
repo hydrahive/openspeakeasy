@@ -75,6 +75,8 @@ func (s *Server) e2eHandleErr(w http.ResponseWriter, r *http.Request, err error)
 		writeErr(w, http.StatusBadRequest, "user_mismatch", "user_id in den Bytes ist nicht das Konto der Sitzung.")
 	case errors.Is(err, e2e.ErrDeviceRequired):
 		writeErr(w, http.StatusForbidden, "device_required", "Diese Sitzung hat kein registriertes Gerät.")
+	case errors.Is(err, e2e.ErrDeviceNotFound):
+		writeErr(w, http.StatusNotFound, "device_not_found", "Dieses Gerät gibt es nicht, gehört nicht zu diesem Konto oder ist widerrufen.")
 	case errors.As(err, &ikp):
 		field := ""
 		if ikp.Index >= 0 {
@@ -148,6 +150,63 @@ func (s *Server) routesE2E() []Route {
 					return
 				}
 				writeJSON(w, http.StatusCreated, map[string]any{"device_id": in.DeviceID, "created_at": createdAt.UTC().Format(time.RFC3339)})
+			}),
+		},
+		{
+			Method: "GET", Path: "/api/v1/e2e/devices/{device_id}/session", Auth: "Sitzung", Since: "M2",
+			Summary: "Liefert die aktuell gültige Challenge, um `device_id` per POST auf denselben Pfad an diese Sitzung zu binden (Nachtrag zu M2 S1: Geräte-Neu-Bindung nach erneutem Anmelden). Zustandslos (HMAC über ein Server-Geheimnis, Sitzung, Gerät und ein kurzes Zeitfenster) — nicht an ein bestimmtes Konto gebunden, verrät also für sich nichts über Eigentum.",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				if s.e2eUnavailable(w) {
+					return
+				}
+				deviceID, ok := decodeB64(r.PathValue("device_id"))
+				if !ok || len(deviceID) != e2e.DeviceIDLen {
+					writeErr(w, http.StatusNotFound, "device_not_found", "Dieses Gerät gibt es nicht, gehört nicht zu diesem Konto oder ist widerrufen.")
+					return
+				}
+				challenge, err := s.e2e.BindChallenge(r.Context(), sessionFrom(r).ID, deviceID)
+				if err != nil {
+					s.e2eHandleErr(w, r, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"challenge": encodeB64(challenge)})
+			}),
+		},
+		{
+			Method: "POST", Path: "/api/v1/e2e/devices/{device_id}/session", Auth: "Sitzung", Since: "M2",
+			Summary: "Bindet ein bestehendes, nicht widerrufenes Gerät des EIGENEN Kontos an die aktuelle Sitzung um (Nachtrag zu M2 S1: Geräte-Neu-Bindung nach erneutem Anmelden, ohne Websitedaten zu löschen). Pflicht ist ein Besitznachweis: `signature` ist Ed25519 mit dem Geräteschlüssel über `\"openspeakeasy-device-bind-v1\\x00\" ‖ device_id ‖ challenge`, wobei `challenge` von GET auf denselben Pfad stammt (aktuelles oder voriges Zeitfenster, Sitzung und Gerät müssen übereinstimmen). Ist das Gerät an eine andere Sitzung gebunden: Umhängen. Bindet die aktuelle Sitzung schon GENAU dieses Gerät: 200, nichts zu tun (idempotent). Fehler: Gerät fremd/nicht gefunden/widerrufen → 404 `device_not_found`; falsche oder zu alte Signatur/Challenge → 400 `bad_signature`; die Sitzung hat schon ein ANDERES Gerät → 409 `session_has_device`.",
+			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+				if s.e2eUnavailable(w) {
+					return
+				}
+				deviceID, ok := decodeB64(r.PathValue("device_id"))
+				if !ok || len(deviceID) != e2e.DeviceIDLen {
+					writeErr(w, http.StatusNotFound, "device_not_found", "Dieses Gerät gibt es nicht, gehört nicht zu diesem Konto oder ist widerrufen.")
+					return
+				}
+				var in struct {
+					Challenge string `json:"challenge"`
+					Signature string `json:"signature"`
+				}
+				if !decode(w, r, &in) {
+					return
+				}
+				challenge, ok := decodeB64(in.Challenge)
+				if !ok {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "challenge ist kein gültiges base64url.", Field: "challenge"}})
+					return
+				}
+				sig, ok := decodeB64(in.Signature)
+				if !ok {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "signature ist kein gültiges base64url.", Field: "signature"}})
+					return
+				}
+				u := userFrom(r)
+				if err := s.e2e.BindDeviceToSession(r.Context(), u.ID, sessionFrom(r).ID, deviceID, challenge, sig); err != nil {
+					s.e2eHandleErr(w, r, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"device_id": r.PathValue("device_id")})
 			}),
 		},
 		{

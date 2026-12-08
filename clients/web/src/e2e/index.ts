@@ -41,6 +41,20 @@ export { E2EError };
 const INITIAL_KEY_PACKAGES = 25;
 const REPLENISH_COUNT = 25;
 
+/** Domänentrenner der Signatur über die Bindungs-Challenge (Server: `internal/e2e/bind.go`,
+ * `BindChallengeContext`), inklusive abschließendem Null-Byte wie bei der Geräteliste. */
+const BIND_CONTEXT = new TextEncoder().encode("openspeakeasy-device-bind-v1\x00");
+
+/** Die Bytes, die beim Umbinden mit dem Geräteschlüssel signiert werden (Vertrag M2 S1, Abschnitt 1b):
+ * `"openspeakeasy-device-bind-v1\0" ‖ device_id (16 Byte) ‖ challenge (32 Byte)`. Prüfwert: bind.test.ts. */
+export function bindSignedBytes(deviceId: Uint8Array, challenge: Uint8Array): Uint8Array {
+  const out = new Uint8Array(BIND_CONTEXT.length + deviceId.length + challenge.length);
+  out.set(BIND_CONTEXT, 0);
+  out.set(deviceId, BIND_CONTEXT.length);
+  out.set(challenge, BIND_CONTEXT.length + deviceId.length);
+  return out;
+}
+
 export interface E2E {
   /** Öffnet bzw. legt den Gerätespeicher an. Beim ersten Mal: Geräte-, ggf. Kontoschlüssel, Registrierung (1),
    *  erste Geräteliste (5), 25 KeyPackages + 1 Last-Resort (2). Idempotent. */
@@ -153,6 +167,13 @@ class E2EImpl implements E2E {
     const existingDeviceId = await this.storage.getMeta<string>("deviceId");
     if (existingDeviceId) {
       this.deviceId = existingDeviceId;
+      // Nachtrag: Ein Gerät hängt serverseitig an genau EINER Sitzung (gesetzt nur bei der
+      // Registrierung). Nach Abmelden/erneutem Anmelden (oder abgelaufener Sitzung) kennt die neue
+      // Sitzung dieses Gerät nicht mehr (device_required bei allem, was ein Gerät braucht). Deshalb
+      // bei jedem init() einmal die Bindung herstellen/erneuern — ist die aktuelle Sitzung schon
+      // gebunden, ist das ein no-op (Server: 200, idempotent). Scheitert das, ist init() wie ein
+      // fehlgeschlagenes init zu behandeln: kein "bereit" (Fehler weiterwerfen, nicht verschlucken).
+      await this.bindDeviceToCurrentSession(existingDeviceId);
       return { deviceId: existingDeviceId, isNewDevice: false };
     }
 
@@ -192,6 +213,34 @@ class E2EImpl implements E2E {
     await this.generateAndUpload(deviceKey, INITIAL_KEY_PACKAGES);
 
     return { deviceId: deviceIdStr, isNewDevice: true };
+  }
+
+  /** Holt die Challenge für `deviceId` (GET), signiert sie mit dem gespeicherten Geräteschlüssel
+   * (Besitznachweis: `BindChallengeContext || device_id || challenge`) und bindet das Gerät damit an
+   * die aktuelle Sitzung (POST). Wirft E2EError bei jedem Fehler (storage: Geräteschlüssel fehlt;
+   * server/unknown_device/bad_signature: Antwort des Servers) — der Aufrufer (init) wirft das 1:1
+   * weiter, statt ein kaputtes "bereit" zu melden. */
+  private async bindDeviceToCurrentSession(deviceId: DeviceId): Promise<void> {
+    const store = this.store();
+    const signKey = await store.getSecret("device");
+    if (!signKey) throw new E2EError("storage", "Geräteschlüssel fehlt im lokalen Speicher.");
+
+    let challengeStr: string;
+    try {
+      ({ challenge: challengeStr } = await this.api.getBindChallenge(deviceId));
+    } catch (e) {
+      throw e instanceof E2EError ? e : new E2EError("server", String(e));
+    }
+    const challenge = fromBase64Url(challengeStr);
+
+    const s = await suite();
+    const signature = await s.signature.sign(signKey, bindSignedBytes(fromBase64Url(deviceId), challenge));
+
+    try {
+      await this.api.bindDevice(deviceId, { challenge: challengeStr, signature: toBase64Url(signature) });
+    } catch (e) {
+      throw e instanceof E2EError ? e : new E2EError("server", String(e));
+    }
   }
 
   /** Erzeugt `count` normale KeyPackages plus ein Last-Resort-Paket, speichert die privaten Teile lokal und
