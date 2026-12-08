@@ -28,6 +28,16 @@ const PAGE = 50;
  * bereite eigene E2E-Sitzung (init() noch nicht fertig oder fehlgeschlagen) wird klar abgelehnt statt
  * versehentlich unverschlüsselt zu senden (das lehnt der Server ohnehin mit encryption_required ab,
  * aber der Client soll es gar nicht erst versuchen). */
+/** Kurzer, nennbarer Grund für eine sonst allgemeine Fehlermeldung (Fehlercode der Verschlüsselung oder
+ * die ersten Zeichen der Meldung) — damit ein Tester sagen kann, WAS nicht ging, statt nur „hat nicht geklappt“.
+ * Enthält nie Nachrichteninhalt (die Fehler der Krypto-Schicht nennen nur Räume, Geräte, Epochen). */
+function failReason(e: unknown): string {
+  const code = typeof e === "object" && e !== null && "code" in e && typeof (e as { code: unknown }).code === "string" ? (e as { code: string }).code : "";
+  const text = e instanceof Error ? e.message : String(e);
+  const short = text.length > 80 ? text.slice(0, 80) + "…" : text;
+  return code && !short.startsWith(code) ? `${code}: ${short}` : short || "unbekannter Fehler";
+}
+
 class E2EUnavailable extends Error {
   constructor() {
     super("Die Ende-zu-Ende-Verschlüsselung ist noch nicht bereit. Bitte kurz warten und erneut versuchen.");
@@ -337,7 +347,8 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
       }
       setOut((cur) => cur.filter((x) => x.txn !== o.txn));
     } catch (e) {
-      const msg = e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : e instanceof MembershipNotHealedError ? "Senden nicht möglich, bis die Mitgliederliste abgeglichen ist." : "Senden hat nicht geklappt.";
+      const msg = e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : e instanceof MembershipNotHealedError ? "Senden nicht möglich, bis die Mitgliederliste abgeglichen ist." : `Senden hat nicht geklappt (${failReason(e)}).`;
+      console.warn("Senden fehlgeschlagen:", e);
       setOut((cur) => cur.map((x) => (x.txn === o.txn ? { ...x, state: "failed", error: msg } : x)));
     }
   }
@@ -448,7 +459,8 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
       }
       return null;
     } catch (e) {
-      return e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : e instanceof MembershipNotHealedError ? "Senden nicht möglich, bis die Mitgliederliste abgeglichen ist." : "Das hat nicht geklappt.";
+      console.warn("Ändern fehlgeschlagen:", e);
+      return e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : e instanceof MembershipNotHealedError ? "Senden nicht möglich, bis die Mitgliederliste abgeglichen ist." : `Das hat nicht geklappt (${failReason(e)}).`;
     }
   }
 
