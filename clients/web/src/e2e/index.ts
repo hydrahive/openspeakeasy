@@ -2,7 +2,7 @@
 // Der übrige Client importiert NUR dieses Modul (und die hier exportierten Typen), nie `ts-mls` direkt.
 
 import { decode, encode, keyPackageEncoder, makeKeyPackageRef, mlsMessageDecoder, privateKeyPackageEncoder, wireformats, type KeyPackage, type SignatureKeyPair } from "ts-mls";
-import { createE2EApi, type E2EApi } from "./api";
+import { createE2EApi, DeviceListVersionConflictError, NoDeviceListError, type E2EApi } from "./api";
 import { fromBase64Url, toBase64Url } from "./base64url";
 import { generateAccountKey, generateDeviceKey, generateOwnKeyPackage, randomDeviceId, suite, SUITE_ID, type GeneratedKeyPackage } from "./device";
 import { deviceListCanonicalBytes, signDeviceList, verifyDeviceList, type DeviceInfo, type DeviceId, type VerifiedDeviceList } from "./deviceList";
@@ -29,6 +29,7 @@ import {
   groupMemberUserIds as membersGroupMemberUserIds,
   removeMembers as membersRemoveMembers,
 } from "./members";
+import { generatePairingKeyPair, openAccountKeyChecked, pairingInfo, sealAccountKey } from "./pairing";
 import { DeviceStorage } from "./storage";
 
 export type { DeviceId, DeviceInfo, VerifiedDeviceList };
@@ -57,8 +58,15 @@ export function bindSignedBytes(deviceId: Uint8Array, challenge: Uint8Array): Ui
 
 export interface E2E {
   /** Öffnet bzw. legt den Gerätespeicher an. Beim ersten Mal: Geräte-, ggf. Kontoschlüssel, Registrierung (1),
-   *  erste Geräteliste (5), 25 KeyPackages + 1 Last-Resort (2). Idempotent. */
-  init(opts: { userId: string; displayName: string }): Promise<{ deviceId: DeviceId; isNewDevice: boolean }>;
+   *  erste Geräteliste (5), 25 KeyPackages + 1 Last-Resort (2). Idempotent.
+   *
+   * M2 S6 (Kern), Vertrag Abschnitt 1/2a: Hat das KONTO (nicht dieses Gerät) schon einen Kontoschlüssel —
+   * ein zweites oder weiteres Gerät desselben Kontos —, registriert `init` dieses Gerät trotzdem OHNE
+   * eigenen Kontoschlüssel (kein `409 account_key_mismatch` mehr) und lädt KeyPackages hoch; `paired` ist
+   * dann `false` — DIESES Gerät hat noch keinen Kontoschlüssel und kann nicht verschlüsseln, bis es gekoppelt
+   * wurde (`finishPairing`). Hat das Konto noch KEINEN Kontoschlüssel (erstes Gerät) oder ist dieses Gerät
+   * schon gekoppelt (Kontoschlüssel lokal vorhanden), ist `paired` `true`. */
+  init(opts: { userId: string; displayName: string }): Promise<{ deviceId: DeviceId; isNewDevice: boolean; paired: boolean }>;
   /** Lädt nach, wenn weniger als 10 Pakete übrig sind (auf e2e.key_packages_low). */
   replenishKeyPackages(): Promise<number>;
   /** Holt und prüft die Geräteliste (Signatur, Rollback, Kontoschlüssel gemerkt). Wirft E2EError. */
@@ -123,6 +131,44 @@ export interface E2E {
    * Mitglieder ohne Gerät (Abschnitt 4) genauso gebraucht wie für das Heilen eines ausgefallenen eigenen
    * Commits — der Aufrufer entscheidet, WANN er `healRoom` ruft (hier nur das WAS). */
   healRoom(roomId: string, memberEvents: readonly MemberEvent[], catchUp: () => Promise<void>): Promise<HealResult>;
+
+  // ---- M2 Scheibe 6 (Kern): mehrere Geräte je Konto (Vertrag docs/entwicklung/m2-s6-vertrag.md) ----
+
+  /** Stellt eine Kopplungsanfrage (auf N, Endpunkt 2b): erzeugt den Kopplungsschlüssel (X25519), hält den
+   * privaten Teil NUR im Speicher dieser `E2E`-Instanz (Vertrag: "hält den privaten Teil nur im Speicher
+   * bis zur Abholung" — nicht in `storage`, überlebt also keinen Neustart/Neuladen der Seite), schickt den
+   * öffentlichen Teil an den Server. Gibt den Kopplungscode zurück, den der Nutzer auf A eintippt. */
+  startPairing(): Promise<{ pairingId: string; code: string; expiresAt: string }>;
+  /** Schließt die Kopplung aus Sicht von N ab (Endpunkt 2e): holt den versiegelten Kontoschlüssel ab,
+   * öffnet ihn mit dem in `startPairing` erzeugten privaten Kopplungsschlüssel, prüft ihn gegen den
+   * `account_key` dieses Kontos (Vertrag Abschnitt 3: "MUSS gleich … sein, sonst verwerfen") und speichert
+   * den Seed lokal wie beim ersten Gerät. Wirft, solange `status !== "completed"` ist (der Aufrufer, die
+   * Oberfläche, fragt erneut — Vertrag: "nach dem WS-Weckruf … ohne Weckruf alle 3 Sekunden"). */
+  finishPairing(pairingId: string): Promise<void>;
+  /** Schlägt einen 6-stelligen Kopplungscode nach (auf A, Endpunkt 2c): liefert alles, was `approvePairing`
+   * braucht (Gerätedaten von N, Ns öffentlicher Kopplungsschlüssel), plus den Anzeigenamen für die
+   * Bestätigungsfrage ("N koppeln?"). */
+  lookupPairing(code: string): Promise<PairingLookup>;
+  /** Beglaubigt N (auf A, Endpunkt 2d): baut die neue Geräteliste MIT N, signiert sie mit dem eigenen
+   * Kontoschlüssel, versiegelt den Kontoschlüssel für N (`sealAccountKey`) und schickt beides in einer
+   * Anfrage. Bei `409 version_conflict` (Vertrag Abschnitt 4) liest sie die Liste neu, baut neu, GENAU EIN
+   * weiterer Versuch. `info` kommt aus `lookupPairing` (Ns `deviceId`) und dem eigenen `userId`. */
+  approvePairing(info: PairingLookup): Promise<void>;
+  /** Widerruft ein Gerät (Endpunkt 2f): baut die neue Geräteliste OHNE `deviceId`, signiert mit dem
+   * eigenen Kontoschlüssel. Bei `409 version_conflict` wie `approvePairing`: neu lesen, neu bauen, genau
+   * ein weiterer Versuch. Das eigene Gerät widerrufen ist erlaubt (Vertrag: "Abmelden mit Gerät vergessen"). */
+  revokeDevice(deviceId: DeviceId): Promise<void>;
+}
+
+/** Ergebnis von `lookupPairing` (Endpunkt 2c) — alles, was `approvePairing` ohne weiteren Netzwerkzugriff
+ * braucht, plus `displayName` für die Bestätigungsfrage der Oberfläche. */
+export interface PairingLookup {
+  pairingId: string;
+  deviceId: DeviceId;
+  deviceKey: Uint8Array;
+  displayName: string;
+  /** X25519 öffentlich von N, 32 Byte (Vertrag Abschnitt 3: `pairing_key`). */
+  pairingKey: Uint8Array;
 }
 
 /** Unverschlüsselte Metadaten je Konto: die höchste gesehene `version` und der gemerkte `account_key`
@@ -152,6 +198,10 @@ class E2EImpl implements E2E {
   private storage: DeviceStorage | null = null;
   private userId = "";
   private deviceId = "";
+  // M2 S6: der private Kopplungsschlüssel (Endpunkt 2b, `startPairing`) lebt NUR hier im Speicher dieser
+  // Instanz (Vertrag Abschnitt 3: "hält den privaten Teil nur im Speicher bis zur Abholung") — ein
+  // Neuladen der Seite verwirft ihn bewusst, dann muss `startPairing` erneut gerufen werden (neuer Code).
+  private pendingPairing: { pairingId: string; privateKey: Uint8Array } | null = null;
 
   constructor(private api: E2EApi) {}
 
@@ -160,7 +210,7 @@ class E2EImpl implements E2E {
     return this.storage;
   }
 
-  async init(opts: { userId: string; displayName: string }): Promise<{ deviceId: DeviceId; isNewDevice: boolean }> {
+  async init(opts: { userId: string; displayName: string }): Promise<{ deviceId: DeviceId; isNewDevice: boolean; paired: boolean }> {
     this.userId = opts.userId;
     this.storage = await DeviceStorage.open(serverId(), opts.userId);
 
@@ -174,45 +224,84 @@ class E2EImpl implements E2E {
       // gebunden, ist das ein no-op (Server: 200, idempotent). Scheitert das, ist init() wie ein
       // fehlgeschlagenes init zu behandeln: kein "bereit" (Fehler weiterwerfen, nicht verschlucken).
       await this.bindDeviceToCurrentSession(existingDeviceId);
-      return { deviceId: existingDeviceId, isNewDevice: false };
+      // M2 S6: `paired` richtet sich danach, ob DIESES Gerät lokal einen Kontoschlüssel hat — ein Gerät,
+      // das ohne Kontoschlüssel registriert wurde (Endpunkt 2a) und noch nicht gekoppelt ist, hat ihn
+      // weiterhin nicht, auch nach vielen weiteren init()-Aufrufen (bis finishPairing ihn speichert).
+      const hasAccountKey = (await this.storage.getSecret("account")) !== undefined;
+      return { deviceId: existingDeviceId, isNewDevice: false, paired: hasAccountKey };
     }
 
-    // Neues Gerät: Geräteschlüssel, device_id, ggf. Kontoschlüssel (dieses Gerät erzeugt ihn nur, wenn das
-    // Konto noch keinen hat — in S1 hat ohnehin nur das erste Gerät eines Kontos den privaten Kontoschlüssel).
+    // Neues Gerät: immer ein eigener Geräteschlüssel. Kontoschlüssel NUR, wenn das Konto noch keinen hat
+    // (Vertrag M2 S6 Abschnitt 1/Endpunkt 2a: "account_key jetzt weggelassen werden MUSS, wenn das Konto
+    // schon einen hat") — dafür erst nachschauen, ob es für dieses Konto schon eine Geräteliste gibt.
     const deviceKey = await generateDeviceKey();
     const deviceIdStr = toBase64Url(randomDeviceId());
     await this.storage.putSecret("device", new Uint8Array(deviceKey.signKey));
     await this.storage.putMeta("devicePublicKey", toBase64Url(deviceKey.publicKey));
 
-    const accountKey = await generateAccountKey();
-    await this.storage.putSecret("account", new Uint8Array(accountKey.signKey));
-    await this.storage.putMeta("accountPublicKey", toBase64Url(accountKey.publicKey));
+    const accountAlreadyExists = await this.accountHasDeviceList(opts.userId);
 
+    if (!accountAlreadyExists) {
+      // Erstes Gerät dieses Kontos: wie bisher (S1) einen Kontoschlüssel erzeugen und die erste
+      // Geräteliste (Version 1) schreiben.
+      const accountKey = await generateAccountKey();
+      await this.storage.putSecret("account", new Uint8Array(accountKey.signKey));
+      await this.storage.putMeta("accountPublicKey", toBase64Url(accountKey.publicKey));
+
+      try {
+        await this.api.registerDevice({
+          device_id: deviceIdStr,
+          device_key: toBase64Url(deviceKey.publicKey),
+          display_name: opts.displayName,
+          account_key: toBase64Url(accountKey.publicKey),
+        });
+      } catch (e) {
+        throw e instanceof E2EError ? e : new E2EError("server", String(e));
+      }
+
+      await this.storage.putMeta("deviceId", deviceIdStr);
+      this.deviceId = deviceIdStr;
+
+      const deviceInfo: DeviceInfo = { deviceId: deviceIdStr, deviceKey: deviceKey.publicKey, displayName: opts.displayName, addedAt: new Date().toISOString() };
+      const canonicalBytes = deviceListCanonicalBytes({ userId: opts.userId, accountKey: accountKey.publicKey, version: 1, devices: [deviceInfo] });
+      const signature = await signDeviceList(accountKey.signKey, canonicalBytes);
+      await this.api.putDeviceList({ version: 1, list: toBase64Url(canonicalBytes), signature: toBase64Url(signature) });
+      await this.storage.putMeta<SeenMeta>("seen:" + opts.userId, { accountKey: toBase64Url(accountKey.publicKey), maxVersion: 1 });
+
+      // KeyPackages + Last-Resort (Endpunkt 2). identity = "<user_id>/<device_id>" (Auth-Regel, auth.ts).
+      await this.generateAndUpload(deviceKey, INITIAL_KEY_PACKAGES);
+
+      return { deviceId: deviceIdStr, isNewDevice: true, paired: true };
+    }
+
+    // Weiteres Gerät eines Kontos mit schon vorhandenem Kontoschlüssel (Vertrag Abschnitt 1, "Neues Gerät"
+    // N): KEIN account_key in der Anfrage, steht noch in keiner Liste, lädt aber schon KeyPackages hoch
+    // (Endpunkt 2a: "Es lädt trotzdem schon KeyPackages hoch"). `paired` ist `false`, bis `finishPairing`
+    // den Kontoschlüssel speichert.
     try {
-      await this.api.registerDevice({
-        device_id: deviceIdStr,
-        device_key: toBase64Url(deviceKey.publicKey),
-        display_name: opts.displayName,
-        account_key: toBase64Url(accountKey.publicKey),
-      });
+      await this.api.registerDevice({ device_id: deviceIdStr, device_key: toBase64Url(deviceKey.publicKey), display_name: opts.displayName });
     } catch (e) {
       throw e instanceof E2EError ? e : new E2EError("server", String(e));
     }
-
     await this.storage.putMeta("deviceId", deviceIdStr);
     this.deviceId = deviceIdStr;
-
-    // Erste Geräteliste (nur dieses eine Gerät), Version 1 (Endpunkt 5).
-    const deviceInfo: DeviceInfo = { deviceId: deviceIdStr, deviceKey: deviceKey.publicKey, displayName: opts.displayName, addedAt: new Date().toISOString() };
-    const canonicalBytes = deviceListCanonicalBytes({ userId: opts.userId, accountKey: accountKey.publicKey, version: 1, devices: [deviceInfo] });
-    const signature = await signDeviceList(accountKey.signKey, canonicalBytes);
-    await this.api.putDeviceList({ version: 1, list: toBase64Url(canonicalBytes), signature: toBase64Url(signature) });
-    await this.storage.putMeta<SeenMeta>("seen:" + opts.userId, { accountKey: toBase64Url(accountKey.publicKey), maxVersion: 1 });
-
-    // KeyPackages + Last-Resort (Endpunkt 2). identity = "<user_id>/<device_id>" (Auth-Regel, auth.ts).
     await this.generateAndUpload(deviceKey, INITIAL_KEY_PACKAGES);
+    return { deviceId: deviceIdStr, isNewDevice: true, paired: false };
+  }
 
-    return { deviceId: deviceIdStr, isNewDevice: true };
+  /** Prüft, ob für `userId` schon eine Geräteliste besteht (Vertrag Abschnitt 1/2a: Grundlage für die
+   * Entscheidung "erstes Gerät erzeugt den Kontoschlüssel" vs. "weiteres Gerät lässt ihn weg"). Nutzt
+   * `getDeviceList` roh (NICHT `fetchDeviceList`/`verifyDeviceList`: Für dieses EIGENE, noch unregistrierte
+   * Gerät gibt es noch keinen gemerkten Zustand, und eine fehlerhafte/fremde Signatur wäre hier ohnehin
+   * irrelevant — es geht nur um "existiert die Liste", nicht um ihren Inhalt). */
+  private async accountHasDeviceList(userId: string): Promise<boolean> {
+    try {
+      await this.api.getDeviceList(userId);
+      return true;
+    } catch (e) {
+      if (e instanceof NoDeviceListError) return false;
+      throw e instanceof E2EError ? e : new E2EError("server", String(e));
+    }
   }
 
   /** Holt die Challenge für `deviceId` (GET), signiert sie mit dem gespeicherten Geräteschlüssel
@@ -463,6 +552,158 @@ class E2EImpl implements E2E {
       if (this.healChains.get(roomId) === tail) this.healChains.delete(roomId);
     });
     return run;
+  }
+
+  // ---- M2 Scheibe 6 (Kern) ----
+
+  async startPairing(): Promise<{ pairingId: string; code: string; expiresAt: string }> {
+    const kp = await generatePairingKeyPair();
+    let res: { code: string; expires_at: string; pairing_id?: string };
+    try {
+      res = await this.api.startPairing({ device_id: this.deviceId, pairing_key: toBase64Url(kp.publicKey) });
+    } catch (e) {
+      throw e instanceof E2EError ? e : new E2EError("server", String(e));
+    }
+    // ABWEICHUNG vom Vertragstext, siehe api.ts StartPairingResponse: Der Vertrag beschreibt für 2b nur
+    // code/expires_at, aber 2e (Abholen) braucht pairing_id im Pfad. Bevorzugt die vom Server gelieferte
+    // pairing_id (Normalfall, siehe Bericht); fehlt sie, Rückfall auf den normalisierten Code (ohne
+    // Leerzeichen) als Ersatzschlüssel — funktioniert nur, wenn ein evtl. echter Server denselben Fallback
+    // ebenfalls kennt (unwahrscheinlich; der Rückfall ist nur eine Absicherung gegen einen leeren String,
+    // kein echter Produktionsweg).
+    const normalizedCode = res.code.replace(/\s+/g, "");
+    const pairingId = res.pairing_id ?? normalizedCode;
+    this.pendingPairing = { pairingId, privateKey: kp.privateKey };
+    return { pairingId, code: res.code, expiresAt: res.expires_at };
+  }
+
+  async finishPairing(pairingId: string): Promise<void> {
+    if (!this.pendingPairing || this.pendingPairing.pairingId !== pairingId) {
+      throw new E2EError("storage", "Keine laufende Kopplungsanfrage mit dieser Kennung in diesem Tab (startPairing zuerst aufrufen).");
+    }
+    let res: { status: "pending" | "completed" | "expired"; sealed_account_key?: string };
+    try {
+      res = await this.api.getPairing(pairingId);
+    } catch (e) {
+      throw e instanceof E2EError ? e : new E2EError("server", String(e));
+    }
+    if (res.status === "expired") {
+      this.pendingPairing = null;
+      throw new E2EError("server", "Die Kopplungsanfrage ist abgelaufen. Bitte neu starten.");
+    }
+    if (res.status === "pending" || !res.sealed_account_key) {
+      // Vertrag Abschnitt 2e: "N fragt nach dem WS-Weckruf ab; ohne Weckruf alle 3 Sekunden, solange die
+      // Kopplungsanzeige offen ist." Das Nachfragen selbst (WS-Weckruf/Zeitgeber) ist Sache der Oberfläche
+      // (Teil B/Oberfläche dieses Vertrags) — diese Methode liefert nur den aktuellen Stand, kein Polling.
+      throw new E2EError("server", "Die Kopplung ist noch nicht bestätigt.");
+    }
+
+    const store = this.store();
+    const info = pairingInfo(fromBase64Url(this.deviceId), this.userId);
+    const sealed = fromBase64Url(res.sealed_account_key);
+    let accountKeyStr = await store.getMeta<string>("accountPublicKey");
+    if (!accountKeyStr) {
+      // Dieses Gerät kennt den erwarteten account_key noch nicht (nie `fetchDeviceList` für das eigene
+      // Konto aufgerufen) — ohne ihn lässt sich die Pflichtprüfung aus Abschnitt 3 nicht durchführen.
+      // Lösung: einmal die rohe Geräteliste holen, NUR um den account_key auszulesen (NICHT über
+      // `fetchDeviceList`/`verifyDeviceList`, deren Rollback-/Wechsel-Schutz für ein Gerät, das noch nie
+      // etwas "gesehen" hat, keinen Sinn ergibt und hier nur im Weg wäre).
+      const raw = await this.api.getDeviceList(this.userId);
+      await store.putMeta("accountPublicKey", raw.account_key);
+      accountKeyStr = raw.account_key;
+    }
+    const seed = await openAccountKeyChecked(this.pendingPairing.privateKey, info, sealed, fromBase64Url(accountKeyStr));
+
+    await store.putSecret("account", seed);
+    this.pendingPairing = null;
+  }
+
+  async lookupPairing(code: string): Promise<PairingLookup> {
+    let res: { pairing_id: string; device_id: string; device_key: string; display_name: string; pairing_key: string; created_at: string };
+    try {
+      res = await this.api.lookupPairing({ code: code.replace(/\s+/g, "") });
+    } catch (e) {
+      throw e instanceof E2EError ? e : new E2EError("server", String(e));
+    }
+    return {
+      pairingId: res.pairing_id,
+      deviceId: res.device_id,
+      deviceKey: fromBase64Url(res.device_key),
+      displayName: res.display_name,
+      pairingKey: fromBase64Url(res.pairing_key),
+    };
+  }
+
+  async approvePairing(info: PairingLookup): Promise<void> {
+    const store = this.store();
+    const accountKeyBytes = await store.getSecret("account");
+    if (!accountKeyBytes) throw new E2EError("storage", "Dieses Gerät hat keinen Kontoschlüssel (noch nicht gekoppelt?).");
+
+    // Höchstens zwei Versuche (Vertrag Abschnitt 4: "409 version_conflict, neu lesen, neu bauen, einmal
+    // wiederholen" — wie S3 bei epoch_conflict), falls ein anderes Gerät gleichzeitig eine neue Liste schreibt.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const current = await this.fetchDeviceList(this.userId);
+      if (current.devices.some((d) => d.deviceId === info.deviceId)) return; // schon drin (Gewinner eines Wettlaufs)
+
+      const newDevice: DeviceInfo = { deviceId: info.deviceId, deviceKey: info.deviceKey, displayName: info.displayName, addedAt: new Date().toISOString() };
+      const devices = [...current.devices, newDevice];
+      const nextVersion = current.version + 1;
+      const canonicalBytes = deviceListCanonicalBytes({ userId: this.userId, accountKey: current.accountKey, version: nextVersion, devices });
+      const signature = await signDeviceList(accountKeyBytes, canonicalBytes);
+
+      const pairingInfoBytes = pairingInfo(fromBase64Url(info.deviceId), this.userId);
+      const seed = await this.accountSeed();
+      const sealed = await sealAccountKey(info.pairingKey, pairingInfoBytes, seed);
+
+      try {
+        await this.api.completePairing(info.pairingId, {
+          device_list: { version: nextVersion, list: toBase64Url(canonicalBytes), signature: toBase64Url(signature) },
+          sealed_account_key: toBase64Url(sealed),
+        });
+        await store.putMeta<SeenMeta>("seen:" + this.userId, { accountKey: toBase64Url(current.accountKey), maxVersion: nextVersion });
+        return;
+      } catch (e) {
+        if (e instanceof DeviceListVersionConflictError && attempt === 0) continue; // genau ein weiterer Versuch
+        throw e instanceof E2EError || e instanceof Error ? e : new E2EError("server", String(e));
+      }
+    }
+  }
+
+  async revokeDevice(deviceId: DeviceId): Promise<void> {
+    const store = this.store();
+    const accountKeyBytes = await store.getSecret("account");
+    if (!accountKeyBytes) throw new E2EError("storage", "Dieses Gerät hat keinen Kontoschlüssel (noch nicht gekoppelt?).");
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const current = await this.fetchDeviceList(this.userId);
+      if (!current.devices.some((d) => d.deviceId === deviceId)) return; // schon draußen
+
+      const devices = current.devices.filter((d) => d.deviceId !== deviceId);
+      const nextVersion = current.version + 1;
+      const canonicalBytes = deviceListCanonicalBytes({ userId: this.userId, accountKey: current.accountKey, version: nextVersion, devices });
+      const signature = await signDeviceList(accountKeyBytes, canonicalBytes);
+
+      try {
+        await this.api.revokeDevice(deviceId, { device_list: { version: nextVersion, list: toBase64Url(canonicalBytes), signature: toBase64Url(signature) } });
+        await store.putMeta<SeenMeta>("seen:" + this.userId, { accountKey: toBase64Url(current.accountKey), maxVersion: nextVersion });
+        return;
+      } catch (e) {
+        if (e instanceof DeviceListVersionConflictError && attempt === 0) continue;
+        throw e instanceof E2EError || e instanceof Error ? e : new E2EError("server", String(e));
+      }
+    }
+  }
+
+  /** Liefert den 32-Byte-Ed25519-Seed des Kontoschlüssels (für `sealAccountKey`, Vertrag Abschnitt 3:
+   * "Klartext = … 32-Byte-Ed25519-Seed … nicht die 64-Byte-Form"). Der lokal gespeicherte Schlüssel kann
+   * je nach erzeugender Umgebung 32 Byte (roher Seed, z. B. `@noble/curves`-Signaturpfad) oder eine
+   * längere PKCS8-Hülle sein (WebCrypto-Signaturpfad, in diesem Repo 48 Byte, siehe Bericht Teil A) — der
+   * Seed steht in JEDEM Fall in den LETZTEN 32 Byte (PKCS8 hat den Seed als letztes Feld; ein roher
+   * 32-Byte-Seed ist trivial "die letzten 32 Byte von sich selbst"). */
+  private async accountSeed(): Promise<Uint8Array> {
+    const accountKeyBytes = await this.store().getSecret("account");
+    if (!accountKeyBytes) throw new E2EError("storage", "Dieses Gerät hat keinen Kontoschlüssel.");
+    if (accountKeyBytes.length < 32) throw new E2EError("storage", `Kontoschlüssel ist zu kurz (${accountKeyBytes.length} Byte), kein gültiger Ed25519-Schlüssel.`);
+    return accountKeyBytes.slice(accountKeyBytes.length - 32);
   }
 }
 

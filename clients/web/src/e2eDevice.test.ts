@@ -44,12 +44,18 @@ function makeFakeE2EServer() {
     const body = init?.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : undefined;
     const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 
+    // M2 S6 Endpunkt 2a: init() fragt jetzt VOR der Registrierung einmal nach, ob für dieses Konto schon
+    // eine Geräteliste besteht (Entscheidung erstes vs. weiteres Gerät) — dieser Fake kennt in diesem Test
+    // nur je EIN Konto (Benutzername aus `freshUserId`), nie ein bestehendes, darum immer "noch keine".
+    if (method === "GET" && url.match(/\/api\/v1\/e2e\/users\/[^/]+\/devices$/)) {
+      return json(404, { error: { code: "no_device_list", message: "keine Geräteliste" } });
+    }
     if (method === "POST" && url === "/api/v1/e2e/devices") {
       // Jeder Aufruf hier ist ein neues "Konto" aus Sicht dieses Fakes, identifiziert über device_key (reicht
       // für diesen Test: wir prüfen nur, dass init() genau einmal läuft und seine Werte weiterverwendet).
       const deviceId = body!.device_id as string;
       accounts.set(deviceId, { account_key: body!.account_key as string, devices: new Map() });
-      return json(201, { device_id: deviceId, created_at: new Date().toISOString() });
+      return json(201, { device_id: deviceId, created_at: new Date().toISOString(), account_key_set: true });
     }
     if (method === "POST" && url.match(/\/key-packages$/)) {
       const kps = (body!.key_packages as string[]) ?? [];
@@ -102,6 +108,11 @@ describe("useE2EDevice: Einbindung nach dem Login", () => {
   it("ein Fehler bei init() (z. B. account_key_mismatch für ein Zweitgerät) bricht nichts ab, nur eine Konsolen-Warnung, kein Wiederholen", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const fetchFn = vi.fn(async (url: string) => {
+      // M2 S6 Endpunkt 2a: init() fragt vorher nach, ob schon eine Geräteliste besteht; dieser Test
+      // simuliert ein Konto, das zwar schon einen Kontoschlüssel hat, aber (anders als in S6 vorgesehen)
+      // die Registrierung trotzdem mit account_key_mismatch ablehnt — der alte S1-Fehlerfall bleibt damit
+      // weiterhin geprüft, auch nach der S6-Erweiterung von init().
+      if (url.match(/\/api\/v1\/e2e\/users\/[^/]+\/devices$/)) return new Response(JSON.stringify({ error: { code: "no_device_list", message: "keine Geräteliste" } }), { status: 404 });
       if (url === "/api/v1/e2e/devices") return new Response(JSON.stringify({ error: { code: "account_key_mismatch", message: "Kontoschlüssel weicht ab." } }), { status: 409 });
       return new Response(JSON.stringify({ error: { code: "not_found", message: "x" } }), { status: 404 });
     });
@@ -125,6 +136,8 @@ describe("useE2EDevice: Einbindung nach dem Login", () => {
     let uploadCount = 0;
     const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
       const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+      // M2 S6 Endpunkt 2a: init() fragt vorher nach, ob schon eine Geräteliste besteht.
+      if ((init?.method ?? "GET") === "GET" && url.match(/\/api\/v1\/e2e\/users\/[^/]+\/devices$/)) return json(404, { error: { code: "no_device_list", message: "keine Geräteliste" } });
       if (init?.method === "POST" && url === "/api/v1/e2e/devices") {
         const body = JSON.parse(init.body as string) as { device_id: string };
         return json(201, { device_id: body.device_id, created_at: new Date().toISOString() });
@@ -170,6 +183,8 @@ describe("useE2EDevice: Einbindung nach dem Login", () => {
     let uploadCount = 0;
     const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
       const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+      // M2 S6 Endpunkt 2a: init() fragt vorher nach, ob schon eine Geräteliste besteht.
+      if ((init?.method ?? "GET") === "GET" && url.match(/\/api\/v1\/e2e\/users\/[^/]+\/devices$/)) return json(404, { error: { code: "no_device_list", message: "keine Geräteliste" } });
       if (init?.method === "POST" && url === "/api/v1/e2e/devices") {
         const body = JSON.parse(init.body as string) as { device_id: string };
         return json(201, { device_id: body.device_id, created_at: new Date().toISOString() });
