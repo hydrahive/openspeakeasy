@@ -26,7 +26,7 @@ func (f *fixture) listOf(a Actor) map[string]Room {
 
 func (f *fixture) openDM(a Actor, with string) (Room, bool) {
 	f.t.Helper()
-	r, created, err := f.svc.OpenDM(context.Background(), a, with)
+	r, created, err := f.svc.OpenDM(context.Background(), a, with, false)
 	if err != nil {
 		f.t.Fatalf("OpenDM(%s): %v", with, err)
 	}
@@ -97,7 +97,7 @@ func TestDMConcurrentOpenCreatesExactlyOneRoom(t *testing.T) {
 			if i%2 == 1 {
 				a, other = bob, "anna"
 			}
-			r, c, err := f.svc.OpenDM(context.Background(), a, other)
+			r, c, err := f.svc.OpenDM(context.Background(), a, other, false)
 			if err != nil {
 				t.Errorf("OpenDM %d: %v", i, err)
 				return
@@ -169,10 +169,10 @@ func TestDMNobodyElseCanReadOrWrite_NotEvenTheOwner(t *testing.T) {
 func TestDMErrors(t *testing.T) {
 	f := newFixture(t)
 	anna := f.user(accounts.RoleMember, "anna")
-	if _, _, err := f.svc.OpenDM(context.Background(), anna, "anna"); code(err) != "dm_with_self" {
+	if _, _, err := f.svc.OpenDM(context.Background(), anna, "anna", false); code(err) != "dm_with_self" {
 		t.Errorf("mit sich selbst: %v", err)
 	}
-	if _, _, err := f.svc.OpenDM(context.Background(), anna, "niemand"); err != ErrUnknown {
+	if _, _, err := f.svc.OpenDM(context.Background(), anna, "niemand", false); err != ErrUnknown {
 		t.Errorf("unbekanntes Konto: %v", err)
 	}
 	// Ein abgeschaltetes Konto ist wie unbekannt
@@ -180,7 +180,7 @@ func TestDMErrors(t *testing.T) {
 	if _, err := f.db.Pool.Exec(context.Background(), `UPDATE users SET disabled_at = now() WHERE username = 'bob'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.svc.OpenDM(context.Background(), anna, "bob"); err != ErrUnknown {
+	if _, _, err := f.svc.OpenDM(context.Background(), anna, "bob", false); err != ErrUnknown {
 		t.Errorf("abgeschaltetes Konto: %v", err)
 	}
 }
