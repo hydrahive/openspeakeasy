@@ -109,6 +109,16 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   // "kein Gerät" neu prüfen. Ohne das blieb die Ansicht bis zum Neuladen der Seite unlesbar.
   const [joinTick, setJoinTick] = useState(0);
   useEffect(() => onGroupsJoined(() => mlsEnabledRef.current && setJoinTick((t) => t + 1)), []);
+  // Die E2E-Sitzung wird oft erst NACH dem Laden des Raums bereit (seit dem Umbinden des Geräts an die
+  // Sitzung ein Netzwerk-Umlauf später). Der Haupteffekt liest sie deshalb über ein Ref und lädt nur in
+  // einem VERSCHLÜSSELTEN Raum neu, wenn sie dazukommt — vorher leerte er auch Klartext-Räume einmal
+  // komplett (sichtbares Flackern, Fund in Test T4).
+  const e2eRef = useRef(e2e);
+  e2eRef.current = e2e;
+  const [e2eTick, setE2eTick] = useState(0);
+  useEffect(() => {
+    if (e2e && mlsEnabledRef.current) setE2eTick((t) => t + 1);
+  }, [e2e]);
 
   /** M2 S3 Abschnitt 4: Prüft, ob das eigene Konto laut der lokalen MLS-Gruppe mit mindestens einem
    * Gerät Mitglied ist — fehlt es (Konto gerade erst hinzugefügt, eigenes Gerät noch nicht per `Add`-Commit
@@ -213,6 +223,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
         // noch mit dem alten Raum/e2e-Stand laufen) — mlsEnabledRef/inbox hängen an einem eigenen Effekt
         // über [e2e, roomId, room], der mit setRoom oben synchron im selben Tick nachzieht.
         mlsEnabledRef.current = r.mls_enabled;
+        const e2e = e2eRef.current;
         if (e2e && r.mls_enabled) {
           // Welcome dieses Raums ggf. noch nicht abgeholt (Weckruf verpasst oder noch unterwegs): vor der
           // ersten Seite selbst abholen, sonst wäre der Raum bis zum Neuladen unlesbar.
@@ -249,7 +260,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
       alive = false;
       off();
     };
-  }, [roomId, rt, add, addMany, e2e, inboxOptions, checkNoDevice, joinTick]);
+  }, [roomId, rt, add, addMany, inboxOptions, checkNoDevice, joinTick, e2eTick]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
