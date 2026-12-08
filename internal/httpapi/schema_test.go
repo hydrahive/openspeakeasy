@@ -233,7 +233,8 @@ func TestSchemasRejectBadMessages(t *testing.T) {
 		f(m)
 		return mustJSON(m)
 	}
-	v.mustFail("enc verschlüsselt (erst mit M2)", "event.v1.schema.json", mutate(func(m map[string]any) { m["enc"] = "mls" }))
+	v.mustPass("event.v1.schema.json", mutate(func(m map[string]any) { m["enc"] = "mls" })) // ab M2 S2 gültig (verschlüsselte Direktnachrichten)
+	v.mustFail("enc unbekannt", "event.v1.schema.json", mutate(func(m map[string]any) { m["enc"] = "geheim" }))
 	v.mustFail("seq 0", "event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 0 }))
 	v.mustFail("seq Kommazahl", "event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 1.5 }))
 	v.mustFail("seq zu groß", "event.v1.schema.json", mutate(func(m map[string]any) { m["seq"] = 9007199254740992 }))

@@ -504,9 +504,14 @@ func TestDatabaseRejectsDuplicateSeqAndEventID(t *testing.T) {
 	if !db.IsUniqueViolation(err) {
 		t.Errorf("doppelte event_id muss die Datenbank ablehnen: %v", err)
 	}
-	_, err = f.db.Pool.Exec(ctx, `UPDATE events SET enc = 'mls'`)
+	// enc ist seit M2 S2 "clear" oder "mls" (Vertrag docs/entwicklung/m2-s2-vertrag.md); nur andere
+	// Werte lehnt die Datenbank ab.
+	if _, err = f.db.Pool.Exec(ctx, `UPDATE events SET enc = 'mls'`); err != nil {
+		t.Errorf("enc = mls muss seit M2 S2 erlaubt sein: %v", err)
+	}
+	_, err = f.db.Pool.Exec(ctx, `UPDATE events SET enc = 'geheim'`)
 	if !db.IsCheckViolation(err) {
-		t.Errorf("enc ≠ clear muss in M1 abgelehnt werden: %v", err)
+		t.Errorf("enc ∉ {clear, mls} muss abgelehnt werden: %v", err)
 	}
 	// Ein geschwärztes Ereignis (kein Salz) muss leer sein; ein Inhalt ohne Salz ist unmöglich
 	_, err = f.db.Pool.Exec(ctx, `UPDATE events SET content_salt = '' WHERE seq = 1`)

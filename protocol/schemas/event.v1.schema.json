@@ -53,8 +53,8 @@
       "type": "object"
     },
     "enc": {
-      "const": "clear",
-      "description": "In M1 immer \"clear\". Verschlüsselte Inhalte kommen mit M2 und einer neuen Version."
+      "enum": ["clear", "mls"],
+      "description": "In M1 immer \"clear\". Ab M2 Scheibe 2 \"mls\" bei verschlüsselten Direktnachrichten (chat.message.v1/edit/delete und mls.commit.v1): content ist dann Chiffrat ({\"ciphertext\":\"…\"} bzw. {\"commit\":\"…\"}), die Hülle bleibt Klartext-Metadaten."
     },
     "ts": {
       "type": "integer",
