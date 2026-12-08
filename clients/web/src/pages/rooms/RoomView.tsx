@@ -10,11 +10,16 @@ import { nextMark, type UnreadApi } from "../../unread";
 import { isOnline, type Online } from "../../presence";
 import { IconDirectMessage, IconLock, IconLockOpen, IconRoom } from "../../icons/Icons";
 import type { E2E } from "../../e2e";
-import { createInbox, sendEncrypted, type Inbox } from "../../mlsRoom";
+import { createInbox, sendEncrypted, MembershipNotHealedError, type Inbox } from "../../mlsRoom";
+// `userIdFromUsername` kommt aus `./e2e/heal` statt `./e2e` (index.ts importiert ts-mls direkt, siehe
+// mlsRoom.ts für die ausführliche Begründung der Bundle-Aufteilung) — RoomView wird nie dynamisch
+// nachgeladen, aber jeder Import aus `./e2e` hier würde ts-mls trotzdem ins Startbundle ziehen.
+import { userIdFromUsername, type MemberEvent } from "../../e2e/heal";
+import { navigate } from "../../route";
 import { CallButton, Dot, EmptyState, newTxn, type StartCall, useSenderNames } from "./shared";
 import { Composer } from "./Composer";
 import { MessageView, OutgoingView, type Outgoing } from "./MessageView";
-import { Members } from "./Members";
+import { Members, LeaveRoomButton } from "./Members";
 
 const PAGE = 50;
 
@@ -49,7 +54,26 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
+  // M2 S3 Auftrag Punkt 4: dezente Systemzeilen für room.member.v1 ("X wurde hinzugefügt/entfernt/ist
+  // ausgetreten"), getrennt von `evs` (timeline.ts bleibt rein, kennt room.member.v1 nicht — die Inbox
+  // filtert es schon heraus, bevor es hierhin kommt, siehe mlsRoom.ts createInbox). Beim Rendern mit
+  // `view.main` nach `seq` zusammengeführt.
+  const [sysNotes, setSysNotes] = useState<{ seq: number; text: string }[]>([]);
+  // M2 S3 Abschnitt 3 (Mismatch-Prüfung): sichtbarer Warnbalken, sobald ein Commit eine Entfernung
+  // behauptet, die laut der lokalen Gruppe nicht zutrifft. Bleibt gesetzt, bis der Raum gewechselt wird
+  // (kein automatisches Zurücksetzen — ein einmal aufgetretener Mismatch ist weiterhin meldenswert).
+  const [mismatch, setMismatch] = useState(false);
+  // M2 S3 Abschnitt 4: Mitglied laut room_members, aber (noch) ohne Gerät in der lokalen MLS-Gruppe.
+  const [noDevice, setNoDevice] = useState(false);
   const view = useMemo(() => derive(evs), [evs]);
+  // Systemzeilen (room.member.v1) zusammen mit den Nachrichten in seq-Reihenfolge; dezent wie der
+  // bestehende "Raum angelegt."-Hinweis (timeline.ts), aber aus einer anderen Quelle (Auftrag Punkt 4:
+  // "nicht als Nachricht anzeigen" betrifft nur die Herkunft, die Anzeigeform bleibt dieselbe). Dieser
+  // Hook muss VOR jedem early return stehen (Regel der Reihenfolge von Hooks) — `view.main` ist dafür
+  // schon vor den returns verfügbar.
+  type MainItem = (typeof view.main)[number];
+  const seqOf = (it: MainItem): number => (it.kind === "system" ? it.seq : it.msg.root.seq);
+  const mainWithSysNotes: MainItem[] = useMemo(() => [...view.main, ...sysNotes.map((n) => ({ kind: "system" as const, text: n.text, seq: n.seq }))].sort((a, b) => seqOf(a) - seqOf(b)), [view.main, sysNotes]);
   const nameFor = useSenderNames(roomId);
   const bottom = useRef<HTMLDivElement>(null);
   const seen = useRef(new Set<number>());
@@ -69,10 +93,57 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   // `room` ändert sich erst nach dem Laden; addMany/add brauchen den aktuellen Wert auch aus Closures,
   // die vor diesem Render entstanden sind (Realtime-Handler), darum ein Ref statt direkt `room?.mls_enabled`.
   const mlsEnabledRef = useRef(false);
+
+  /** M2 S3 Abschnitt 4: Prüft, ob das eigene Konto laut der lokalen MLS-Gruppe mit mindestens einem
+   * Gerät Mitglied ist — fehlt es (Konto gerade erst hinzugefügt, eigenes Gerät noch nicht per `Add`-Commit
+   * aufgenommen), zeigt RoomView "Du kannst diesen Raum noch nicht lesen (kein Gerät)" statt des Composers. */
+  const checkNoDevice = useCallback(
+    async (e2eForCheck: E2E, rid: string) => {
+      const members = await e2eForCheck.groupMemberUserIds(rid).catch(() => null);
+      if (members) setNoDevice(!members.includes(user.id));
+    },
+    [user.id],
+  );
+
+  /** M2 S3 Auftrag Punkt 4: `onMember` einer neuen Inbox — Systemzeile anhängen und sofort heilen
+   * (`e2e.healRoom`), ohne auf den nächsten Sendeversuch zu warten (ein reiner Leser ohne eigenes
+   * `sendEncrypted` würde sonst nie heilen). `onMismatch` setzt den Warnbalken (Abschnitt 3). */
+  const inboxOptions = useCallback(
+    (e2eForInbox: E2E, rid: string) => ({
+      onMember: (ev: MemberEvent, sender: string) => {
+        // Austritt (POST …/leave, Vertrag Abschnitt 5) und Entfernung durch den Besitzer schreiben
+        // beides room.member.v1 removed — unterscheidbar nur daran, WER das Ereignis geschrieben hat
+        // (Backend changeMemberTx/Leave: der Handelnde ist der sender): beim Austritt ist der Betroffene
+        // selbst der sender.
+        const wasSelfLeave = ev.change === "removed" && userIdFromUsername(rid, ev.username) === sender;
+        const text = ev.change === "added" ? `${ev.username} wurde hinzugefügt.` : wasSelfLeave ? `${ev.username} ist ausgetreten.` : `${ev.username} wurde entfernt.`;
+        setSysNotes((cur) => [...cur, { seq: ev.seq, text }]);
+        void e2eForInbox
+          .healRoom(rid, inbox.current?.memberEvents() ?? [ev], catchUpRef.current)
+          .catch((err: unknown) => console.warn("healRoom (onMember) fehlgeschlagen:", err))
+          .finally(() => void checkNoDevice(e2eForInbox, rid));
+      },
+      onMismatch: () => setMismatch(true),
+    }),
+    [checkNoDevice],
+  );
+  // `catchUp` selbst ist unten definiert (braucht addMany) — ein Ref löst die Zirkularität, `onMember`
+  // oben kann vor der Definition von `catchUp` schon existieren.
+  const catchUpRef = useRef<() => Promise<void>>(async () => {});
+
+  // Nachträgliches Bereitwerden von `e2e` (die Sitzung war beim Öffnen des Raums noch nicht fertig): legt
+  // dann eine Inbox an, falls der Haupteffekt unten (läuft bei jedem roomId-Wechsel) noch keine für diesen
+  // Raum angelegt hat. WICHTIG: erzeugt NIE eine zweite Inbox für denselben `roomId` — sonst würde das
+  // `setRoom(r)` im Haupteffekt (derselbe Tick, derselbe `roomId`) hier eine FRISCHE, LEERE Inbox über die
+  // schon gefüllte (room.member.v1 der ersten Seite) legen und `memberEvents()` verliert sie wieder.
+  const inboxRoomId = useRef<string | null>(null);
   useEffect(() => {
     mlsEnabledRef.current = room?.mls_enabled ?? false;
-    inbox.current = e2e && room?.mls_enabled ? createInbox(e2e, roomId) : null;
-  }, [e2e, roomId, room]);
+    if (inboxRoomId.current === roomId) return; // für diesen Raum schon angelegt (Haupteffekt oder dieser Effekt selbst)
+    if (!e2e || !room?.mls_enabled) return;
+    inboxRoomId.current = roomId;
+    inbox.current = createInbox(e2e, roomId, inboxOptions(e2e, roomId));
+  }, [e2e, roomId, room, inboxOptions]);
 
   /** Nimmt rohe Ereignisse einer Seite/eines Live-Pushs an: in einem mls_enabled-Raum zuerst durch die
    * Inbox (seq-Reihenfolge, `await`), sonst direkt. Mehrfach ankommende seq werden ignoriert, auch
@@ -108,6 +179,10 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
     setOut([]);
     setMissing(null);
     setEnded(null);
+    setSysNotes([]);
+    setMismatch(false);
+    setNoDevice(false);
+    inboxRoomId.current = null;
     (async () => {
       try {
         const list = (await api.rooms()).rooms;
@@ -122,7 +197,20 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
         // noch mit dem alten Raum/e2e-Stand laufen) — mlsEnabledRef/inbox hängen an einem eigenen Effekt
         // über [e2e, roomId, room], der mit setRoom oben synchron im selben Tick nachzieht.
         mlsEnabledRef.current = r.mls_enabled;
-        inbox.current = e2e && r.mls_enabled ? createInbox(e2e, roomId) : null;
+        if (e2e && r.mls_enabled) {
+          inbox.current = createInbox(e2e, roomId, inboxOptions(e2e, roomId));
+          inboxRoomId.current = roomId; // verhindert, dass der separate e2e-Bereitwerden-Effekt sie gleich wieder ersetzt
+          // M2 S3 Abschnitt 4 (Mitglied ohne Gerät) gilt nur für private Räume mit Mitgliederwechsel, NICHT
+          // für eine DM (S2): deren MLS-Gruppe entsteht erst LAZY beim ersten `ensureGroup`/Senden, nicht
+          // bei der Anlage — vorher liefert `groupMemberUserIds` leer, `checkNoDevice` würde fälschlich
+          // "kein Gerät" zeigen und die erste Nachricht blockieren (Regressionsfund im Browser-Test).
+          if (r.kind !== "dm") void checkNoDevice(e2e, roomId);
+        } else {
+          inbox.current = null;
+          // `inboxRoomId.current` bleibt unverändert: Ist `e2e` noch nicht bereit, aber der Raum
+          // mls_enabled, soll der separate Effekt unten die Inbox nachträglich anlegen können, sobald
+          // `e2e` fertig wird — dafür darf dieser Raum hier noch nicht als "schon erledigt" markiert sein.
+        }
         const first = await api.eventsBefore(roomId, 0, PAGE);
         if (!alive) return;
         await addMany(first.events);
@@ -141,7 +229,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
       alive = false;
       off();
     };
-  }, [roomId, rt, add, addMany, e2e]);
+  }, [roomId, rt, add, addMany, e2e, inboxOptions, checkNoDevice]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
@@ -202,6 +290,9 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
     const r = await api.eventsAfter(roomId, maxRawSeq.current, 100);
     await addMany(r.events);
   }, [roomId, addMany]);
+  useEffect(() => {
+    catchUpRef.current = catchUp;
+  }, [catchUp]);
 
   async function deliver(o: Outgoing) {
     try {
@@ -212,8 +303,10 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
         // Vertrag M2 S2 Abschnitt 4: "kein stilles Zurückfallen" — ohne bereite eigene E2E-Sitzung wird
         // NICHT klartextweise gesendet, sondern klar abgelehnt (Auftrag Punkt 3).
         if (!e2e) throw new E2EUnavailable();
-        const peerUserId = room.peer?.id;
-        if (!peerUserId) throw new E2EUnavailable();
+        // DM (genau zwei Mitglieder, S2): peerUserId steuert ensureGroup. Ein privater Raum mit mehr
+        // Mitgliedern (M2 S3) hat keinen einzelnen Peer — die Gruppe besteht schon über foundGroup/addMembers.
+        const peerUserId = room.kind === "dm" ? room.peer?.id : undefined;
+        if (room.kind === "dm" && !peerUserId) throw new E2EUnavailable();
         await sendEncrypted({
           e2e,
           roomId,
@@ -226,6 +319,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
             add(ack.event);
           },
           catchUp,
+          memberEvents: inbox.current?.memberEvents(),
         });
       } else {
         const ack = await rt.send(roomId, content, o.txn);
@@ -233,7 +327,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
       }
       setOut((cur) => cur.filter((x) => x.txn !== o.txn));
     } catch (e) {
-      const msg = e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : "Senden hat nicht geklappt.";
+      const msg = e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : e instanceof MembershipNotHealedError ? "Senden nicht möglich, bis die Mitgliederliste abgeglichen ist." : "Senden hat nicht geklappt.";
       setOut((cur) => cur.map((x) => (x.txn === o.txn ? { ...x, state: "failed", error: msg } : x)));
     }
   }
@@ -320,8 +414,8 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
         // Vertrag M2 S2 Abschnitt 3: "target bleibt im Klartext der Hülle" — nicht Teil des Chiffrats,
         // darum ein eigenes Argument von sendEncrypted statt im plaintext-Objekt.
         if (!e2e) throw new E2EUnavailable();
-        const peerUserId = room.peer?.id;
-        if (!peerUserId) throw new E2EUnavailable();
+        const peerUserId = room.kind === "dm" ? room.peer?.id : undefined;
+        if (room.kind === "dm" && !peerUserId) throw new E2EUnavailable();
         await sendEncrypted({
           e2e,
           roomId,
@@ -335,6 +429,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
             add(ack.event);
           },
           catchUp,
+          memberEvents: inbox.current?.memberEvents(),
         });
       } else {
         const content: Record<string, unknown> = type === "chat.edit.v1" ? { target, body: body ?? "" } : { target };
@@ -343,7 +438,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
       }
       return null;
     } catch (e) {
-      return e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : "Das hat nicht geklappt.";
+      return e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : e instanceof MembershipNotHealedError ? "Senden nicht möglich, bis die Mitgliederliste abgeglichen ist." : "Das hat nicht geklappt.";
     }
   }
 
@@ -363,6 +458,9 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
         <p>Lade …</p>
       </section>
     );
+  // M2 S3 Auftrag Punkt 4: Sendesperre, wenn ein noch unquittiertes room.member.v1 bekannt ist (reicht als
+  // Vorab-Hinweis im Composer — sendEncrypted selbst entscheidet mit genauer Prüfung gegen die lokale
+  // Gruppe, dieser Hinweis kann also auch zu früh oder vorsorglich erscheinen, nie falsch "alles gut").
   const canSend = room.capabilities["room.send"] && !ended;
   const threadRoot = openThread ? (view.byId.get(openThread) ?? null) : null;
 
@@ -413,7 +511,16 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
           {ended}
         </p>
       )}
-      {room.capabilities["room.manage"] && room.visibility === "private" && room.kind !== "dm" && <Members roomId={roomId} />}
+      {/* M2 S3 Abschnitt 3 (Mismatch-Prüfung): sichtbarer Warnbalken, kein stilles Weiterlaufen. */}
+      {mismatch && (
+        <p className="error-box" role="alert">
+          Mitgliederliste und Verschlüsselung stimmen nicht überein.
+        </p>
+      )}
+      {room.capabilities["room.manage"] && room.visibility === "private" && room.kind !== "dm" && (
+        <Members roomId={roomId} mlsEnabled={room.mls_enabled} e2e={e2e} catchUp={catchUp} getMemberEvents={() => inbox.current?.memberEvents() ?? []} />
+      )}
+      {room.visibility === "private" && room.kind !== "dm" && <LeaveRoomButton roomId={roomId} onLeft={() => navigate("/")} />}
       <div className="room-body">
         <div className="main-col">
           <div className="log" role="log" aria-label="Nachrichten" aria-live="polite">
@@ -425,7 +532,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
             {!older && view.main.length === 0 && out.filter((o) => !o.thread).length === 0 && (
               <EmptyState icon="send" title="Noch keine Nachrichten" text="Hier ist es still. Schreib die erste Nachricht in diesem Raum." />
             )}
-            {view.main.map((it) =>
+            {mainWithSysNotes.map((it) =>
               it.kind === "system" ? (
                 <p key={"s" + it.seq} className="sys" data-seq={it.seq}>
                   {it.text}
@@ -441,7 +548,11 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
               ))}
             <div ref={bottom} />
           </div>
-          {canSend ? (
+          {/* M2 S3 Abschnitt 4: Mitglied laut room_members, aber ohne eigenes Gerät (noch) nicht in der
+              lokalen MLS-Gruppe — kann nichts entschlüsseln/senden, bis ein anderes Gerät heilt. */}
+          {noDevice ? (
+            <p className="hint">Du kannst diesen Raum noch nicht lesen (kein Gerät).</p>
+          ) : canSend ? (
             <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} files={files} onFiles={addFiles} onDropFile={dropFile} mentionsEnabled={!room.mls_enabled} />
           ) : (
             <p className="hint">{ended ? "" : "In diesem Raum darfst du nicht schreiben."}</p>

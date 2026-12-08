@@ -129,7 +129,11 @@ async function decryptEvent(e2e: MLSRoomE2E, roomId: string, e: WireEvent): Prom
  * `acks_member_seq`-Behauptung (Abschnitt 3). Beide optional: mlsRoom.test.ts/ältere Aufrufer brauchen sie
  * nicht. */
 export interface InboxOptions {
-  onMember?: (ev: MemberEvent) => void;
+  /** `sender` ist die Kennung (`@name:server`), die das `room.member.v1` geschrieben hat (Backend
+   * `appendMemberEventTx`: der Handelnde) — bei `change: "removed"` und `sender` gleich dem betroffenen
+   * Konto war es ein Austritt (`POST …/leave`, Vertrag Abschnitt 5), sonst eine Entfernung durch den
+   * Besitzer; die Oberfläche unterscheidet danach den Systemtext (Auftrag Punkt 4). */
+  onMember?: (ev: MemberEvent, sender: string) => void;
   onMismatch?: (username: string) => void;
 }
 
@@ -156,7 +160,7 @@ export function createInbox(e2e: MLSRoomE2E, roomId: string, opts: InboxOptions 
             if (typeof username === "string" && (change === "added" || change === "removed")) {
               const memberEvent: MemberEvent = { seq: e.seq, username, change };
               memberEvents.push(memberEvent);
-              opts.onMember?.(memberEvent);
+              opts.onMember?.(memberEvent, e.sender);
             }
             continue; // nie als Nachricht in der Rückgabe (Auftrag Punkt 4: "zeigt es nicht als Nachricht")
           }
@@ -189,8 +193,11 @@ export interface SendEncryptedArgs {
   e2e: MLSRoomE2E;
   roomId: string;
   /** Kennung (`@name:server`) des anderen DM-Mitglieds — für `ensureGroup`, falls die Gruppe lokal noch
-   * nicht besteht. */
-  peerUserId: string;
+   * nicht besteht. `undefined` für einen privaten Raum mit mehr als zwei Mitgliedern (M2 S3): dort gibt es
+   * keinen einzelnen „Peer“, die Gruppe entsteht über `foundGroup` (Anlage) bzw. `addMembers` (erstes
+   * Hinzufügen, Vertrag Abschnitt 4) statt über `ensureGroup` — `sendEncrypted` ruft `ensureGroup` dann gar
+   * nicht erst auf. */
+  peerUserId?: string;
   type: "chat.message.v1" | "chat.edit.v1" | "chat.delete.v1";
   /** Klartext-Inhalt (ohne `target`), wird als JSON verschlüsselt. */
   plaintext: Record<string, unknown>;
@@ -259,7 +266,7 @@ async function sendOnce(args: SendEncryptedArgs, plaintextJSON: Uint8Array): Pro
  * `membership_pending`-Fehler ist dann endgültig.
  */
 export async function sendEncrypted(args: SendEncryptedArgs): Promise<void> {
-  await args.e2e.ensureGroup(args.roomId, args.peerUserId);
+  if (args.peerUserId) await args.e2e.ensureGroup(args.roomId, args.peerUserId);
   const memberEvents = args.memberEvents ?? [];
 
   const stillRemoved = removedAccountsStillInGroup(args.roomId, memberEvents, await args.e2e.groupMemberUserIds(args.roomId));

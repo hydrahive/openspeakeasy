@@ -141,6 +141,19 @@ Ruft dich jemand an, während du selbst gerade bei ihm anklingelst, gilt das als
 
 Mit dem **„+“ neben der Kategorie „Räume“** in der Kanalliste (nur Besitzer) öffnest du den Dialog **Raum anlegen** (Name 1 bis 64 Zeichen, offen oder privat). Wer einen privaten Raum anlegt, ist dessen Mitglied. In einem privaten Raum steht **Mitglieder verwalten**: Benutzername eingeben und **Hinzufügen** oder **Entfernen**. Das wirkt sofort: Ein entfernter Nutzer verliert in seinem offenen Fenster den Zugriff und bekommt nichts Neues mehr. **Ein Besitzer ist nicht automatisch Mitglied privater Räume**, die er nicht selbst angelegt hat; er muss sich eintragen, um dort zu lesen.
 
+### Verschlüsselte private Räume
+
+Ein **privater** Raum (nicht offen, nicht Direktnachricht) lässt sich zusätzlich **Ende-zu-Ende verschlüsselt** anlegen — wie eine verschlüsselte Direktnachricht (siehe oben), hier mit **beliebig vielen Mitgliedern** statt genau zwei, und mit Mitgliederwechsel über die Zeit.
+
+- **Anlegen:** Im Dialog **Raum anlegen** erscheint bei Sichtbarkeit **„Privat“** zusätzlich der Schalter **„Ende-zu-Ende verschlüsselt“**. Er lässt sich nur einschalten, solange die Ende-zu-Ende-Verschlüsselung dieses Geräts bereit ist (das passiert automatisch kurz nach der Anmeldung); ist sie es noch nicht, ist der Schalter ausgegraut mit einem kurzen Hinweis. Ein verschlüsselter Raum lässt sich **nicht nachträglich** ver- oder entschlüsseln, wie bei Direktnachrichten.
+- **Hinzufügen/Entfernen:** Läuft wie bei jedem privaten Raum über **Mitglieder verwalten**. Hat das neue Mitglied **noch kein Gerät** registriert (es hat sich noch nie angemeldet), bleibt es zwar in der Mitgliederliste, kann den Raum aber **noch nicht lesen** — eine Meldung macht das sichtbar: „… kann den Raum erst lesen, wenn … sich einmal angemeldet hat.“ Sobald das Konto sich anmeldet, nimmt ein anderes Gerät es automatisch mit auf, ohne dass jemand etwas tun muss.
+- **„Du kannst diesen Raum noch nicht lesen (kein Gerät)“:** Steht das bei dir selbst anstelle des Eingabefelds, bist du zwar Mitglied, aber dein eigenes Gerät ist noch nicht in der verschlüsselten Gruppe — das löst sich von selbst, sobald ein anderes Mitgliedsgerät es nachzieht (kann einen Moment dauern).
+- **Wer kam/ging:** Im Verlauf erscheint dezent „… wurde hinzugefügt.“, „… wurde entfernt.“ oder „… ist ausgetreten.“ — als eigene Zeile, nicht als Nachricht von irgendjemandem.
+- **„Mitgliederliste und Verschlüsselung stimmen nicht überein“:** Dieser Warnbalken ist selten und bedeutet, dass eine Entfernung nicht richtig nachvollzogen wurde. Er verschwindet nicht von selbst; wende dich an den Betreiber.
+- **„Senden nicht möglich, bis die Mitgliederliste abgeglichen ist“:** Erscheint diese Meldung statt einer gesendeten Nachricht, enthält deine Gruppe noch ein Konto, das laut der Mitgliederliste schon entfernt ist. Dein Gerät versucht automatisch, das zu beheben; klappt das, lässt sich kurz danach wieder normal senden.
+- **Raum verlassen:** In einem privaten Raum (nicht in einer Direktnachricht, nicht in einem offenen Raum) steht unten **„Raum verlassen“** — für jede Rolle, auch für einen Besitzer. Nach Bestätigung bist du sofort kein Mitglied mehr und siehst den Raum nicht mehr in deiner Kanalliste.
+- **Grenze:** Höchstens **50 Mitglieder** in einem Ende-zu-Ende-verschlüsselten Raum; ein 51. Hinzufügen wird abgelehnt.
+
 ### Geräte ansehen und abmelden
 
 Im Menü der Nutzerleiste (Zahnrad) unter **Geräte** siehst du alle Geräte, auf denen du angemeldet bist, mit Anmelde- und letzter Aktivitätszeit. Das aktuelle Gerät ist mit „dieses Gerät“ markiert.
@@ -254,7 +267,7 @@ Der Web-Client hat in dieser Version **keine Einstellungsseite**. Das **Mikrofon
 - **Gespräche nur zu zweit**, ohne Video, ohne Halten, ohne Weiterleiten und ohne Liste verpasster Anrufe.
 - Es gibt **keine Passwort-Wiederherstellung per E-Mail**, keine Zwei-Faktor-Anmeldung und keine Anmeldung ohne Einladung.
 - Der Gerätename wird aus der Browserkennung geraten und kann ungenau sein.
-- **Verschlüsselte Direktnachrichten nur mit einem Gerät je Konto:** ein zweites Gerät desselben Kontos bleibt außen vor (siehe [Verschlüsselte Direktnachrichten](#verschlüsselte-direktnachrichten)); Unterstützung für mehrere Geräte kommt mit einer späteren Scheibe. Verlust der Browserdaten bedeutet Verlust des Zugriffs auf den bisherigen verschlüsselten Verlauf, es gibt noch keine Sicherung des Schlüsselmaterials. Private Räume (nicht nur Direktnachrichten) sind noch nicht Ende-zu-Ende verschlüsselt.
+- **Verschlüsselte Direktnachrichten und private Räume nur mit einem Gerät je Konto:** ein zweites Gerät desselben Kontos bleibt außen vor (siehe [Verschlüsselte Direktnachrichten](#verschlüsselte-direktnachrichten)); Unterstützung für mehrere Geräte kommt mit einer späteren Scheibe. Verlust der Browserdaten bedeutet Verlust des Zugriffs auf den bisherigen verschlüsselten Verlauf, es gibt noch keine Sicherung des Schlüsselmaterials.
 
 ## Änderungen
 
