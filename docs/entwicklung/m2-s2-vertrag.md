@@ -25,9 +25,16 @@ Keine eigene Ableitung nötig.
   Gerät haben (Abschnitt 4). Es ruft vorher `claimKeyPackages` für das andere Konto auf (S1, Endpunkt 3) — ein
   KeyPackage **je Gerät** des Empfängers — und erzeugt lokal die Gruppe (`createGroup`, `group_id = room_id`,
   alle geclaimten Geräte per `Add`-Proposals in **einem** Commit).
-- **Entscheidung — eigene Geräte:** Das anlegende Gerät fügt **auch die eigenen anderen Geräte** des sendenden
-  Kontos hinzu (je `claimKeyPackages` fürs eigene Konto). Eine DM-Gruppe enthält also von Anfang an alle Geräte
-  **beider** Konten; sonst läsen eigene Zweitgeräte nie mit.
+- **Entscheidung — eigene Geräte:** In S1/S2 hat jedes Konto genau **ein** nutzbares Gerät (ein zweites scheitert
+  laut S1 mit `account_key_mismatch`, Mehrgeräte kommen in S5/S6). Die Gruppe besteht deshalb aus dem anlegenden
+  Gerät plus allen Geräten des anderen Kontos. Endpunkt 3 claimt ohnehin nur für **andere** Konten (S1). Eigene
+  Zweitgeräte kommen mit S6 hinzu.
+- **Entscheidung — beide legen gleichzeitig an:** Schreiben A und B gleichzeitig die erste Nachricht, schicken beide
+  einen Commit auf Epoche 0. Genau einer gewinnt (Abschnitt 2). Der Verlierer bekommt `409 epoch_conflict`, **verwirft
+  seine lokale Gruppe** und tritt über sein Welcome bei (Weckruf `mls.welcome` bzw. Abholung). Seine noch nicht
+  gesendete Nachricht verschlüsselt er danach in der gemeinsamen Gruppe und sendet sie erneut. Für Epoche 0 legt der
+  Server die Zeile in `mls_groups` beim ersten erfolgreichen Commit an (`INSERT … ON CONFLICT DO NOTHING`, danach die
+  normale Epochenprüfung).
 - **Zustellung:** Der erste Commit geht zusammen mit dem Welcome für die neuen Mitglieder in **einer** Anfrage an
   den Server (Abschnitt 2); der liefert das Welcome über den Echtzeit-Kanal weiter.
 - **Entscheidung — kein Gerät beim Empfänger:** Liefert `claimKeyPackages` für ein Konto **kein einziges**
@@ -71,6 +78,9 @@ Antwort `200`: `{"epoch":4}` (die neue, jetzt gültige Epoche).
   zusätzlich geliefert: `GET /api/v1/rooms/{room_id}/mls/welcomes` (Recht: eigenes Gerät, Mitglied des Raums)
   liefert alle noch nicht abgeholten Welcomes dieses Geräts, markiert sie als abgeholt (wie ein KeyPackage-Claim,
   kein erneutes Ausliefern) und antwortet `200 {"welcomes":[{"epoch":4,"welcome":"…"}]}`.
+- **Entscheidung — Abholen ohne Raumkennung:** Ein Gerät, das offline eingeladen wurde, kennt den Raum noch nicht.
+  Deshalb gibt es zusätzlich `GET /api/v1/e2e/welcomes` (Recht: eigenes Gerät) mit derselben Antwort plus `room_id`
+  je Eintrag. `init` ruft **nur diesen** Endpunkt auf, nicht den raumbezogenen für jeden Raum.
 
 Fehler: `403 forbidden` (kein Mitglied), `403 device_required`, `400 invalid_input` (Form), `409 epoch_conflict`
 (mit `current_epoch`), `404 room_not_found`.
@@ -94,6 +104,11 @@ ADR 0004); nur der **Inhalt** der Hülle ist jetzt Chiffrat statt Klartext.
 - **Entscheidung — `content`:** `content` ist `{"ciphertext":"<base64url, MLSMessage wire_format=mls_private_message>"}`.
   Das ist das **einzige** Feld; der Server validiert nur Form (gültiges base64url, lesbar als `MLSMessage`,
   `wire_format = mls_private_message`, passt zur Gruppe), nicht den Inhalt.
+- **Entscheidung — Epoche auch bei Nachrichten:** Die `epoch` steht im unverschlüsselten Kopf jeder
+  `PrivateMessage` (RFC 9420). Der Server liest sie und nimmt eine Nachricht nur an, wenn sie **gleich**
+  `current_epoch` ist, sonst `409 epoch_conflict` mit `current_epoch`. Der Client holt die fehlenden Commits nach,
+  verschlüsselt neu und sendet erneut (dieselbe `txn_id`, also kein Duplikat). So gibt es nie eine gespeicherte
+  Nachricht aus einer schon abgelösten Epoche, und die Clients brauchen keine alten Epochenschlüssel aufzuheben.
 - **Bearbeiten/Löschen:** `chat.edit.v1` und `chat.delete.v1` bekommen ebenfalls `enc = "mls"` und dasselbe
   `{"ciphertext":"…"}`-Feld. `target` bleibt **im Klartext der Hülle** (Ereigniskennung, keine Inhaltsinformation) —
   der Server kann also weiterhin prüfen, dass `target` existiert und zu diesem Raum gehört (ADR 0005), ohne je zu
@@ -103,7 +118,8 @@ ADR 0004); nur der **Inhalt** der Hülle ist jetzt Chiffrat statt Klartext.
   Information im Rahmen dieses Vertrags (beide Teilnehmer kennen sich bereits). Serverseitige Prüfung
   (`checkThreadRoot`) läuft unverändert.
 - **Erwähnungen — Entscheidung:** In einer verschlüsselten DM gibt es **keine serverseitig geprüften und
-  gezählten** Erwähnungen (`content.mentions` entfällt; `event_mentions` bleibt für Klartext-Räume). Begründung:
+  gezählten** Erwähnungen (`content.mentions` entfällt; `event_mentions` bleibt für Klartext-Räume). Das ist ein bewusster,
+  kleiner Funktionsverlust in verschlüsselten DMs. Begründung:
   Die Prüfung aus ADR 0006 §3 braucht den Klartext (ob der Name im Text vorkommt) — das widerspricht E2E. Eine
   DM hat ohnehin nur zwei Mitglieder, die „Erwähnung“ bringt dort keinen Mehrwert gegenüber der normalen
   Zustellung. Der **Ungelesen-Zähler bleibt** (zählt jede nicht gelöschte `chat.message.v1` nach der Lesemarke,
@@ -140,7 +156,12 @@ fiele schon durch die vorhandene Hüllenprüfung).
 
 ## 6. Neues Gerät nach Gruppenstart
 
-**Entscheidung (S2-Umfang, einfachster Weg):** Ein Konto registriert ein weiteres Gerät und schreibt eine neue
+> **Nach Buddy-Prüfung auf S6 verschoben:** In S2 kann ein Konto kein zweites Gerät haben (S1: `account_key_mismatch`).
+> Der folgende Ablauf ist deshalb **nicht Teil von S2**. Er bleibt als Vorlage für S6 stehen. Zusätzlich gilt dort:
+> Endpunkt 3 claimt für **alle** Geräte eines Kontos und würde so KeyPackages fremder Geräte verbrauchen; S6 braucht
+> deshalb einen gezielten Claim für ein einzelnes Gerät.
+
+Vorlage (S6): Ein Konto registriert ein weiteres Gerät und schreibt eine neue
 Geräteliste (S1, Endpunkt 5) → `e2e.device_list_changed` geht an alle Sitzungen (S1-Verhalten, unverändert).
 **Jedes Gerät, das schon Mitglied einer DM-Gruppe mit diesem Konto ist** und `e2e.device_list_changed` für dieses
 Konto sieht, prüft, ob das neue Gerät schon in seinen lokalen DM-Gruppen mit diesem Konto Mitglied ist; ist es
@@ -167,9 +188,11 @@ Versuch bekommt `409 epoch_conflict`, sieht beim Nachholen, dass das Gerät scho
   4711“, B sieht ihn entschlüsselt **innerhalb von 2 s** (E1 Schritt 3).
 - **Manipulation:** Ein Byte im `ciphertext`-Feld wird vor dem Zustellen verändert (Testhilfe im selben Spec,
   kein Fremdserver nötig) → B zeigt „konnte nicht entschlüsselt werden“ statt eines Absturzes oder einer Lücke.
-- A fügt unterwegs ein zweites eigenes Gerät hinzu (schreibt neue Geräteliste); B's bestehendes Gerät nimmt das
-  neue Gerät per Commit in die Gruppe auf (Abschnitt 6); A2 kann ab diesem Zeitpunkt mitlesen (nur ab Beitritt,
-  kein rückwirkender Zugriff ohne S5-Schlüsselsicherung — das ist ausdrücklich **keine** Anforderung in S2).
+- **Gleichzeitiges Anlegen:** A und B schreiben gleichzeitig die erste Nachricht; beide Nachrichten kommen bei
+  beiden entschlüsselt an, es gibt genau eine Gruppe (Abschnitt 1).
+- **Veraltete Epoche:** Eine Nachricht auf einer abgelösten Epoche wird mit `409 epoch_conflict` abgelehnt, der
+  Client sendet sie nach dem Nachholen erfolgreich neu (Vitest mit Fake-Server reicht).
+- (Zweites eigenes Gerät: nicht in S2, siehe Abschnitt 6.)
 - DB-Prüfung aus dem Backend-Teil wird im selben Playwright-Lauf nach dem Senden ausgelöst (ein Aufruf des
   Dump-Skripts, kein zweiter Testlauf).
 
@@ -177,9 +200,9 @@ Versuch bekommt `409 epoch_conflict`, sieht beim Nachholen, dass das Gerät scho
 
 | Teil | Umfang | Anhaltspunkt Agenten-Schritte |
 |---|---|---|
-| **Backend Teil A** | Migration `0008_mls_gruppen.sql` (unten), Endpunkt `POST …/mls/commits` samt `epoch`-Logik und `409`-Fall, Ereignis `mls.commit.v1`-Speicherung in `events` | ~90 |
-| **Backend Teil B** | Endpunkt `GET …/mls/welcomes`, WS-Ereignis `mls.welcome`, `mls_enabled`-Spalte + Durchsetzung in `rooms.Send`/`checkContent` (Abschnitt 3/4), Erweiterung `PUT /api/v1/dm/{username}` um `mls_enabled` | ~90 |
-| **Frontend** | `clients/web/src/e2e/`: Gruppenanlage (Abschnitt 1), Commit/Welcome-Zustellung ans Backend, Ver-/Entschlüsseln von `chat.message.v1`/`edit`/`delete`, Manipulations-Anzeige (Abschnitt 5), neues-Gerät-Commit (Abschnitt 6), UI-Hinweis unverschlüsselt | ~90 |
+| **Backend Teil A** | Migration `0008_mls_gruppen.sql` (unten), Endpunkt `POST …/mls/commits` samt `epoch`-Logik, `409`-Fall und Anlage bei Epoche 0, Ereignis `mls.commit.v1`-Speicherung in `events` | ~90 |
+| **Backend Teil B** | Endpunkte `GET …/mls/welcomes` und `GET /api/v1/e2e/welcomes`, WS-Ereignis `mls.welcome`, `mls_enabled`-Spalte + Durchsetzung in `rooms.Send`/`checkContent` inkl. Epochenprüfung bei Nachrichten (Abschnitt 3/4), Erweiterung `PUT /api/v1/dm/{username}` um `mls_enabled` | ~90 |
+| **Frontend** | `clients/web/src/e2e/`: Gruppenanlage (Abschnitt 1), Commit/Welcome-Zustellung ans Backend, Ver-/Entschlüsseln von `chat.message.v1`/`edit`/`delete`, `409`-Nachholen und erneutes Senden, gleichzeitiges Anlegen, Manipulations-Anzeige (Abschnitt 5), UI-Hinweis unverschlüsselt; MLS-Gruppenzustand verschlüsselt in IndexedDB (`secrets`, Name `group:<room_id>`, S1-Speicher) | ~120, ggf. in zwei Teile |
 
 Reihenfolge: Teil A zuerst (Commits/Epochen sind Voraussetzung für alles Weitere), Teil B kann parallel zum
 Frontend-Grundgerüst laufen (Welcome-Abholung/`mls_enabled`-Lesen), Frontend zuletzt gegen beide Backend-Teile.
