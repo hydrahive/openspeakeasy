@@ -1,0 +1,11 @@
+{
+  "_hinweis": "Prüfwert Kopplung (Vertrag M2 S6, Abschnitt 3). HPKE base, X25519/HKDF-SHA256/AES-128-GCM. Geprüft wird ÖFFNEN.",
+  "account_key": "pPO8a036SoE2osQuYSPAnIHMHHfmex7iBzw3s6RERKM",
+  "account_seed_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+  "device_id": "4OHi4-Tl5ufo6err7O3u7w",
+  "info_hex": "6f70656e737065616b656173792d70616972696e672d763100e0e1e2e3e4e5e6e7e8e9eaebecedeeef40616e6e613a6578616d706c652e6f7267",
+  "pairing_key": "OS0XSjizsb6vrx_oJIcIQcX6UxvG6v22QCwSRmRIjBw",
+  "pairing_private_hex": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+  "sealed_account_key": "mHm8AN8Sk99GkQIm1lHo9yJYURBhQ7frDJ6ZhBUAanuQ95tfPPSA_-0leu22sdWEBVTbdT-4jsCmV8kjfxEMk1PYe5OrKmjx6Bz9X5RMn7w",
+  "user_id": "@anna:example.org"
+}
