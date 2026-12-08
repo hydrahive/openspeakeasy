@@ -1,11 +1,13 @@
 // Tests für mlsRoom.ts mit einem Fake-E2E (Stub-Objekt): kein ts-mls, kein IndexedDB, keine echte Krypto
 // nötig — createInbox/sendEncrypted kennen nur das MLSRoomE2E-Interface (ensureGroup/encrypt/decrypt/
-// processCommit/sendWithEpochRetry), die hier durch Vitest-Mocks ersetzt sind.
+// processCommit/sendWithEpochRetry/groupMemberUserIds/addMembers/removeMembers/healRoom), die hier durch
+// Vitest-Mocks ersetzt sind.
 
 import { describe, expect, it, vi } from "vitest";
-import { createInbox, sendEncrypted } from "./mlsRoom";
+import { createInbox, sendEncrypted, MembershipNotHealedError } from "./mlsRoom";
 import type { DecryptResult, MLSCiphertext } from "./e2e";
-import { EpochConflictError } from "./e2e/api";
+import { EpochConflictError, MembershipPendingError } from "./e2e/api";
+import type { MemberEvent } from "./e2e/heal";
 import type { WireEvent } from "./api";
 
 /** Baut ein minimales WireEvent für die Tests (nur die Felder, die mlsRoom.ts/timeline.ts lesen). */
@@ -28,11 +30,19 @@ function ev(partial: Partial<WireEvent> & { seq: number; type: string }): WireEv
   };
 }
 
-/** Fake-E2E mit kontrollierbarem Verhalten je Test. */
-function fakeE2E(opts?: { decrypt?: (e: MLSCiphertext) => Promise<DecryptResult>; processCommit?: (e: { seq: number; content: { commit: string } }) => Promise<void> }) {
-  const calls = { processCommit: [] as number[], decrypt: [] as number[], ensureGroup: 0, sendWithEpochRetry: 0 };
+/** Fake-E2E mit kontrollierbarem Verhalten je Test. `groupMembers` ist ein veränderliches Set (Vertrag
+ * M2 S3): `healRoom` im Fake entfernt daraus, was laut den übergebenen `memberEvents` entfernt gehört —
+ * genug für die Sendesperre/Heilen-Tests von mlsRoom.ts, ohne echtes members.ts/ts-mls zu brauchen. */
+function fakeE2E(opts?: {
+  decrypt?: (e: MLSCiphertext) => Promise<DecryptResult>;
+  processCommit?: (e: { seq: number; content: { commit: string } }) => Promise<void>;
+  groupMembers?: Set<string>;
+}) {
+  const calls = { processCommit: [] as number[], decrypt: [] as number[], ensureGroup: 0, sendWithEpochRetry: 0, healRoom: 0, addMembers: 0, removeMembers: 0 };
+  const groupMembers = opts?.groupMembers ?? new Set<string>();
   return {
     calls,
+    groupMembers,
     e2e: {
       ensureGroup: vi.fn(async () => {
         calls.ensureGroup++;
@@ -45,7 +55,11 @@ function fakeE2E(opts?: { decrypt?: (e: MLSCiphertext) => Promise<DecryptResult>
       processCommit: vi.fn(async (_roomId: string, e: { seq: number; content: { commit: string } }) => {
         calls.processCommit.push(e.seq);
         if (opts?.processCommit) await opts.processCommit(e);
+        return {};
       }),
+      // sendWithEpochRetry simuliert hier NUR den epoch_conflict-Pfad (wie bisher) — der
+      // membership_pending-Pfad wird in mlsRoom.ts selbst um sendOnce herum behandelt, DIESE Fake-Funktion
+      // bildet dafür nur den rohen sendWire-Aufruf nach (sendWireFailsOnce).
       sendWithEpochRetry: vi.fn(async (_roomId: string, _bytes: Uint8Array, sendFn: (c: MLSCiphertext) => Promise<void>, catchUp: () => Promise<void>) => {
         calls.sendWithEpochRetry++;
         try {
@@ -55,6 +69,34 @@ function fakeE2E(opts?: { decrypt?: (e: MLSCiphertext) => Promise<DecryptResult>
           await catchUp();
           await sendFn({ ciphertext: "ct2" });
         }
+      }),
+      groupMemberUserIds: vi.fn(async () => [...groupMembers]),
+      addMembers: vi.fn(async (_roomId: string, userIds: string[]) => {
+        calls.addMembers++;
+        for (const u of userIds) groupMembers.add(u);
+        return { added: userIds, skipped: [] };
+      }),
+      removeMembers: vi.fn(async (_roomId: string, userIds: string[]) => {
+        calls.removeMembers++;
+        for (const u of userIds) groupMembers.delete(u);
+        return { removed: userIds };
+      }),
+      healRoom: vi.fn(async (roomId: string, memberEvents: readonly MemberEvent[]) => {
+        calls.healRoom++;
+        // Minimaler Nachbau des echten healRoom (heal.ts): entfernt aus groupMembers, was laut der
+        // LETZTEN gesehenen Änderung je Konto entfernt gehört (reicht für diese Tests, kein echtes
+        // members.ts nötig).
+        const latest = new Map<string, MemberEvent>();
+        for (const e of memberEvents) {
+          const prev = latest.get(e.username);
+          if (!prev || e.seq > prev.seq) latest.set(e.username, e);
+        }
+        for (const e of latest.values()) {
+          if (e.change !== "removed") continue;
+          const userId = `@${e.username}:${roomId.includes(":") ? roomId.slice(roomId.lastIndexOf(":") + 1) : "srv"}`;
+          groupMembers.delete(userId);
+        }
+        return { added: [], removed: [], skipped: [] };
       }),
     },
   };
@@ -141,6 +183,56 @@ describe("createInbox", () => {
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
+
+  it("room.member.v1 erscheint nie als Nachricht in der Rückgabe, geht aber an onMember (M2 S3 Auftrag Punkt 4)", async () => {
+    const { e2e } = fakeE2E();
+    const onMember = vi.fn();
+    const inbox = createInbox(e2e, "!room:srv", { onMember });
+    const memberEv = ev({ seq: 7, type: "room.member.v1", enc: "clear", content: { username: "carl", change: "removed" } });
+
+    const out = await inbox.push([memberEv]);
+
+    expect(out).toEqual([]); // keine Nachricht
+    expect(onMember).toHaveBeenCalledWith({ seq: 7, username: "carl", change: "removed" });
+    expect(inbox.memberEvents()).toEqual([{ seq: 7, username: "carl", change: "removed" }]);
+  });
+
+  it("Mismatch: ein Commit mit acks_member_seq, dessen Konto laut Gruppe weiterhin Mitglied ist, löst onMismatch aus (M2 S3 Abschnitt 3)", async () => {
+    const { e2e } = fakeE2E({ groupMembers: new Set(["@carl:srv"]) }); // C bleibt trotz "entfernt" drin: falsche Quittung
+    const onMismatch = vi.fn();
+    const inbox = createInbox(e2e, "!room:srv", { onMismatch });
+
+    const memberEv = ev({ seq: 5, type: "room.member.v1", enc: "clear", content: { username: "carl", change: "removed" } });
+    await inbox.push([memberEv]);
+
+    const commit = ev({ seq: 6, type: "mls.commit.v1", content: { commit: "Y29tbWl0", acks_member_seq: 5 } });
+    await inbox.push([commit]);
+
+    expect(onMismatch).toHaveBeenCalledWith("carl");
+  });
+
+  it("kein Mismatch, wenn das entfernte Konto nach dem Commit wirklich draußen ist", async () => {
+    const { e2e, groupMembers } = fakeE2E({ groupMembers: new Set(["@carl:srv"]) });
+    const onMismatch = vi.fn();
+    const inbox = createInbox(e2e, "!room:srv", { onMismatch });
+
+    await inbox.push([ev({ seq: 5, type: "room.member.v1", enc: "clear", content: { username: "carl", change: "removed" } })]);
+    groupMembers.delete("@carl:srv"); // der Commit hat C wirklich entfernt (wie removeMembers es täte)
+    await inbox.push([ev({ seq: 6, type: "mls.commit.v1", content: { commit: "Y29tbWl0", acks_member_seq: 5 } })]);
+
+    expect(onMismatch).not.toHaveBeenCalled();
+  });
+
+  it("kein Mismatch, wenn das zugehörige room.member.v1 (noch) nicht gesehen wurde (nicht prüfbar statt falsch-positiv)", async () => {
+    const { e2e } = fakeE2E({ groupMembers: new Set(["@carl:srv"]) });
+    const onMismatch = vi.fn();
+    const inbox = createInbox(e2e, "!room:srv", { onMismatch });
+
+    // KEIN room.member.v1 vorher gesehen — trotzdem ein Commit mit acks_member_seq auf eine unbekannte seq.
+    await inbox.push([ev({ seq: 6, type: "mls.commit.v1", content: { commit: "Y29tbWl0", acks_member_seq: 5 } })]);
+
+    expect(onMismatch).not.toHaveBeenCalled();
+  });
 });
 
 describe("sendEncrypted", () => {
@@ -214,5 +306,113 @@ describe("sendEncrypted", () => {
     });
 
     expect(sendWire).toHaveBeenCalledWith({ ciphertext: "ct", target: "ev-123" }, "t2", "chat.edit.v1", "mls");
+  });
+
+  it("Sendesperre: ein laut memberEvents entferntes, aber weiterhin in der Gruppe stehendes Konto verhindert das Senden, AUCH wenn der Server (sendWire) keine Sperre setzt (M2 S3 Abschnitt 3, Buddy-Entscheidung)", async () => {
+    // C bleibt in groupMembers, egal was healRoom (das Fake) versucht — simuliert einen Heilversuch, der
+    // aus irgendeinem Grund nicht durchkommt (z. B. kein KeyPackage mehr abholbar für den Remove selbst
+    // nötig wäre das nicht, aber der Test prüft die Sperre unabhängig vom WARUM).
+    const { e2e } = fakeE2E({ groupMembers: new Set(["@carl:srv"]) });
+    e2e.healRoom = vi.fn(async () => ({ added: [], removed: [], skipped: [] })); // heilt NICHT wirklich
+    const sendWire = vi.fn(async () => undefined);
+    const memberEvents: MemberEvent[] = [{ seq: 5, username: "carl", change: "removed" }];
+
+    await expect(
+      sendEncrypted({
+        e2e,
+        roomId: "!room:srv",
+        peerUserId: "@b:srv",
+        type: "chat.message.v1",
+        plaintext: { body: "nach dem Entfernen 0815" },
+        txn: "t3",
+        sendWire,
+        catchUp: vi.fn(),
+        memberEvents,
+      }),
+    ).rejects.toThrow(MembershipNotHealedError);
+
+    expect(sendWire).not.toHaveBeenCalled(); // kein Senden, obwohl der Fake-Server (sendWire) gar keine Sperre hätte
+  });
+
+  it("Sendesperre löst sich durch erfolgreiches Heilen: danach wird normal verschlüsselt und gesendet", async () => {
+    const { e2e, groupMembers } = fakeE2E({ groupMembers: new Set(["@carl:srv"]) });
+    // healRoom entfernt C wirklich (wie removeMembers es im echten System täte).
+    const originalHealRoom = e2e.healRoom;
+    e2e.healRoom = vi.fn(async (roomId: string, memberEvents: readonly MemberEvent[]) => {
+      groupMembers.delete("@carl:srv");
+      return originalHealRoom(roomId, memberEvents);
+    });
+    const sendWire = vi.fn(async () => undefined);
+    const memberEvents: MemberEvent[] = [{ seq: 5, username: "carl", change: "removed" }];
+
+    await sendEncrypted({
+      e2e,
+      roomId: "!room:srv",
+      peerUserId: "@b:srv",
+      type: "chat.message.v1",
+      plaintext: { body: "nach dem Heilen wieder sendbar" },
+      txn: "t4",
+      sendWire,
+      catchUp: vi.fn(),
+      memberEvents,
+    });
+
+    expect(e2e.healRoom).toHaveBeenCalledTimes(1);
+    expect(sendWire).toHaveBeenCalledTimes(1);
+  });
+
+  it("409 membership_pending vom Server: heilt und sendet GENAU EIN weiteres Mal mit derselben txn", async () => {
+    const { e2e } = fakeE2E(); // Gruppe hat KEIN entferntes Konto -> die Vor-Prüfung lässt direkt durch
+    let attempt = 0;
+    const sendWire = vi.fn(async (_c: { ciphertext: string; target?: string }, _txn: string) => {
+      attempt++;
+      if (attempt === 1) {
+        const err = new Error("membership_pending") as Error & { code: string };
+        err.code = "membership_pending";
+        throw err;
+      }
+    });
+
+    await sendEncrypted({
+      e2e,
+      roomId: "!room:srv",
+      peerUserId: "@b:srv",
+      type: "chat.message.v1",
+      plaintext: { body: "hallo" },
+      txn: "gleiche-txn-2",
+      sendWire,
+      catchUp: vi.fn(),
+      memberEvents: [],
+    });
+
+    expect(e2e.healRoom).toHaveBeenCalledTimes(1);
+    expect(sendWire).toHaveBeenCalledTimes(2);
+    expect(sendWire.mock.calls[0]![1]).toBe("gleiche-txn-2");
+    expect(sendWire.mock.calls[1]![1]).toBe("gleiche-txn-2");
+  });
+
+  it("ein ZWEITER 409 membership_pending nach dem Heilen ist endgültig (kein drittes Senden)", async () => {
+    const { e2e } = fakeE2E();
+    const sendWire = vi.fn(async () => {
+      const err = new Error("membership_pending") as Error & { code: string };
+      err.code = "membership_pending";
+      throw err;
+    });
+
+    await expect(
+      sendEncrypted({
+        e2e,
+        roomId: "!room:srv",
+        peerUserId: "@b:srv",
+        type: "chat.message.v1",
+        plaintext: { body: "hallo" },
+        txn: "t5",
+        sendWire,
+        catchUp: vi.fn(),
+        memberEvents: [],
+      }),
+    ).rejects.toThrow(MembershipPendingError);
+
+    expect(sendWire).toHaveBeenCalledTimes(2); // genau zwei Versuche, kein dritter
   });
 });

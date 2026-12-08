@@ -47,10 +47,23 @@ export interface MLSCiphertext {
 export type DecryptResult = { ok: true; plaintext: Uint8Array } | { ok: false; reason: string };
 
 /** Ein Ereignis `mls.commit.v1`, wie es über die normale Ereigniskette ankommt (Vertrag Abschnitt 2:
- * "Commits sind normale Ereignisse… laufen über dieselbe since-Fortsetzung"). Nur das hier Gebrauchte. */
+ * "Commits sind normale Ereignisse… laufen über dieselbe since-Fortsetzung"). Nur das hier Gebrauchte.
+ * `acks_member_seq` (M2 S3 Abschnitt 3, optional, nur bei einem Remove-Commit): die `seq` des
+ * `room.member.v1`-Ereignisses, das dieser Commit laut seinem Absender quittiert — vom Server nur
+ * strukturell geprüft (zeigt auf ein echtes `removed`), NICHT kryptografisch; `processCommitEvent` prüft
+ * nach dem Anwenden, ob das wirklich zutrifft (Vertrag: "Diese Lücke schließt der Client"). */
 export interface MLSCommitEvent {
   seq: number;
-  content: { commit: string };
+  content: { commit: string; acks_member_seq?: number };
+}
+
+/** Ergebnis von `processCommitEvent` (Vertrag Abschnitt 3): reicht `acks_member_seq` nur durch, OHNE
+ * selbst zu prüfen, ob die Behauptung zutrifft — group.ts kennt keine `room.member.v1`-Ereignisse (nur
+ * die Ereigniskette/mlsRoom.ts kennt sie), die eigentliche Mismatch-Prüfung macht deshalb der Aufrufer
+ * (mlsRoom.ts/createInbox): `groupMemberUserIds` NACH diesem Aufruf gegen das zu dieser `seq` gemeldete
+ * Konto prüfen. */
+export interface ProcessCommitResult {
+  acksMemberSeq?: number;
 }
 
 /** Lädt den Gruppenzustand einer Gruppe aus `secrets` (`group:<room_id>`, S1-Speicher), oder `undefined`,
@@ -345,7 +358,7 @@ export async function decryptForGroup(store: DeviceStorage, authService: Authent
  * die schon angewendet sind") — wichtig, weil `ensureGroup`/der Sende-Pfad den eigenen Commit sofort lokal
  * anwendet und ihn später noch einmal über die normale Ereigniskette zugestellt bekommt.
  */
-export async function processCommitEvent(store: DeviceStorage, authService: AuthenticationService, roomId: string, event: MLSCommitEvent): Promise<void> {
+export async function processCommitEvent(store: DeviceStorage, authService: AuthenticationService, roomId: string, event: MLSCommitEvent): Promise<ProcessCommitResult> {
   const state = await loadGroupState(store, roomId);
   if (!state) throw new E2EError("storage", `Kein Gruppenzustand für ${roomId}, kann Commit nicht anwenden (erst ensureGroup/joinFromWelcomes).`);
 
@@ -355,13 +368,14 @@ export async function processCommitEvent(store: DeviceStorage, authService: Auth
     throw new E2EError("key_mismatch", `mls.commit.v1 (seq ${event.seq}) in ${roomId} ist nicht lesbar.`);
   }
   if (decoded.privateMessage.epoch < state.groupContext.epoch) {
-    return; // eigener oder schon bekannter Commit einer vergangenen Epoche: nichts zu tun
+    return {}; // eigener oder schon bekannter Commit einer vergangenen Epoche: nichts zu tun
   }
 
   const context = await makeContext(authService);
   const result = await processMessage({ context, state, message: decoded });
   if (result.kind !== "newState") throw new E2EError("key_mismatch", `mls.commit.v1 (seq ${event.seq}) in ${roomId} war keine neue Epoche.`);
   await saveGroupState(store, roomId, result.newState);
+  return { acksMemberSeq: event.content.acks_member_seq };
 }
 
 /** Aktuelle Epoche der lokalen Gruppe, oder `undefined`, wenn es lokal keine gibt (für Diagnose/Tests). */

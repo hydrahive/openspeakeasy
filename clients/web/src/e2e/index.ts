@@ -20,7 +20,9 @@ import {
   type DecryptResult,
   type MLSCiphertext,
   type MLSCommitEvent,
+  type ProcessCommitResult,
 } from "./group";
+import { healRoom as doHealRoom, type HealResult, type MemberEvent } from "./heal";
 import {
   addMembers as membersAddMembers,
   foundGroup as membersFoundGroup,
@@ -30,7 +32,8 @@ import {
 import { DeviceStorage } from "./storage";
 
 export type { DeviceId, DeviceInfo, VerifiedDeviceList };
-export type { DecryptResult, MLSCiphertext, MLSCommitEvent };
+export type { DecryptResult, MLSCiphertext, MLSCommitEvent, ProcessCommitResult };
+export type { HealResult, MemberEvent };
 export { E2EError };
 
 /** Wie viele normale KeyPackages `init` zu Beginn erzeugt und ab wann `replenishKeyPackages` nachlädt
@@ -71,8 +74,10 @@ export interface E2E {
    * Entschlüsselungsfehler `{ok:false, reason}` statt eine Exception zu werfen (Vertrag Abschnitt 5). */
   decrypt(roomId: string, event: MLSCiphertext): Promise<DecryptResult>;
   /** Wendet ein Ereignis `mls.commit.v1` auf den lokalen Gruppenzustand an (Vertrag Abschnitt 2, normale
-   * `seq`-Reihenfolge der Ereigniskette). Ein schon angewendeter eigener Commit wird übersprungen. */
-  processCommit(roomId: string, event: MLSCommitEvent): Promise<void>;
+   * `seq`-Reihenfolge der Ereigniskette). Ein schon angewendeter eigener Commit wird übersprungen.
+   * Liefert `acksMemberSeq`, wenn der Commit eine Entfernung quittiert (M2 S3 Abschnitt 3) — der Aufrufer
+   * (mlsRoom.ts) prüft danach selbst, ob das gemeldete Konto wirklich draußen ist (Mismatch-Prüfung). */
+  processCommit(roomId: string, event: MLSCommitEvent): Promise<ProcessCommitResult>;
   /** Aktuelle Epoche der lokalen Gruppe, oder `undefined`, wenn es lokal keine gibt (Diagnose/Tests). */
   currentGroupEpoch(roomId: string): Promise<bigint | undefined>;
   /** Sendet eine verschlüsselte Nachricht über `sendFn`; bei `409 epoch_conflict` ruft sie zuerst `catchUp`
@@ -99,6 +104,11 @@ export interface E2E {
    * (Vertrag Abschnitt 3: "die seq des aufgelösten room.member.v1-Ereignisses"). Bei `409 epoch_conflict`
    * holt `catchUp` nach, höchstens ein weiterer Versuch. */
   removeMembers(roomId: string, userIds: string[], acksMemberSeq: number, catchUp: () => Promise<void>): Promise<{ removed: string[] }>;
+  /** Vergleicht die gesehenen `room.member.v1`-Ereignisse (`memberEvents`) mit der lokalen MLS-Gruppe und
+   * zieht fehlende Adds/Removes nach (Vertrag Abschnitt 2: "erzeugt selbst den fehlenden Commit"). Für
+   * Mitglieder ohne Gerät (Abschnitt 4) genauso gebraucht wie für das Heilen eines ausgefallenen eigenen
+   * Commits — der Aufrufer entscheidet, WANN er `healRoom` ruft (hier nur das WAS). */
+  healRoom(roomId: string, memberEvents: readonly MemberEvent[], catchUp: () => Promise<void>): Promise<HealResult>;
 }
 
 /** Unverschlüsselte Metadaten je Konto: die höchste gesehene `version` und der gemerkte `account_key`
@@ -325,7 +335,7 @@ class E2EImpl implements E2E {
     return decryptForGroup(this.store(), this.authService(), roomId, event);
   }
 
-  async processCommit(roomId: string, event: MLSCommitEvent): Promise<void> {
+  async processCommit(roomId: string, event: MLSCommitEvent): Promise<ProcessCommitResult> {
     return groupProcessCommitEvent(this.store(), this.authService(), roomId, event);
   }
 
@@ -388,6 +398,10 @@ class E2EImpl implements E2E {
 
   async removeMembers(roomId: string, userIds: string[], acksMemberSeq: number, catchUp: () => Promise<void>): Promise<{ removed: string[] }> {
     return membersRemoveMembers(this.store(), this.api, this.authService(), roomId, userIds, acksMemberSeq, catchUp);
+  }
+
+  async healRoom(roomId: string, memberEvents: readonly MemberEvent[], catchUp: () => Promise<void>): Promise<HealResult> {
+    return doHealRoom(this, roomId, memberEvents, catchUp);
   }
 }
 
