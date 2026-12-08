@@ -43,3 +43,22 @@ describe("KeyPackage mit festem Gerätesignaturschlüssel", () => {
     expect(a.publicPackage.initKey).not.toEqual(b.publicPackage.initKey);
   });
 });
+
+describe("withKeygenRetry (WebKit: X25519-Erzeugung scheitert gelegentlich)", () => {
+  it("wiederholt eine fehlgeschlagene Schlüsselerzeugung und gibt nach drei Versuchen auf", async () => {
+    const { withKeygenRetry, suite } = await import("./device");
+    const real = await suite();
+    let calls = 0;
+    const flaky = {
+      ...real,
+      hpke: { ...real.hpke, generateKeyPair: async () => { calls++; if (calls < 3) throw new Error("OperationError"); return real.hpke.generateKeyPair(); } },
+    };
+    await expect(withKeygenRetry(flaky).hpke.generateKeyPair()).resolves.toBeTruthy();
+    expect(calls).toBe(3);
+
+    calls = 0;
+    const broken = { ...real, hpke: { ...real.hpke, generateKeyPair: async () => { calls++; throw new Error("kaputt"); } } };
+    await expect(withKeygenRetry(broken).hpke.generateKeyPair()).rejects.toThrow("kaputt");
+    expect(calls).toBe(3);
+  });
+});

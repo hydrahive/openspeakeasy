@@ -24,8 +24,38 @@ export const SUITE_ID = 0x0001;
 let impl: CiphersuiteImpl | null = null;
 /** Lädt die Ciphersuite-Implementierung einmalig (wird von mehreren Funktionen gebraucht). */
 export async function suite(): Promise<CiphersuiteImpl> {
-  if (!impl) impl = await getCiphersuiteImpl(SUITE_NAME);
+  if (!impl) impl = withKeygenRetry(await getCiphersuiteImpl(SUITE_NAME));
   return impl;
+}
+
+/** Wie oft eine zufällige Schlüsselerzeugung höchstens versucht wird. */
+const KEYGEN_ATTEMPTS = 3;
+
+/**
+ * WebKit (Safari, auch auf dem iPhone) lässt `crypto.subtle.generateKey({name: "X25519"})` gelegentlich mit
+ * „OperationError: The operation failed for an operation-specific reason“ scheitern: im Container mit WebKit
+ * 26.6 gemessen 16 von 6000 Aufrufen, ein zweiter Versuch gelang immer. Bei 26 Schlüsselpaketen je
+ * Geräteregistrierung traf das rund jede vierte Anmeldung (Gerät fehlt, keine verschlüsselten DMs).
+ * Die Erzeugung ist zufällig und ohne Seiteneffekt; ein neuer Versuch ist deshalb unbedenklich. Gilt nur für die
+ * Erzeugung frischer Schlüssel, nicht für Ableitung, Import oder Ver-/Entschlüsselung.
+ */
+export function withKeygenRetry(cs: CiphersuiteImpl): CiphersuiteImpl {
+  const retry = async <T>(fn: () => Promise<T>): Promise<T> => {
+    for (let i = 1; ; i++) {
+      try {
+        return await fn();
+      } catch (e) {
+        if (i >= KEYGEN_ATTEMPTS) throw e;
+      }
+    }
+  };
+  const hpke = cs.hpke;
+  const signature = cs.signature;
+  return {
+    ...cs,
+    hpke: { ...hpke, generateKeyPair: () => retry(() => hpke.generateKeyPair()) },
+    signature: { ...signature, keygen: () => retry(() => signature.keygen()) },
+  };
 }
 
 /** 16 zufällige Bytes als `device_id` (Vertrag: 16 Byte, base64url ohne Auffüllung = 22 Zeichen). */
