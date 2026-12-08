@@ -20,6 +20,16 @@ function toE2EError(status: number, body: ApiErrorBody | null): E2EError {
   return new E2EError("server", message);
 }
 
+/** `409 epoch_conflict` (Vertrag M2 S2 Abschnitt 2/3): trägt die jetzt gültige `current_epoch`, damit der
+ * Aufrufer (group.ts) fehlende Commits nachholen und neu versuchen kann, statt wie jeder andere Fehler
+ * einfach als `E2EError("server", …)` zu scheitern. */
+export class EpochConflictError extends Error {
+  constructor(public currentEpoch: number) {
+    super(`epoch_conflict: aktuelle Epoche ist ${currentEpoch}`);
+    this.name = "EpochConflictError";
+  }
+}
+
 async function call<T>(fetchFn: typeof fetch, method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -38,7 +48,13 @@ async function call<T>(fetchFn: typeof fetch, method: string, path: string, body
   } catch {
     /* keine JSON-Antwort, z. B. bei 204 */
   }
-  if (!res.ok) throw toE2EError(res.status, data as ApiErrorBody | null);
+  if (!res.ok) {
+    // 409 epoch_conflict (Vertrag M2 S2 Abschnitt 2/3): current_epoch steht neben error auf oberster Ebene.
+    if (res.status === 409 && data && typeof (data as Record<string, unknown>).current_epoch === "number") {
+      throw new EpochConflictError((data as { current_epoch: number }).current_epoch);
+    }
+    throw toE2EError(res.status, data as ApiErrorBody | null);
+  }
   return data as T;
 }
 
@@ -91,12 +107,48 @@ export interface PutDeviceListResponse {
   version: number;
 }
 
+// ---- 6. Commit (+ Welcomes) an eine Gruppe senden (M2 S2 Abschnitt 2) ----
+export interface SendMLSCommitRequest {
+  epoch: number;
+  commit: string;
+  welcomes: { device_id: string; welcome: string }[];
+}
+export interface SendMLSCommitResponse {
+  epoch: number;
+}
+
+// ---- 7. Welcomes abholen, mit und ohne Raumbezug (M2 S2 Abschnitt 2) ----
+export interface RoomWelcome {
+  epoch: number;
+  welcome: string;
+}
+export interface GlobalWelcome extends RoomWelcome {
+  room_id: string;
+}
+
+// ---- 8. Ereignis senden (chat.message.v1 u. a., enc="mls" möglich; vorhandener Endpunkt aus M1, hier nur
+// der Ausschnitt, den die Krypto-Schicht für Senden/409-Nachholen braucht) ----
+export interface SendEventRequest {
+  type: string;
+  content: unknown;
+  txn_id: string;
+  enc?: "clear" | "mls";
+}
+export interface SendEventResponse {
+  event: { event_id: string; room_id: string; seq: number; type: string; content: unknown; enc: string };
+  duplicate: boolean;
+}
+
 export interface E2EApi {
   registerDevice(req: RegisterDeviceRequest): Promise<RegisterDeviceResponse>;
   uploadKeyPackages(deviceId: string, req: UploadKeyPackagesRequest): Promise<UploadKeyPackagesResponse>;
   claimKeyPackages(userId: string): Promise<ClaimKeyPackagesResponse>;
   getDeviceList(userId: string): Promise<GetDeviceListResponse>;
   putDeviceList(req: PutDeviceListRequest): Promise<PutDeviceListResponse>;
+  sendMLSCommit(roomId: string, req: SendMLSCommitRequest): Promise<SendMLSCommitResponse>;
+  getRoomWelcomes(roomId: string): Promise<RoomWelcome[]>;
+  getAllWelcomes(): Promise<GlobalWelcome[]>;
+  sendEvent(roomId: string, req: SendEventRequest): Promise<SendEventResponse>;
 }
 
 /** Baut die API-Funktionen für die 5 Endpunkte, gegen eine beliebige `fetch`-Funktion (Vertrag: Client-Schnittstelle
@@ -108,5 +160,9 @@ export function createE2EApi(fetchFn: typeof fetch): E2EApi {
     claimKeyPackages: (userId) => call(fetchFn, "POST", `/api/v1/e2e/users/${encodeURIComponent(userId)}/key-packages/claim`, {}),
     getDeviceList: (userId) => call(fetchFn, "GET", `/api/v1/e2e/users/${encodeURIComponent(userId)}/devices`),
     putDeviceList: (req) => call(fetchFn, "PUT", "/api/v1/e2e/users/me/devices", req),
+    sendMLSCommit: (roomId, req) => call(fetchFn, "POST", `/api/v1/rooms/${encodeURIComponent(roomId)}/mls/commits`, req),
+    getRoomWelcomes: (roomId) => call<{ welcomes: RoomWelcome[] }>(fetchFn, "GET", `/api/v1/rooms/${encodeURIComponent(roomId)}/mls/welcomes`).then((r) => r.welcomes),
+    getAllWelcomes: () => call<{ welcomes: GlobalWelcome[] }>(fetchFn, "GET", "/api/v1/e2e/welcomes").then((r) => r.welcomes),
+    sendEvent: (roomId, req) => call(fetchFn, "POST", `/api/v1/rooms/${encodeURIComponent(roomId)}/events`, req),
   };
 }

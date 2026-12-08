@@ -240,3 +240,23 @@ CREATE INDEX mls_welcomes_free_idx ON mls_welcomes (device_id, id) WHERE claimed
 Commits selbst bekommen **keine** eigene Tabelle: Sie liegen als `events`-Zeilen mit `type = "mls.commit.v1"`
 (gleiche Tabelle wie Nachrichten, siehe Abschnitt 2) — eine Gruppe braucht nur `current_epoch` für die
 Sperrprüfung, der Verlauf der Commits selbst steht schon vollständig und geordnet in `events`.
+
+## Stand der Umsetzung (nicht Teil des Vertrags selbst, Fortschrittsnotiz)
+
+- **Backend Teil A/B:** gemergt.
+- **Frontend Teil 1 (nur Krypto-Schicht, `clients/web/src/e2e/`, keine Oberfläche):** umgesetzt und per
+  Vitest belegt (zwei Clients A/B gegen einen Fake-Server, der die Epochen-Ordnung des echten Servers
+  nachbildet): `ensureGroup` (Anlage, gleichzeitiges Anlegen mit `409 epoch_conflict`-Auflösung über ein
+  Welcome), `joinFromWelcomes`, `encrypt`/`decrypt` (Entschlüsselungsfehler als `{ok:false,reason}`, keine
+  Exception), `processCommit` (Anwenden von `mls.commit.v1`-Ereignissen in `seq`-Reihenfolge, eigene schon
+  angewendete Commits werden übersprungen) und `sendWithEpochRetry` (Nachholen fehlender Commits bei
+  `409 epoch_conflict`, erneutes Senden mit derselben `txn_id`, vom Aufrufer gestellt). Gruppenzustand liegt
+  verschlüsselt in IndexedDB (`secrets`, Name `group:<room_id>`, S1-Speicher), per Vitest-Rohdump wie beim
+  S1-Test für private Schlüssel geprüft. **Frontend Teil 2 (Oberfläche: React-Komponenten, Composer,
+  Playwright) steht noch aus.**
+- **Nötige Änderung an S1** (dieser Auftrag erlaubte das ausdrücklich): Der lokale Name eines privaten
+  KeyPackages in IndexedDB (`kp:<name>`) war in S1 ein Zufallswert; S2 muss beim Beitreten über ein Welcome
+  genau das private KeyPackage wiederfinden, dessen öffentlicher `KeyPackageRef` im Welcome als `newMember`
+  steht (RFC 9420 §16.8). Der Name ist jetzt der echte `KeyPackageRef` (base64url) statt eines Zufallswerts;
+  zusätzlich liegt die öffentliche Hälfte unter `kp-pub:<ref>` (ts-mls verlangt beide Hälften getrennt als
+  Argumente von `joinGroup`). Kein neuer Speicherort, keine Änderung am S1-Format der einzelnen Einträge.
