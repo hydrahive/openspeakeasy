@@ -50,7 +50,8 @@ function makeFakeServer() {
       }
       if (acc.devices.has(body.device_id)) return json(409, { error: { code: "device_exists", message: "schon da" } });
       acc.devices.set(body.device_id, { device_id: body.device_id, device_key: body.device_key, display_name: body.display_name, key_packages: [] });
-      return json(201, { device_id: body.device_id, created_at: new Date().toISOString() });
+      // M2 S6 Endpunkt 2a: die Antwort trägt jetzt zusätzlich account_key_set.
+      return json(201, { device_id: body.device_id, created_at: new Date().toISOString(), account_key_set: !!acc.account_key });
     }
 
     // Neu-Bindung (Nachtrag zu M2 S1): Der Fake prüft die Ed25519-Signatur wirklich (wie internal/e2e/bind.go),
@@ -240,21 +241,23 @@ describe("createE2E: Zusammenspiel Gerät, Geräteliste, KeyPackages (gegen eine
     await expect(a.claimKeyPackages(userB)).rejects.toMatchObject({ code: "unknown_device" });
   });
 
-  it("wipe löscht den lokalen Speicher: eine neue E2E-Instanz für dasselbe Konto kennt die alte deviceId nicht mehr", async () => {
-    // Vertragsfrage (siehe Bericht): Scheibe 1 spezifiziert kein zweites Gerät für ein BESTEHENDES Konto
-    // (nur das erste Gerät hat den privaten Kontoschlüssel, Abschnitt "Kontoschlüssel"). Darum prüft dieser
-    // Test nur das, was der Vertrag für `wipe` festlegt — der lokale Speicher ist weg —, nicht ein erneutes
-    // `init` gegen denselben (schon belegten) Account auf dem Server.
+  it("wipe löscht den lokalen Speicher: eine neue E2E-Instanz für dasselbe Konto registriert ein WEITERES Gerät (M2 S6), nicht mehr abgelehnt", async () => {
+    // M2 S6 (Kern) hat die frühere "Vertragsfrage" beantwortet: Ein Konto mit schon vorhandenem
+    // Kontoschlüssel registriert ein weiteres Gerät OHNE eigenen account_key (Vertrag Abschnitt 1/2a),
+    // statt wie in S1 mit 409 account_key_mismatch abgelehnt zu werden. Nach `wipe` (lokaler Speicher weg,
+    // Server-Zustand bleibt) verhält sich eine neue Instanz deshalb wie ein frisches zweites Gerät: `init`
+    // gelingt, aber `paired` ist `false` (noch kein lokaler Kontoschlüssel, bis eine Kopplung ihn liefert).
     const userId = ids("carla");
     const e2e = createE2E({ fetch: server.fetchAs(userId) });
     const first = await e2e.init({ userId, displayName: "Carla" });
     expect(first.isNewDevice).toBe(true);
+    expect(first.paired).toBe(true); // erstes Gerät erzeugt den Kontoschlüssel selbst
     await e2e.wipe();
 
     const e2e2 = createE2E({ fetch: server.fetchAs(userId) });
-    // init() auf einem frischen lokalen Speicher erzeugt wieder einen neuen Geräteschlüssel; gegen den
-    // bestehenden Server-Zustand schlägt die Registrierung erwartungsgemäß fehl (kein Server-seitiges
-    // Rücksetzen durch wipe — das ist Absicht, siehe Vertragsfrage im Bericht).
-    await expect(e2e2.init({ userId, displayName: "Carla" })).rejects.toBeInstanceOf(Error);
+    const second = await e2e2.init({ userId, displayName: "Carla" });
+    expect(second.isNewDevice).toBe(true);
+    expect(second.deviceId).not.toBe(first.deviceId); // ein eigenes, neues Gerät
+    expect(second.paired).toBe(false); // noch nicht gekoppelt
   });
 });
