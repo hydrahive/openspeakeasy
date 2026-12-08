@@ -214,8 +214,11 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(page.getByRole("alert")).toHaveText("Benutzername oder Passwort falsch.");
     for (let i = 0; i < 9; i++) {
+      // Erst lauschen, dann klicken: Sonst kann die Antwort (v. a. in WebKit) schon da sein, bevor
+      // waitForResponse wartet, und der Test hängt bis zum Zeitlimit.
+      const resp = page.waitForResponse((r) => r.url().endsWith("/api/v1/login"));
       await page.getByRole("button", { name: "Anmelden" }).click();
-      await page.waitForResponse((r) => r.url().endsWith("/api/v1/login"));
+      await resp;
     }
     await expect(page.getByRole("alert")).toContainText("zu viele Fehlversuche");
   });
