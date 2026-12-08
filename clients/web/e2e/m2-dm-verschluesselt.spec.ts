@@ -81,6 +81,9 @@ test.describe.serial("M2 Scheibe 2: verschlüsselte Direktnachrichten im echten 
     const plainMarker = "klartext-marker-8822";
     await write(c, plainMarker);
     await expect(c.locator("article.msg", { hasText: plainMarker })).toBeVisible();
+    // „sichtbar“ gilt schon für die eigene, noch laufende Sendung (article.msg mine sending) — erst warten,
+    // bis der Server sie bestätigt hat, sonst liest der Dump unter Last manchmal vor dem Speichern.
+    await expect(c.locator("article.msg.sending", { hasText: plainMarker })).toHaveCount(0);
     const dumpWithPlain = pgDump();
     expect(dumpWithPlain).toContain(plainMarker);
   });
@@ -96,13 +99,18 @@ test.describe.serial("M2 Scheibe 2: verschlüsselte Direktnachrichten im echten 
     // signiert die Hülle vorher schon, das Verändern NACH der Hülle simuliert einen Angreifer zwischen
     // Server und Browser). Nur die erste, damit die zweite, unveränderte Nachricht als Gegenprobe dient.
     let tamperedCount = 0;
+    // Erst die ZWEITE verschlüsselte Nachricht wird verändert: Bei der ersten tritt B der Gruppe gerade erst
+    // bei (Welcome); RoomView lädt den Raum danach über HTTP neu — die unveränderte Fassung würde den
+    // Platzhalter wieder ersetzen, und der Test prüfte dann den Beitritt statt der Manipulation.
+    let encSeen = 0;
     await ctxB.routeWebSocket(/\/api\/v1\/ws$/, (ws) => {
       const server = ws.connectToServer();
       server.onMessage((raw) => {
         const text = typeof raw === "string" ? raw : raw.toString("utf8");
         try {
           const msg = JSON.parse(text) as { type?: string; event?: { type?: string; enc?: string; content?: { ciphertext?: string } } };
-          if (tamperedCount === 0 && msg.type === "event" && msg.event?.type === "chat.message.v1" && msg.event.enc === "mls" && typeof msg.event.content?.ciphertext === "string") {
+          if (msg.type === "event" && msg.event?.type === "chat.message.v1" && msg.event.enc === "mls") encSeen++;
+          if (tamperedCount === 0 && encSeen === 2 && msg.type === "event" && msg.event?.type === "chat.message.v1" && msg.event.enc === "mls" && typeof msg.event.content?.ciphertext === "string") {
             const ct = msg.event.content.ciphertext;
             // Ein Byte in der Mitte des base64url-Textes kippen (anderes Zeichen aus demselben Alphabet).
             const i = Math.floor(ct.length / 2);
@@ -133,8 +141,11 @@ test.describe.serial("M2 Scheibe 2: verschlüsselte Direktnachrichten im echten 
     // dem write() unten; b tritt per mls.welcome/joinFromWelcomes bei, sobald A den Commit meldet.
     await openDM(b, "owdm2");
 
-    await write(a, "manipulierte Nachricht 123");
+    await write(a, "vorab unverändert");
     await expect(lockClosed(b)).toBeVisible();
+    await expect(b.locator("article.msg", { hasText: "vorab unverändert" })).toBeVisible({ timeout: 5000 });
+
+    await write(a, "manipulierte Nachricht 123");
     // B zeigt den Platzhalter, keine Lücke (das Ereignis bleibt an seiner seq), keinen Absturz der Seite.
     await expect(b.getByText("Konnte nicht entschlüsselt werden.")).toBeVisible({ timeout: 5000 });
     expect(tamperedCount).toBeGreaterThan(0);

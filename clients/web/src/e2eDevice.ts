@@ -24,6 +24,41 @@ declare global {
 type E2EModule = typeof import("./e2e");
 
 let loadingModule: Promise<E2EModule> | null = null;
+
+// Wer wissen muss, dass dieses Gerät gerade einer MLS-Gruppe beigetreten ist (RoomView: ein schon offener
+// Raum, dessen Welcome erst NACH dem Öffnen ankam, zeigte sonst dauerhaft "kein Gerät" und
+// "Konnte nicht entschlüsselt werden", bis die Seite neu geladen wurde — Fund im Abnahmetest M2 S3).
+const joinedListeners = new Set<() => void>();
+/** Meldet sich für "Gerät ist mindestens einer Gruppe neu beigetreten" an; Rückgabe meldet wieder ab. */
+export function onGroupsJoined(f: () => void): () => void {
+  joinedListeners.add(f);
+  return () => {
+    joinedListeners.delete(f);
+  };
+}
+function notifyJoined(n: number): void {
+  if (n > 0) for (const f of joinedListeners) f();
+}
+
+// Alle Welcome-Abholungen laufen NACHEINANDER (eine Kette je Tab): zwei parallele `joinFromWelcomes`
+// würden dasselbe Welcome doppelt anwenden wollen. Jeder Aufruf holt nach dem vorigen neu ab, ein
+// Weckruf während einer laufenden Abholung geht so nicht verloren.
+let joinChain: Promise<unknown> = Promise.resolve();
+/** Holt alle offenen Welcomes dieses Geräts ab (serialisiert). `notify`: neue Gruppen an RoomView melden. */
+export function joinWelcomes(e2e: E2E, why: string, notify = true): Promise<number> {
+  const run = joinChain.then(() => e2e.joinFromWelcomes());
+  joinChain = run.catch(() => 0);
+  return run.then(
+    (n) => {
+      if (notify) notifyJoined(n);
+      return n;
+    },
+    (e: unknown) => {
+      console.warn(`joinFromWelcomes (${why}) fehlgeschlagen:`, e);
+      return 0;
+    },
+  );
+}
 /** Lädt `./e2e` einmalig nach (weitere Aufrufe bekommen dasselbe Versprechen zurück, kein Doppel-Laden). */
 function loadE2EModule(): Promise<E2EModule> {
   if (!loadingModule) loadingModule = import("./e2e");
@@ -51,9 +86,7 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null
   // key_packages_low-Ereignis in der Zwischenzeit ignoriert (Auftrag Punkt 3: "einmal gleichzeitig, nicht
   // parallel stapeln").
   const replenishing = useRef(false);
-  // Entsprechend für joinFromWelcomes: mehrere mls.welcome-Weckrufe kurz nacheinander (z. B. beide Geräte
-  // einer gleichzeitig angelegten Gruppe) sollen nicht parallel denselben Gruppenzustand anlegen wollen.
-  const joining = useRef(false);
+  // joinFromWelcomes läuft über `joinWelcomes` (Kette auf Modulebene, nie parallel).
   const [ready, setReady] = useState<E2E | null>(null);
 
   useEffect(() => {
@@ -77,7 +110,7 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null
         // M2 S2 Abschnitt 2: "init ruft nur diesen Endpunkt auf" — alle über ALLE Räume noch nicht
         // abgeholten Welcomes gleich nach init beitreten (z. B. eine Gruppe, die entstand, während dieses
         // Gerät offline war).
-        await e2e.joinFromWelcomes().catch((e: unknown) => console.warn("joinFromWelcomes (nach init) fehlgeschlagen:", e));
+        await joinWelcomes(e2e, "nach init");
         if (cancelled) return;
         setReady(e2e);
       } catch (e) {
@@ -114,16 +147,7 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null
           });
         return;
       }
-      if (msg.type === "mls.welcome") {
-        if (joining.current) return; // schon ein Beitritt im Gang; dieser Weckruf holt dasselbe Welcome gleich mit
-        joining.current = true;
-        void s.e2e
-          .joinFromWelcomes()
-          .catch((e: unknown) => console.warn("joinFromWelcomes (mls.welcome) fehlgeschlagen:", e))
-          .finally(() => {
-            joining.current = false;
-          });
-      }
+      if (msg.type === "mls.welcome") void joinWelcomes(s.e2e, "mls.welcome");
     });
   }, [rt, user]);
 

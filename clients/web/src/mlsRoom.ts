@@ -21,7 +21,7 @@ import type { DecryptResult, E2E, MLSCiphertext } from "./e2e";
 // ins Startbundle zu ziehen, weil es dann sowohl statisch (hier) als auch dynamisch (e2eDevice.ts)
 // gebraucht würde. Weder `./e2e/api` noch `./e2e/heal` importieren ts-mls (siehe dort).
 import { EpochConflictError, MembershipPendingError } from "./e2e/api";
-import { removedAccountsStillInGroup, userIdFromUsername, usernameForRemovalSeq, type MemberEvent } from "./e2e/heal";
+import { addedAccountsMissingFromGroup, removedAccountsStillInGroup, userIdFromUsername, usernameForRemovalSeq, type MemberEvent } from "./e2e/heal";
 
 /** `room.member.v1` (M2 S3 Vertrag Abschnitt 2) hat in timeline.ts keine eigene Konstante — anders als
  * `mls.commit.v1` steht es nicht in den von timeline.ts verarbeiteten Nachrichtentypen, sondern wird hier
@@ -269,7 +269,14 @@ export async function sendEncrypted(args: SendEncryptedArgs): Promise<void> {
   if (args.peerUserId) await args.e2e.ensureGroup(args.roomId, args.peerUserId);
   const memberEvents = args.memberEvents ?? [];
 
-  const stillRemoved = removedAccountsStillInGroup(args.roomId, memberEvents, await args.e2e.groupMemberUserIds(args.roomId));
+  const groupNow = await args.e2e.groupMemberUserIds(args.roomId);
+  const stillRemoved = removedAccountsStillInGroup(args.roomId, memberEvents, groupNow);
+  if (stillRemoved.length === 0 && addedAccountsMissingFromGroup(args.roomId, memberEvents, groupNow).length > 0) {
+    // Neu hinzugefügte Konten erst in die Gruppe holen, sonst bekommen sie diese Nachricht nie zu lesen.
+    // Anders als beim Entfernen keine Sperre: Konten ohne Gerät bleiben draußen (Vertrag Abschnitt 4),
+    // und scheitert das Nachziehen, wird trotzdem gesendet (Lesbarkeit, keine Sicherheitsfrage).
+    await args.e2e.healRoom(args.roomId, memberEvents, args.catchUp).catch((e: unknown) => console.warn("healRoom vor dem Senden fehlgeschlagen:", e));
+  }
   if (stillRemoved.length > 0) {
     await args.e2e.healRoom(args.roomId, memberEvents, args.catchUp);
     const afterHeal = removedAccountsStillInGroup(args.roomId, memberEvents, await args.e2e.groupMemberUserIds(args.roomId));

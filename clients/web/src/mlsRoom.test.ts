@@ -361,6 +361,38 @@ describe("sendEncrypted", () => {
     expect(sendWire).toHaveBeenCalledTimes(1);
   });
 
+  it("Neu hinzugefügte Konten, die in der Gruppe noch fehlen, werden VOR dem Verschlüsseln aufgenommen (sonst könnten sie die Nachricht nie lesen)", async () => {
+    const { e2e, groupMembers } = fakeE2E({ groupMembers: new Set(["@anna:srv"]) });
+    const order: string[] = [];
+    e2e.healRoom = vi.fn(async () => {
+      order.push("heal");
+      groupMembers.add("@bob:srv");
+      return { added: [], removed: [], skipped: [] };
+    });
+    const sendWire = vi.fn(async () => {
+      order.push("send");
+    });
+    const memberEvents: MemberEvent[] = [{ seq: 2, username: "bob", change: "added" }];
+
+    await sendEncrypted({ e2e, roomId: "!room:srv", type: "chat.message.v1", plaintext: { body: "geheimer Text 4711" }, txn: "t5", sendWire, catchUp: vi.fn(), memberEvents });
+
+    expect(order).toEqual(["heal", "send"]);
+  });
+
+  it("Scheitert das Aufnehmen neuer Konten, wird trotzdem gesendet (keine Sperre wie beim Entfernen)", async () => {
+    const { e2e } = fakeE2E({ groupMembers: new Set(["@anna:srv"]) });
+    e2e.healRoom = vi.fn(async () => {
+      throw new Error("kein KeyPackage");
+    });
+    const sendWire = vi.fn(async () => undefined);
+    const memberEvents: MemberEvent[] = [{ seq: 2, username: "bob", change: "added" }];
+
+    await sendEncrypted({ e2e, roomId: "!room:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t6", sendWire, catchUp: vi.fn(), memberEvents });
+
+    expect(e2e.healRoom).toHaveBeenCalledTimes(1);
+    expect(sendWire).toHaveBeenCalledTimes(1);
+  });
+
   it("409 membership_pending vom Server: heilt und sendet GENAU EIN weiteres Mal mit derselben txn", async () => {
     const { e2e } = fakeE2E(); // Gruppe hat KEIN entferntes Konto -> die Vor-Prüfung lässt direkt durch
     let attempt = 0;

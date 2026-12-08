@@ -82,6 +82,16 @@ export function removedAccountsStillInGroup(roomId: string, memberEvents: readon
   return currentMembers.filter((u) => removedIds.has(u) && !shouldBeInIds.has(u));
 }
 
+/** Konten, die laut den gesehenen `room.member.v1` Mitglied sein sollen, in der lokalen MLS-Gruppe aber
+ * fehlen (Add-Commit noch nicht da). Wer hier vor dem Senden nicht heilt, verschlüsselt für eine Gruppe
+ * ohne diese Konten — sie könnten die Nachricht nie lesen (Fund im Abnahmetest M2 S3: A schrieb direkt
+ * nach dem Hinzufügen, B/C sahen „Konnte nicht entschlüsselt werden“). */
+export function addedAccountsMissingFromGroup(roomId: string, memberEvents: readonly MemberEvent[], currentMembers: readonly string[]): string[] {
+  const { shouldBeIn } = desiredState(memberEvents);
+  const current = new Set(currentMembers);
+  return [...shouldBeIn].map((u) => userIdFromUsername(roomId, u)).filter((u) => !current.has(u));
+}
+
 /** Findet den `username`, auf den ein `room.member.v1` mit genau dieser `seq` und `change: "removed"`
  * zeigt (Vertrag Abschnitt 3: "nimmt den Wert nur an, wenn an dieser seq … wirklich ein room.member.v1 mit
  * change removed steht" — serverseitig geprüft; hier dieselbe Suche auf der Client-Seite, Grundlage der

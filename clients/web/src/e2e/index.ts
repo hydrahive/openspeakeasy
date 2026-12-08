@@ -400,8 +400,20 @@ class E2EImpl implements E2E {
     return membersRemoveMembers(this.store(), this.api, this.authService(), roomId, userIds, acksMemberSeq, catchUp);
   }
 
+  // Heilen je Raum NACHEINANDER: mehrere gleichzeitige healRoom-Aufrufe desselben Geräts (je ein
+  // room.member.v1, „Mitglieder verwalten“, Senden) würden gegeneinander committen — lauter 409 und
+  // im Abnahmetest sogar „HPKE seal failed“. Der zweite Aufruf rechnet danach neu und hat meist nichts mehr zu tun.
+  private healChains = new Map<string, Promise<unknown>>();
+
   async healRoom(roomId: string, memberEvents: readonly MemberEvent[], catchUp: () => Promise<void>): Promise<HealResult> {
-    return doHealRoom(this, roomId, memberEvents, catchUp);
+    const prev = this.healChains.get(roomId) ?? Promise.resolve();
+    const run = prev.then(() => doHealRoom(this, roomId, memberEvents, catchUp));
+    const tail = run.catch(() => undefined);
+    this.healChains.set(roomId, tail);
+    void tail.then(() => {
+      if (this.healChains.get(roomId) === tail) this.healChains.delete(roomId);
+    });
+    return run;
   }
 }
 

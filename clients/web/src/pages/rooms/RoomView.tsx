@@ -16,6 +16,7 @@ import { createInbox, sendEncrypted, MembershipNotHealedError, type Inbox } from
 // nachgeladen, aber jeder Import aus `./e2e` hier würde ts-mls trotzdem ins Startbundle ziehen.
 import { userIdFromUsername, type MemberEvent } from "../../e2e/heal";
 import { navigate } from "../../route";
+import { joinWelcomes, onGroupsJoined } from "../../e2eDevice";
 import { CallButton, Dot, EmptyState, newTxn, type StartCall, useSenderNames } from "./shared";
 import { Composer } from "./Composer";
 import { MessageView, OutgoingView, type Outgoing } from "./MessageView";
@@ -93,6 +94,11 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   // `room` ändert sich erst nach dem Laden; addMany/add brauchen den aktuellen Wert auch aus Closures,
   // die vor diesem Render entstanden sind (Realtime-Handler), darum ein Ref statt direkt `room?.mls_enabled`.
   const mlsEnabledRef = useRef(false);
+  // Tritt dieses Gerät einer Gruppe bei, während ein verschlüsselter Raum schon offen ist (Welcome kam
+  // nach dem Öffnen), wird der Raum neu geladen: neue Inbox, erste Seite erneut entschlüsseln,
+  // "kein Gerät" neu prüfen. Ohne das blieb die Ansicht bis zum Neuladen der Seite unlesbar.
+  const [joinTick, setJoinTick] = useState(0);
+  useEffect(() => onGroupsJoined(() => mlsEnabledRef.current && setJoinTick((t) => t + 1)), []);
 
   /** M2 S3 Abschnitt 4: Prüft, ob das eigene Konto laut der lokalen MLS-Gruppe mit mindestens einem
    * Gerät Mitglied ist — fehlt es (Konto gerade erst hinzugefügt, eigenes Gerät noch nicht per `Add`-Commit
@@ -198,6 +204,10 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
         // über [e2e, roomId, room], der mit setRoom oben synchron im selben Tick nachzieht.
         mlsEnabledRef.current = r.mls_enabled;
         if (e2e && r.mls_enabled) {
+          // Welcome dieses Raums ggf. noch nicht abgeholt (Weckruf verpasst oder noch unterwegs): vor der
+          // ersten Seite selbst abholen, sonst wäre der Raum bis zum Neuladen unlesbar.
+          await joinWelcomes(e2e, "Raum geöffnet", false);
+          if (!alive) return;
           inbox.current = createInbox(e2e, roomId, inboxOptions(e2e, roomId));
           inboxRoomId.current = roomId; // verhindert, dass der separate e2e-Bereitwerden-Effekt sie gleich wieder ersetzt
           // M2 S3 Abschnitt 4 (Mitglied ohne Gerät) gilt nur für private Räume mit Mitgliederwechsel, NICHT
@@ -229,7 +239,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
       alive = false;
       off();
     };
-  }, [roomId, rt, add, addMany, e2e, inboxOptions, checkNoDevice]);
+  }, [roomId, rt, add, addMany, e2e, inboxOptions, checkNoDevice, joinTick]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });

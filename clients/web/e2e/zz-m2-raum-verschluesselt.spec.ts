@@ -109,6 +109,9 @@ test.describe.serial("M2 Scheibe 3: verschlüsselte private Räume im echten Bro
     const plainMarker = "klartext-marker-raum3-9931";
     await write(plainPage, plainMarker);
     await expect(plainPage.locator("article.msg", { hasText: plainMarker })).toBeVisible();
+    // „sichtbar“ gilt schon für die eigene, noch laufende Sendung (article.msg mine sending) — erst warten,
+    // bis der Server sie bestätigt hat, sonst liest der Dump unter Last manchmal vor dem Speichern.
+    await expect(plainPage.locator("article.msg.sending", { hasText: plainMarker })).toHaveCount(0);
     expect(pgDump()).toContain(plainMarker);
 
     // e) Nichtmitglied D: GET .../events über Ds eigene Sitzung -> 403.
