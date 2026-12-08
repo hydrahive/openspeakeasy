@@ -219,10 +219,19 @@ Spec reagiert mit einem `reload()`, wie `raeume.spec.ts` es bei ähnlichen Fäll
 automatische Aktualisierung der Raumliste bei `room.member.v1`/Austritt ist für eine spätere Scheibe
 vorzumerken, kein S3-Blocker.
 
-Bestehende Browsertests bleiben grün (komplette Suite, 60 Specs; die eigentliche CI läuft in GitHub
-Actions mit mehr Netzwerk-Ressourcen als die lokale Entwicklungssandbox — dort trat vereinzelt `ENOBUFS`
-beim `pg_dump`-Aufruf am Ende sehr langer Testläufe auf, isoliert lief das neue Spec dagegen wiederholt
-zuverlässig durch; siehe Abschlussbericht des Auftrags).
+Bestehende Browsertests bleiben grün (komplette Suite, 60 Specs). Ein früher gemeldetes `ENOBUFS` beim
+`pg_dump`-Aufruf war kein Ressourcenproblem, sondern der 1-MB-Standardpuffer von `execFileSync`: Das Schema
+wächst über die ganze Suite. Behoben mit `maxBuffer`.
+
+**Bei wiederholten Abnahmeläufen (Chromium und WebKit) gefunden und behoben:**
+
+1. Ein offener verschlüsselter Raum blieb unlesbar („kein Gerät“, „Konnte nicht entschlüsselt werden“),
+   wenn das Welcome erst nach dem Öffnen ankam. RoomView holt Welcomes jetzt beim Öffnen selbst ab und lädt
+   den Raum nach einem neuen Beitritt neu; Welcome-Abholungen laufen nacheinander.
+2. Wer direkt nach dem Hinzufügen schrieb, verschlüsselte für eine Gruppe ohne die neuen Mitglieder. Jetzt
+   nimmt `sendEncrypted` fehlende Hinzugefügte vorher auf (keine Sperre; scheitert es, wird trotzdem gesendet).
+3. Gleichzeitige `healRoom`-Aufrufe desselben Geräts committeten gegeneinander (409-Kaskade, einmal
+   „HPKE seal failed“). `healRoom` läuft je Raum nacheinander.
 
 ## 7. Schnitt in Aufträge
 
