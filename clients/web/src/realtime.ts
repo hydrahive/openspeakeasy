@@ -13,9 +13,14 @@ import type { MediaSignal } from "./media";
 
 export type ConnState = "connecting" | "online" | "offline";
 
-/** `e2e.key_packages_low` (an die Sitzung des betroffenen Geräts) bzw. `e2e.device_list_changed` (an alle
- * Sitzungen), siehe Vertrag M2 Scheibe 1 und protocol/schemas/ws.server.v1.schema.json. */
-export type E2EMessage = { type: "e2e.key_packages_low"; deviceId: string } | { type: "e2e.device_list_changed"; userId: string; version: number };
+/** `e2e.key_packages_low` (an die Sitzung des betroffenen Geräts), `e2e.device_list_changed` (an alle
+ * Sitzungen) oder `mls.welcome` (M2 S2: Weckruf an das gerade verbundene Zielgerät eines neuen Welcome,
+ * kein Chiffrat — der Inhalt kommt über GET …/mls/welcomes bzw. GET /api/v1/e2e/welcomes, Vertrag
+ * docs/entwicklung/m2-s2-vertrag.md Abschnitt 2), siehe protocol/schemas/ws.server.v1.schema.json. */
+export type E2EMessage =
+  | { type: "e2e.key_packages_low"; deviceId: string }
+  | { type: "e2e.device_list_changed"; userId: string; version: number }
+  | { type: "mls.welcome"; roomId: string; epoch: number };
 
 export interface Ack {
   seq: number;
@@ -27,6 +32,8 @@ export class RealtimeError extends Error {
   constructor(
     public code: string,
     message: string,
+    /** Nur bei code="epoch_conflict" (M2 S2): die jetzt gültige Epoche der MLS-Gruppe. */
+    public currentEpoch?: number,
   ) {
     super(message);
   }
@@ -53,6 +60,9 @@ interface PendingSend {
   eventType: string;
   content: Record<string, unknown>;
   txn: string;
+  /** "clear" (Vorgabe) oder "mls" (M2 S2: verschlüsselter Raum, content ist dann {ciphertext} bzw.
+   * {target, ciphertext}). */
+  enc?: "clear" | "mls";
   resolve(a: Ack): void;
   reject(e: RealtimeError): void;
 }
@@ -290,8 +300,10 @@ export class Realtime {
     this.raw({ type: "media_signal", kind: sig.kind, sdp: sig.sdp, candidate: sig.candidate });
   }
 
-  /** Sendet eine Nachricht. Das Versprechen wird mit der Bestätigung erfüllt, auch nach einem Wiederverbinden. */
-  send(room: string, content: Record<string, unknown>, txn: string, eventType = "chat.message.v1"): Promise<Ack> {
+  /** Sendet eine Nachricht. Das Versprechen wird mit der Bestätigung erfüllt, auch nach einem
+   * Wiederverbinden. `enc`: "mls" in einem verschlüsselten Raum (M2 S2), sonst weggelassen (Vorgabe
+   * "clear" auf dem Server). */
+  send(room: string, content: Record<string, unknown>, txn: string, eventType = "chat.message.v1", enc?: "clear" | "mls"): Promise<Ack> {
     if (this.closed) return Promise.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
     this.start();
     return new Promise<Ack>((resolve, reject) => {
@@ -300,14 +312,14 @@ export class Realtime {
         reject(new RealtimeError("duplicate_txn", "Diese Nachricht wird gerade schon gesendet."));
         return;
       }
-      const p: PendingSend = { id, room, eventType, content, txn, resolve, reject };
+      const p: PendingSend = { id, room, eventType, content, txn, enc, resolve, reject };
       this.pending.set(id, p);
       this.transmit(p); // ist die Verbindung noch nicht bereit, geschieht es bei "ready"
     });
   }
 
   private transmit(p: PendingSend) {
-    this.raw({ type: "send", id: p.id, room_id: p.room, event_type: p.eventType, content: p.content, txn_id: p.txn });
+    this.raw({ type: "send", id: p.id, room_id: p.room, event_type: p.eventType, content: p.content, txn_id: p.txn, enc: p.enc });
   }
 
   /** Alles beenden; es wird nicht wieder verbunden. */
@@ -436,14 +448,22 @@ export class Realtime {
         for (const cb of [...this.e2eCbs]) cb({ type: "e2e.device_list_changed", userId, version });
         return;
       }
+      case "mls.welcome": {
+        const roomId = typeof m.room_id === "string" ? m.room_id : "";
+        const epoch = Number(m.epoch);
+        if (!roomId || !Number.isFinite(epoch)) return;
+        for (const cb of [...this.e2eCbs]) cb({ type: "mls.welcome", roomId, epoch });
+        return;
+      }
       case "error": {
         const id = typeof m.id === "string" ? m.id : "";
         const code = String(m.code ?? "unknown");
         const msg = String(m.message ?? "Unbekannter Fehler.");
+        const currentEpoch = typeof m.current_epoch === "number" ? m.current_epoch : undefined;
         const p = this.pending.get(id);
         if (p) {
           this.pending.delete(id);
-          p.reject(new RealtimeError(code, msg));
+          p.reject(new RealtimeError(code, msg, currentEpoch));
           return;
         }
         const cp = this.callPending.get(id);

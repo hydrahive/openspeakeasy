@@ -13,6 +13,10 @@ export const TYPE_MESSAGE = "chat.message.v1";
 export const TYPE_EDIT = "chat.edit.v1";
 export const TYPE_DELETE = "chat.delete.v1";
 export const TYPE_ROOM_CREATED = "room.created.v1";
+/** M2 S2: Ein angenommener MLS-Commit, läuft über dieselbe Ereigniskette wie Nachrichten (Vertrag
+ * Abschnitt 2), gehört aber nicht in den Verlauf (RoomView wendet ihn über `e2e.processCommit` an und
+ * zeigt ihn nicht an — kein "Ereignis", das zwei Menschen je zu sehen bekommen). */
+export const TYPE_MLS_COMMIT = "mls.commit.v1";
 
 export interface Message {
   /** Das Ursprungsereignis. */
@@ -31,6 +35,11 @@ export interface Message {
   replyCount: number;
   /** Gelöschte Nachricht, die nirgends mehr gezeigt wird (reserviert). */
   hidden: boolean;
+  /** M2 S2 Vertrag Abschnitt 5: `enc="mls"`, aber die Entschlüsselung ist fehlgeschlagen (Manipulation,
+   * falsche Epoche, o. ä.) — RoomView setzt dafür `content._e2e_failed` VOR `derive()`, damit diese reine
+   * Funktion ohne eigenen Netzwerk-/Krypto-Zugriff bleibt. Wird mit sichtbarem Platzhalter angezeigt
+   * (MessageView), nicht verworfen. */
+  decryptFailed: boolean;
 }
 
 export interface View {
@@ -70,16 +79,21 @@ export function derive(events: readonly WireEvent[]): View {
   for (const e of sorted) {
     if (e.type !== TYPE_MESSAGE) continue;
     const gone = e.content_salt === "";
+    // M2 S2 Vertrag Abschnitt 5: mlsRoom.ts (createInbox) setzt bei einem Entschlüsselungsfehler
+    // content = {_e2e_failed: true} statt das Ereignis zu verwerfen — hier nur noch das Flag lesen,
+    // kein eigener Krypto-/Netzwerkzugriff (diese Funktion bleibt rein).
+    const failed = !gone && e.content._e2e_failed === true;
     const m: Message = {
       root: e,
-      body: gone ? "" : bodyOf(e),
+      body: gone || failed ? "" : bodyOf(e),
       edited: false,
       deleted: gone,
       threadRoot: e.thread_root,
-      mentions: gone ? [] : mentionsOf(e),
-      attachments: gone ? [] : attachmentsOf(e.content),
+      mentions: gone || failed ? [] : mentionsOf(e),
+      attachments: gone || failed ? [] : attachmentsOf(e.content),
       replyCount: 0,
       hidden: false,
+      decryptFailed: failed,
     };
     byId.set(e.event_id, m);
     order.push(m);
@@ -91,12 +105,21 @@ export function derive(events: readonly WireEvent[]): View {
     if (e.content_salt === "") continue; // eine geschwärzte Änderung gehört zu einer gelöschten Nachricht
     const target = byId.get(e.target);
     if (!target || target.root.sender !== e.sender || e.seq <= target.root.seq) continue;
+    if (e.content._e2e_failed === true) {
+      // Die Bearbeitung/Löschung selbst konnte nicht entschlüsselt werden: nicht blind als Löschung
+      // oder neuen Text übernehmen (Vertrag Abschnitt 5: Manipulation sichtbar machen, nicht verwerfen
+      // UND nicht unbemerkt wirken lassen). Die Ursprungsnachricht bleibt wie zuvor, zusätzlich markiert.
+      target.decryptFailed = true;
+      continue;
+    }
     if (e.type === TYPE_DELETE) {
       target.deleted = true;
       target.body = "";
+      target.decryptFailed = false;
     } else if (!target.deleted) {
       target.body = bodyOf(e);
       target.edited = true;
+      target.decryptFailed = false;
     }
   }
   // Fäden. Die Zugehörigkeit steht in der Hülle (thread_root) und bleibt beim Löschen erhalten (ADR 0005);

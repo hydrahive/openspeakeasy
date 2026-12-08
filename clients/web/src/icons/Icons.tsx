@@ -279,3 +279,14 @@ export function IconLockOpen(props: IconProps) {
     </Base>
   );
 }
+
+/** Warnung (Dreieck mit Ausrufezeichen), M2 S2: Platzhalter „Konnte nicht entschlüsselt werden“. */
+export function IconWarning(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M12 4.5 3.3 19.5h17.4L12 4.5Z" />
+      <path d="M12 10v4.2" />
+      <path d="M12 17.1v.1" />
+    </Base>
+  );
+}

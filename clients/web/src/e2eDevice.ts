@@ -4,7 +4,7 @@
 // NICHT geändert, nur hier eingebunden) und wird per dynamischem `import()` geladen, damit ts-mls/HPKE/
 // noble (ca. 25 KB gzip) nicht im Startbundle landen, sondern erst nach der Anmeldung nachgeladen werden.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { guessDeviceName, type User } from "./api";
 import type { Realtime } from "./realtime";
 import type { E2E } from "./e2e";
@@ -31,11 +31,17 @@ function loadE2EModule(): Promise<E2EModule> {
 }
 
 /**
- * Registriert das Gerät still, sobald ein Konto angemeldet ist, und füllt KeyPackages nach, wenn der
- * Server `e2e.key_packages_low` meldet. `user` ist `null`, solange niemand angemeldet ist (dann passiert
+ * Registriert das Gerät still, sobald ein Konto angemeldet ist, füllt KeyPackages nach, wenn der Server
+ * `e2e.key_packages_low` meldet, und holt neue Welcomes ab (nach `init` einmal, dann bei jedem `mls.welcome`-
+ * Weckruf, Vertrag M2 S2 Abschnitt 2). `user` ist `null`, solange niemand angemeldet ist (dann passiert
  * nichts; insbesondere KEIN `wipe()` beim Abmelden, Auftrag Punkt 4 — der Gerätespeicher bleibt bestehen).
+ *
+ * Gibt die bereite `E2E`-Sitzung zurück (oder `null`, solange `init` noch läuft oder fehlgeschlagen ist),
+ * damit die Oberfläche (RoomView, M2 S2 Teil 2) verschlüsseln/entschlüsseln kann, ohne selbst eine zweite
+ * Sitzung zu öffnen (ein Gerätespeicher je Konto und Tab, IndexedDB erlaubt keine zwei offenen Instanzen
+ * desselben Namens sinnvoll parallel).
  */
-export function useE2EDevice(rt: Realtime | null, user: User | null): void {
+export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null {
   // Verhindert ein zweites init() für dasselbe Konto in dieser Tab-Lebenszeit (StrictMode doppelt mountet,
   // erneutes Rendern mit demselben Nutzer usw.) — init() selbst ist idempotent, aber ein zweiter Lauf wäre
   // unnötige Arbeit (neue KeyPackages generieren kostet Zeit). Hält außerdem EINE E2E-Instanz je Konto:
@@ -45,6 +51,10 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): void {
   // key_packages_low-Ereignis in der Zwischenzeit ignoriert (Auftrag Punkt 3: "einmal gleichzeitig, nicht
   // parallel stapeln").
   const replenishing = useRef(false);
+  // Entsprechend für joinFromWelcomes: mehrere mls.welcome-Weckrufe kurz nacheinander (z. B. beide Geräte
+  // einer gleichzeitig angelegten Gruppe) sollen nicht parallel denselben Gruppenzustand anlegen wollen.
+  const joining = useRef(false);
+  const [ready, setReady] = useState<E2E | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -64,6 +74,12 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): void {
         // Nur unter Browser-Automatisierung (Playwright setzt navigator.webdriver) für die Diagnose freigeben,
         // im normalen Betrieb hängt die Sitzung nicht am window-Objekt.
         if (navigator.webdriver) window.__e2e = e2e;
+        // M2 S2 Abschnitt 2: "init ruft nur diesen Endpunkt auf" — alle über ALLE Räume noch nicht
+        // abgeholten Welcomes gleich nach init beitreten (z. B. eine Gruppe, die entstand, während dieses
+        // Gerät offline war).
+        await e2e.joinFromWelcomes().catch((e: unknown) => console.warn("joinFromWelcomes (nach init) fehlgeschlagen:", e));
+        if (cancelled) return;
+        setReady(e2e);
       } catch (e) {
         if (cancelled) return;
         // Zweitgerät eines bestehenden Kontos (Server antwortet account_key_mismatch, in src/e2e/api.ts auf
@@ -84,17 +100,32 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): void {
   useEffect(() => {
     if (!rt || !user) return;
     return rt.watchE2E((msg) => {
-      if (msg.type !== "e2e.key_packages_low") return;
       const s = session.current;
-      if (!s || s.userId !== user.id || s.deviceId !== msg.deviceId) return; // nicht das eigene Gerät/Konto
-      if (replenishing.current) return; // schon ein Nachladen im Gang
-      replenishing.current = true;
-      void s.e2e
-        .replenishKeyPackages()
-        .catch((e: unknown) => console.warn("Nachladen von KeyPackages fehlgeschlagen:", e))
-        .finally(() => {
-          replenishing.current = false;
-        });
+      if (!s || s.userId !== user.id) return; // nicht dieses Konto
+      if (msg.type === "e2e.key_packages_low") {
+        if (s.deviceId !== msg.deviceId) return; // nicht das eigene Gerät
+        if (replenishing.current) return; // schon ein Nachladen im Gang
+        replenishing.current = true;
+        void s.e2e
+          .replenishKeyPackages()
+          .catch((e: unknown) => console.warn("Nachladen von KeyPackages fehlgeschlagen:", e))
+          .finally(() => {
+            replenishing.current = false;
+          });
+        return;
+      }
+      if (msg.type === "mls.welcome") {
+        if (joining.current) return; // schon ein Beitritt im Gang; dieser Weckruf holt dasselbe Welcome gleich mit
+        joining.current = true;
+        void s.e2e
+          .joinFromWelcomes()
+          .catch((e: unknown) => console.warn("joinFromWelcomes (mls.welcome) fehlgeschlagen:", e))
+          .finally(() => {
+            joining.current = false;
+          });
+      }
     });
   }, [rt, user]);
+
+  return ready;
 }

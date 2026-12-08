@@ -77,9 +77,10 @@ export function App() {
     document.title = titleFor("OpenSpeakeasy", unreadTotal);
   }, [unreadTotal]);
 
-  // M2 Scheibe 1 (ADR 0016): stille Geräteregistrierung samt KeyPackages, siehe e2eDevice.ts. Noch keine
-  // verschlüsselten Nachrichten, kein UI — nur der Hintergrundvorgang nach erfolgreicher Anmeldung.
-  useE2EDevice(rt, auth.state === "user" ? auth.user : null);
+  // M2 Scheibe 1 (ADR 0016): stille Geräteregistrierung samt KeyPackages, siehe e2eDevice.ts. M2 Scheibe 2
+  // Teil 2: `e2e` ist die bereite Sitzung (oder `null`, solange init() noch läuft/fehlgeschlagen ist) für
+  // RoomView, um verschlüsselte DMs zu öffnen/senden/empfangen.
+  const e2e = useE2EDevice(rt, auth.state === "user" ? auth.user : null);
 
   // Anrufe (Scheibe 6): nur, wenn der Server sie anbietet (calls_enabled). Eine Sitzung je App, über
   // alle Seiten hinweg gültig — das Klingeln und die Anrufleiste müssen sichtbar bleiben, egal welche
@@ -187,6 +188,7 @@ export function App() {
             onSignOut={() => void api.logout().then(signedOut)}
             onCall={callsEnabled ? callSession.startCall : undefined}
             callBusy={callSession.view.call !== null}
+            e2eReady={e2e !== null}
           />
           <main className="room-main">
             {(route.name === "home" || route.name === "login" || route.name === "invite") && <RoomList user={user} unread={unread} />}
@@ -201,6 +203,7 @@ export function App() {
                 online={online}
                 onCall={callsEnabled ? callSession.startCall : undefined}
                 callBusy={callSession.view.call !== null}
+                e2e={e2e}
               />
             )}
           </main>
@@ -212,6 +215,7 @@ export function App() {
             onCall={callsEnabled ? callSession.startCall : undefined}
             callBusy={callSession.view.call !== null}
             onSignOut={() => void api.logout().then(signedOut)}
+            e2eReady={e2e !== null}
           />
         </div>
       )}

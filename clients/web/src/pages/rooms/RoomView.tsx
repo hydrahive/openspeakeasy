@@ -8,7 +8,9 @@ import { derive } from "../../timeline";
 import { resolveMentions } from "../../mentions";
 import { nextMark, type UnreadApi } from "../../unread";
 import { isOnline, type Online } from "../../presence";
-import { IconDirectMessage, IconLockOpen, IconRoom } from "../../icons/Icons";
+import { IconDirectMessage, IconLock, IconLockOpen, IconRoom } from "../../icons/Icons";
+import type { E2E } from "../../e2e";
+import { createInbox, sendEncrypted, type Inbox } from "../../mlsRoom";
 import { CallButton, Dot, EmptyState, newTxn, type StartCall, useSenderNames } from "./shared";
 import { Composer } from "./Composer";
 import { MessageView, OutgoingView, type Outgoing } from "./MessageView";
@@ -16,7 +18,17 @@ import { Members } from "./Members";
 
 const PAGE = 50;
 
-export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callBusy }: { roomId: string; user: User; rt: Realtime; conn: ConnState; unread: UnreadApi; online: Online; onCall?: StartCall; callBusy: boolean }) {
+/** M2 S2 Vertrag Abschnitt 4 ("kein stilles Zurückfallen"): Senden in einem `mls_enabled`-Raum ohne
+ * bereite eigene E2E-Sitzung (init() noch nicht fertig oder fehlgeschlagen) wird klar abgelehnt statt
+ * versehentlich unverschlüsselt zu senden (das lehnt der Server ohnehin mit encryption_required ab,
+ * aber der Client soll es gar nicht erst versuchen). */
+class E2EUnavailable extends Error {
+  constructor() {
+    super("Die Ende-zu-Ende-Verschlüsselung ist noch nicht bereit. Bitte kurz warten und erneut versuchen.");
+  }
+}
+
+export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callBusy, e2e }: { roomId: string; user: User; rt: Realtime; conn: ConnState; unread: UnreadApi; online: Online; onCall?: StartCall; callBusy: boolean; e2e: E2E | null }) {
   const [room, setRoom] = useState<RoomInfo | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const [evs, setEvs] = useState<WireEvent[]>([]);
@@ -34,17 +46,56 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   const nameFor = useSenderNames(roomId);
   const bottom = useRef<HTMLDivElement>(null);
   const seen = useRef(new Set<number>());
+  // M2 S2: rohe seq, die schon einmal der Inbox übergeben wurden (auch mls.commit.v1, das nie in `seen`
+  // landet, weil es nie angezeigt wird) — verhindert, dass ein nach Wiederverbindung erneut geliefertes
+  // Commit-Ereignis processCommit ein zweites Mal aufruft (unschädlich, aber unnötige Arbeit).
+  const rawSeen = useRef(new Set<number>());
+  // Höchste rohe seq, die diese Ansicht je gesehen hat (auch mls.commit.v1) — Ausgangspunkt für
+  // sendEncrypted/catchUp (Vertrag Auftrag Punkt 5: "fehlende Commits über die normale Ereigniskette
+  // abholen"), unabhängig davon, was gerade angezeigt wird.
+  const maxRawSeq = useRef(0);
 
-  const add = useCallback((e: WireEvent) => {
-    if (seen.current.has(e.seq)) return;
-    seen.current.add(e.seq);
-    setEvs((cur) => [...cur, e]);
+  // M2 S2: In einem mls_enabled-Raum läuft jedes eingehende Ereignis zuerst durch die Inbox
+  // (mlsRoom.ts) — sie wendet mls.commit.v1 an (nicht anzeigen) und entschlüsselt chat.*; eine neue
+  // Inbox je Raum/e2e-Wechsel (sonst würde processCommit auf dem falschen Gruppenzustand laufen).
+  const inbox = useRef<Inbox | null>(null);
+  // `room` ändert sich erst nach dem Laden; addMany/add brauchen den aktuellen Wert auch aus Closures,
+  // die vor diesem Render entstanden sind (Realtime-Handler), darum ein Ref statt direkt `room?.mls_enabled`.
+  const mlsEnabledRef = useRef(false);
+  useEffect(() => {
+    mlsEnabledRef.current = room?.mls_enabled ?? false;
+    inbox.current = e2e && room?.mls_enabled ? createInbox(e2e, roomId) : null;
+  }, [e2e, roomId, room]);
+
+  /** Nimmt rohe Ereignisse einer Seite/eines Live-Pushs an: in einem mls_enabled-Raum zuerst durch die
+   * Inbox (seq-Reihenfolge, `await`), sonst direkt. Mehrfach ankommende seq werden ignoriert, auch
+   * mls.commit.v1 (das sonst nie in `seen` landet, weil es nie angezeigt wird). */
+  const addMany = useCallback(async (list: readonly WireEvent[]) => {
+    const fresh = list.filter((e) => !rawSeen.current.has(e.seq));
+    if (fresh.length === 0) return;
+    for (const e of fresh) {
+      rawSeen.current.add(e.seq);
+      if (e.seq > maxRawSeq.current) maxRawSeq.current = e.seq;
+    }
+    const out = mlsEnabledRef.current && inbox.current ? await inbox.current.push(fresh) : fresh;
+    setEvs((cur) => {
+      const extra = out.filter((e) => !seen.current.has(e.seq));
+      for (const e of extra) seen.current.add(e.seq);
+      return extra.length > 0 ? [...cur, ...extra] : cur;
+    });
   }, []);
+  const add = useCallback(
+    (e: WireEvent) => {
+      void addMany([e]);
+    },
+    [addMany],
+  );
 
   useEffect(() => {
     let off = () => {};
     let alive = true;
     seen.current = new Set();
+    rawSeen.current = new Set();
     setEvs([]);
     setOpenThread(null);
     setOut([]);
@@ -60,9 +111,15 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
           return;
         }
         setRoom(r);
+        // M2 S2: Die Inbox für diesen Raum muss VOR der ersten Seite stehen (sonst würde addMany unten
+        // noch mit dem alten Raum/e2e-Stand laufen) — mlsEnabledRef/inbox hängen an einem eigenen Effekt
+        // über [e2e, roomId, room], der mit setRoom oben synchron im selben Tick nachzieht.
+        mlsEnabledRef.current = r.mls_enabled;
+        inbox.current = e2e && r.mls_enabled ? createInbox(e2e, roomId) : null;
         const first = await api.eventsBefore(roomId, 0, PAGE);
         if (!alive) return;
-        first.events.forEach(add);
+        await addMany(first.events);
+        if (!alive) return;
         setOlder((first.events[0]?.seq ?? 1) > 1);
         off = rt.subscribe(roomId, first.last_seq, {
           event: (e) => alive && add(e),
@@ -77,7 +134,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
       alive = false;
       off();
     };
-  }, [roomId, rt, add]);
+  }, [roomId, rt, add, addMany, e2e]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
@@ -112,10 +169,16 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
     setLoadingOlder(true);
     try {
       const r = await api.eventsBefore(roomId, first, PAGE);
-      r.events.forEach((e) => seen.current.add(e.seq));
+      const fresh = r.events.filter((e) => !rawSeen.current.has(e.seq));
+      for (const e of fresh) rawSeen.current.add(e.seq);
+      // M2 S2: ältere Seiten laufen genauso durch die Inbox wie die erste (Commits einer vergangenen
+      // Epoche anwenden, alte Nachrichten mit dem damaligen Schlüssel entschlüsseln).
+      const out = mlsEnabledRef.current && inbox.current ? await inbox.current.push(fresh) : fresh;
       setEvs((cur) => {
         const have = new Set(cur.map((x) => x.seq));
-        return [...r.events.filter((e) => !have.has(e.seq)), ...cur];
+        const extra = out.filter((e) => !have.has(e.seq));
+        for (const e of extra) seen.current.add(e.seq);
+        return [...extra, ...cur];
       });
       setOlder((r.events[0]?.seq ?? 1) > 1);
     } catch (e) {
@@ -125,16 +188,45 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
     }
   }
 
+  /** M2 S2: Holt fehlende `mls.commit.v1` über die normale Ereigniskette (seit der höchsten bisher
+   * gesehenen rohen Position) und wendet sie an — Grundlage für `sendEncrypted`s 409-Nachholen (Vertrag
+   * Auftrag Punkt 5), ohne auf den nächsten Live-Push zu warten. */
+  const catchUp = useCallback(async () => {
+    const r = await api.eventsAfter(roomId, maxRawSeq.current, 100);
+    await addMany(r.events);
+  }, [roomId, addMany]);
+
   async function deliver(o: Outgoing) {
     try {
       const content: Record<string, unknown> = o.thread ? { body: o.body, thread_root: o.thread } : { body: o.body };
       if (o.mentions && o.mentions.length > 0) content.mentions = o.mentions;
       if (o.attachments && o.attachments.length > 0) content.attachments = o.attachments;
-      const ack = await rt.send(roomId, content, o.txn);
-      add(ack.event); // falls der Kanal es noch nicht geliefert hat; doppelte Positionen werden ignoriert
+      if (room?.mls_enabled) {
+        // Vertrag M2 S2 Abschnitt 4: "kein stilles Zurückfallen" — ohne bereite eigene E2E-Sitzung wird
+        // NICHT klartextweise gesendet, sondern klar abgelehnt (Auftrag Punkt 3).
+        if (!e2e) throw new E2EUnavailable();
+        const peerUserId = room.peer?.id;
+        if (!peerUserId) throw new E2EUnavailable();
+        await sendEncrypted({
+          e2e,
+          roomId,
+          peerUserId,
+          type: "chat.message.v1",
+          plaintext: content,
+          txn: o.txn,
+          sendWire: async (c, txn, type, enc) => {
+            const ack = await rt.send(roomId, c, txn, type, enc);
+            add(ack.event);
+          },
+          catchUp,
+        });
+      } else {
+        const ack = await rt.send(roomId, content, o.txn);
+        add(ack.event); // falls der Kanal es noch nicht geliefert hat; doppelte Positionen werden ignoriert
+      }
       setOut((cur) => cur.filter((x) => x.txn !== o.txn));
     } catch (e) {
-      const msg = e instanceof RealtimeError ? e.message : "Senden hat nicht geklappt.";
+      const msg = e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : "Senden hat nicht geklappt.";
       setOut((cur) => cur.map((x) => (x.txn === o.txn ? { ...x, state: "failed", error: msg } : x)));
     }
   }
@@ -152,7 +244,8 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
       setFiles([]);
     }
     // Namen mit @ im Text zu Kennungen auflösen. Die Abfrage bleibt auf die Leser dieses Raums beschränkt.
-    const mentions = body.includes("@") ? await resolveMentions(body, picked.current, async (q) => (await api.users(q, roomId)).users) : [];
+    // Vertrag M2 S2 Abschnitt 3: "keine serverseitig geprüften und gezählten Erwähnungen" in mls_enabled.
+    const mentions = !room?.mls_enabled && body.includes("@") ? await resolveMentions(body, picked.current, async (q) => (await api.users(q, roomId)).users) : [];
     picked.current = new Map();
     const o: Outgoing = { txn: newTxn(), body, thread, mentions, attachments: refs, state: "sending" };
     setOut((cur) => [...cur, o]);
@@ -216,12 +309,34 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
   /** Bearbeiten und Löschen sind Ereignisse; der Server prüft die Berechtigung. */
   async function change(type: "chat.edit.v1" | "chat.delete.v1", target: string, body?: string): Promise<string | null> {
     try {
-      const content: Record<string, unknown> = type === "chat.edit.v1" ? { target, body: body ?? "" } : { target };
-      const ack = await rt.send(roomId, content, newTxn(), type);
-      add(ack.event);
+      if (room?.mls_enabled) {
+        // Vertrag M2 S2 Abschnitt 3: "target bleibt im Klartext der Hülle" — nicht Teil des Chiffrats,
+        // darum ein eigenes Argument von sendEncrypted statt im plaintext-Objekt.
+        if (!e2e) throw new E2EUnavailable();
+        const peerUserId = room.peer?.id;
+        if (!peerUserId) throw new E2EUnavailable();
+        await sendEncrypted({
+          e2e,
+          roomId,
+          peerUserId,
+          type,
+          plaintext: type === "chat.edit.v1" ? { body: body ?? "" } : {},
+          target,
+          txn: newTxn(),
+          sendWire: async (c, txn, t, enc) => {
+            const ack = await rt.send(roomId, { ciphertext: c.ciphertext, target: c.target }, txn, t, enc);
+            add(ack.event);
+          },
+          catchUp,
+        });
+      } else {
+        const content: Record<string, unknown> = type === "chat.edit.v1" ? { target, body: body ?? "" } : { target };
+        const ack = await rt.send(roomId, content, newTxn(), type);
+        add(ack.event);
+      }
       return null;
     } catch (e) {
-      return e instanceof RealtimeError ? e.message : "Das hat nicht geklappt.";
+      return e instanceof RealtimeError ? e.message : e instanceof E2EUnavailable ? e.message : "Das hat nicht geklappt.";
     }
   }
 
@@ -260,17 +375,24 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
           <span className="hint">{room.visibility === "private" ? "privat" : "offen"}</span>
         )}
         <span className="sp" />
-        {/* Wie in der Vorschau: ein kurzer Hinweis, dass der Server die Nachrichten technisch lesen kann,
-            jetzt als OFFENES Schloss-Symbol mit Tooltip (nicht geschlossen: es ist ja nicht Ende-zu-Ende
-            verschlüsselt) statt als lose Zeile unter dem Verlauf. */}
-        <span
-          className="e2e-note"
-          role="img"
-          aria-label="Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."
-          title="Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."
-        >
-          <IconLockOpen aria-hidden="true" size={15} />
-        </span>
+        {/* M2 S2: In einer verschlüsselten DM (mls_enabled) ein GESCHLOSSENES Schloss mit eigenem Label;
+            sonst wie bisher das offene Schloss mit dem Hinweis, dass der Betreiber mitlesen kann
+            (Wortlaut unverändert für Räume/Klartext-DMs, Vertrag Abschnitt 4: "sichtbar … ein Gerät fehlt"
+            gilt hier allgemein für jede nicht verschlüsselte Unterhaltung). */}
+        {room.mls_enabled ? (
+          <span className="e2e-note" role="img" aria-label="Ende-zu-Ende verschlüsselt" title="Ende-zu-Ende verschlüsselt: Nur du und die Gegenseite können diese Nachrichten lesen.">
+            <IconLock aria-hidden="true" size={15} />
+          </span>
+        ) : (
+          <span
+            className="e2e-note"
+            role="img"
+            aria-label={room.kind === "dm" ? "Diese Unterhaltung ist nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen." : "Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."}
+            title={room.kind === "dm" ? "Diese Unterhaltung ist nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen." : "Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann diese Nachrichten technisch lesen."}
+          >
+            <IconLockOpen aria-hidden="true" size={15} />
+          </span>
+        )}
         {room.kind === "dm" && room.peer && <CallButton username={room.peer.username} displayName={room.peer.display_name || room.peer.username} me={user.username} onCall={onCall} busy={callBusy} />}
         {conn !== "online" && (
           <span className="badge warn" role="status">
@@ -313,7 +435,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
             <div ref={bottom} />
           </div>
           {canSend ? (
-            <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} files={files} onFiles={addFiles} onDropFile={dropFile} />
+            <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} files={files} onFiles={addFiles} onDropFile={dropFile} mentionsEnabled={!room.mls_enabled} />
           ) : (
             <p className="hint">{ended ? "" : "In diesem Raum darfst du nicht schreiben."}</p>
           )}
@@ -338,7 +460,7 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
                 ))}
             </div>
             {canSend && !threadRoot.deleted ? (
-              <Composer label="Antwort schreiben" boxId="reply" boxLabel="Antwort" value={replyText} onChange={setReplyText} onSend={() => void submit(threadRoot.root.event_id)} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} />
+              <Composer label="Antwort schreiben" boxId="reply" boxLabel="Antwort" value={replyText} onChange={setReplyText} onSend={() => void submit(threadRoot.root.event_id)} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} mentionsEnabled={!room.mls_enabled} />
             ) : (
               <p className="hint">{threadRoot.deleted ? "Die Ursprungsnachricht wurde gelöscht. Antworten sind nicht mehr möglich." : ""}</p>
             )}
