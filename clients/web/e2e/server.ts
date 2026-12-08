@@ -122,3 +122,27 @@ export function newInvite(role: "owner" | "member", uses = 1): string {
 export function state(): Running {
   return JSON.parse(readFileSync(stateFile, "utf8")) as Running;
 }
+
+/** Zieht einen Textdump des aktuellen Testschemas über `pg_dump` (Vertrag M2 S2 Abschnitt 7: "Dump der
+ * Testdatenbank … automatisiert pg_dump + grep, wie S1 beim privaten Schlüssel"; gleiches Muster wie der
+ * Go-Test `TestMLSPlaintextNotInDatabaseDump`, internal/httpapi/mls_test.go `pgDump`). `SPEAKEASY_TEST_
+ * DATABASE_URL` ist entweder ein Unix-Socket (devdb.sh: `postgres://user@/db?host=/pfad/sock`, kein
+ * Passwort nötig) oder eine TCP-Adresse mit Benutzer und Passwort (so in der CI) —
+ * beide Formen werden unterstützt, `PGPASSWORD` wird nur gesetzt, wenn ein Passwort in der URL steht. */
+export function pgDump(): string {
+  const dbBase = process.env.SPEAKEASY_TEST_DATABASE_URL;
+  if (!dbBase) throw new Error("SPEAKEASY_TEST_DATABASE_URL ist nicht gesetzt");
+  const m = dbBase.match(/^postgres:\/\/([^:@]+)(?::([^@]*))?@([^/]*)\/([^?]+)(?:\?(.*))?$/);
+  if (!m) throw new Error("SPEAKEASY_TEST_DATABASE_URL nicht erkannt: " + dbBase);
+  const [, user, pass, hostport, db, query] = m as unknown as [string, string, string | undefined, string, string, string | undefined];
+  const params = new URLSearchParams(query ?? "");
+  const socketHost = params.get("host");
+  const host = socketHost ?? hostport.split(":")[0]!;
+  const port = socketHost ? null : Number(hostport.split(":")[1] ?? "5432");
+  const schema = state().schema;
+  const args = ["-h", host, "-U", user, "-d", db, "-n", schema, "--data-only"];
+  if (port !== null) args.push("-p", String(port));
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (pass) env.PGPASSWORD = pass;
+  return execFileSync("pg_dump", args, { env, encoding: "utf8" });
+}

@@ -1,13 +1,15 @@
 ---
 titel: "Vertrag M2, Scheibe 2: Verschlüsselte Direktnachrichten"
 zielgruppe: Entwickler
-stand: entwurf
+stand: aktuell
 seit: M2
 ---
 
 # Vertrag M2, Scheibe 2: Verschlüsselte Direktnachrichten
 
-> **Status: Entwurf** – Vertrag vor dem Bau; noch nichts davon ist implementiert.
+> **Status: Umgesetzt** – Backend (Teil A/B), Frontend Teil 1 (Krypto-Schicht) und Teil 2 (Oberfläche) sind
+> gebaut und gegen den echten Server abgenommen (Abschnitt 7, Playwright `m2-dm-verschluesselt.spec.ts`).
+> Handbuch: [docs/manual/clients/web.md](../manual/clients/web.md#verschlüsselte-direktnachrichten).
 
 Grundlage: [ADR 0016](../adr/0016-gruppenverschluesselung-mls.md) (MLS mit `ts-mls` 2.0.0, Ciphersuite 0x0001),
 [Vertrag M2 Scheibe 1](m2-s1-vertrag.md) (Geräte, KeyPackages, Geräteliste), [ADR 0006](../adr/0006-direktnachrichten-ungelesen-erwaehnungen.md)
@@ -252,11 +254,56 @@ Sperrprüfung, der Verlauf der Commits selbst steht schon vollständig und geord
   angewendete Commits werden übersprungen) und `sendWithEpochRetry` (Nachholen fehlender Commits bei
   `409 epoch_conflict`, erneutes Senden mit derselben `txn_id`, vom Aufrufer gestellt). Gruppenzustand liegt
   verschlüsselt in IndexedDB (`secrets`, Name `group:<room_id>`, S1-Speicher), per Vitest-Rohdump wie beim
-  S1-Test für private Schlüssel geprüft. **Frontend Teil 2 (Oberfläche: React-Komponenten, Composer,
-  Playwright) steht noch aus.**
+  S1-Test für private Schlüssel geprüft.
 - **Nötige Änderung an S1** (dieser Auftrag erlaubte das ausdrücklich): Der lokale Name eines privaten
   KeyPackages in IndexedDB (`kp:<name>`) war in S1 ein Zufallswert; S2 muss beim Beitreten über ein Welcome
   genau das private KeyPackage wiederfinden, dessen öffentlicher `KeyPackageRef` im Welcome als `newMember`
   steht (RFC 9420 §16.8). Der Name ist jetzt der echte `KeyPackageRef` (base64url) statt eines Zufallswerts;
   zusätzlich liegt die öffentliche Hälfte unter `kp-pub:<ref>` (ts-mls verlangt beide Hälften getrennt als
   Argumente von `joinGroup`). Kein neuer Speicherort, keine Änderung am S1-Format der einzelnen Einträge.
+- **Frontend Teil 2 (Oberfläche):** umgesetzt. Neues Modul `clients/web/src/mlsRoom.ts` bindet die
+  Krypto-Schicht an die Ereigniskette/Oberfläche, ohne selbst `ts-mls` zu importieren: `createInbox`
+  verarbeitet eingehende Ereignisse streng seriell (eine Promise-Kette, damit ein Live-Push nie vor einer
+  noch laufenden ersten Seite verarbeitet wird), wendet `mls.commit.v1` an (nicht anzeigen) und entschlüsselt
+  `chat.*` mit `enc=mls` (Fehler → `content={_e2e_failed:true}`, Vertrag Abschnitt 5: Platzhalter, keine
+  Lücke); `sendEncrypted` ruft `ensureGroup` → `sendWithEpochRetry`, übersetzt einen WS-`409 epoch_conflict`
+  in `EpochConflictError`. `RoomView.tsx`: Schloss-Symbol (`IconLock`/`IconLockOpen`) je `mls_enabled`,
+  Senden/Bearbeiten/Löschen über `sendEncrypted`, ohne bereite E2E-Sitzung klare Ablehnung statt stillem
+  Klartext-Rückfall (Abschnitt 4). `Composer.tsx`: `mentionsEnabled`-Prop schaltet die @-Autovervollständigung
+  in verschlüsselten Räumen ab. `MessageView.tsx`: Platzhalter „Konnte nicht entschlüsselt werden.“ mit
+  Warn-Symbol.
+- **Zusammenspiel-Fehler, beim Playwright-Abnahmetest gegen den echten Server gefunden und in
+  `clients/web/src/e2e/group.ts` behoben** (Vitest mit Fake-Server/Fake-E2E hatte das nicht gezeigt, weil
+  beide nie zweimal denselben Ciphertext entschlüsselten): MLS-Application-Nachrichten haben **Forward
+  Secrecy** — RFC 9420 löscht den Generation-Schlüssel sofort nach `processMessage`, ein zweiter
+  Entschlüsselungsversuch auf demselben Ciphertext schlägt grundsätzlich fehl, und der **Sender** einer
+  Nachricht kann sie über `processMessage` ohnehin nie selbst lesen (Sender-Ratchet, kein Empfängerschlüssel).
+  Ohne Gegenmaßnahme zeigte ein Neuladen bei JEDER Seite (Sender wie Empfänger) nur noch „konnte nicht
+  entschlüsselt werden“. Behoben mit einem Klartext-Zwischenspeicher je Ciphertext (SHA-256-Hash des
+  Ciphertext-Textes als Schlüssel, Wert verschlüsselt in `secrets` wie jedes andere S1-Geheimnis, Name
+  `pt:<hash>`): `encryptForGroup` cacht sofort beim Verschlüsseln (deckt den Sender-Fall ab),
+  `decryptForGroup` prüft den Cache vor einem `processMessage`-Versuch und cacht bei Erfolg zusätzlich
+  (deckt wiederholtes Lesen beim Empfänger ab). Mit Vitest nachgezogen (`group.test.ts`: Sender liest eigene
+  Nachricht, Empfänger liest zweimal).
+
+## Abnahme-Ergebnis (Scheibe 2, Teil ABSCHLUSS)
+
+Playwright `clients/web/e2e/m2-dm-verschluesselt.spec.ts`, zwei echte Browserprofile gegen den echten
+Server (Chromium, lokal, Muster `m2-geraete.spec.ts`):
+
+- **(a) Senden/Empfangen:** A öffnet eine verschlüsselte DM mit B (Schloss „Ende-zu-Ende verschlüsselt“
+  sichtbar), sendet „geheimer Text 4711“; B sieht ihn entschlüsselt nach **~225 ms** (verlangt < 2 s, E1
+  Schritt 3), antwortet, A sieht die Antwort.
+- **(b) Neuladen:** B lädt neu, beide Nachrichten bleiben lesbar (Klartext-Cache, siehe oben).
+- **(c) DB-Prüfung (E1 Schritt 4):** `pg_dump` des Testschemas nach dem Senden enthält „geheimer Text
+  4711“ und die Antwort NICHT; Gegenprobe im selben Testlauf (Klartext-Nachricht mit eigenem Marker in
+  einem normalen Raum) steht im Dump.
+- **(d) Manipulation (E1 Schritt 8):** Ein über `page.routeWebSocket` verändertes Byte im `ciphertext`
+  einer eingehenden Nachricht zeigt bei B „Konnte nicht entschlüsselt werden.“ statt einer Lücke oder
+  eines Absturzes; eine zweite, unveränderte Nachricht danach bleibt normal lesbar, die Seite läuft
+  normal weiter.
+
+Bestehende Klartext-Browsertests (`zaehler-dm`, `m2-geraete`, `admin-nutzerkarte`, `konten`, `raeume`)
+bleiben grün; `zuletzt-ton.spec.ts` musste angepasst werden (Hinweis zur Verschlüsselung steht jetzt
+unabhängig davon geprüft, ob die Test-DM zwischen den beiden Konten verschlüsselt oder Klartext ist — ein
+Wettlauf, dessen Ausgang für den Anruftest nicht die Aussage ist).

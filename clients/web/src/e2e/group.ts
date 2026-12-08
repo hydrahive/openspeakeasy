@@ -69,6 +69,35 @@ async function saveGroupState(store: DeviceStorage, roomId: string, state: Clien
   await store.putSecret("group:" + roomId, encode(clientStateEncoder, state));
 }
 
+/**
+ * Klartext-Zwischenspeicher je Ciphertext (gefunden beim Playwright-Abnahmetest, Vertrag Abschnitt 7:
+ * "A und B empfangen weiterhin die Nachrichten nach Neuladen"): Eine MLS-Application-Nachricht hat
+ * Forward Secrecy — RFC 9420 löscht den Generation-Schlüssel sofort nach `processMessage`, ein zweiter
+ * Versuch auf demselben Ciphertext schlägt mit AEAD-Fehler fehl (kein "noch einmal entschlüsseln"). Der
+ * SENDER selbst kann seinen eigenen Ciphertext ohnehin nie über `processMessage` lesen (das ist
+ * Sender-Ratchet-Material, kein Empfängerschlüssel). Beides macht einen lokalen Klartext-Cache nötig,
+ * sonst zeigt ein Neuladen bei JEDER Seite (Sender wie Empfänger) nur noch "konnte nicht entschlüsselt
+ * werden" — genau das Verhalten, das der Abnahmetest (E1 Schritt 3/4) beim echten Server zuerst gefunden
+ * hat. Schlüssel ist der SHA-256-Hash des Ciphertext-Textes (stabil über Neuladen, ohne auf die erst vom
+ * Server zugewiesene `event_id` angewiesen zu sein — die kennt `encryptForGroup` noch nicht); Wert liegt
+ * verschlüsselt in `secrets` wie jedes andere Geheimnis (S1-Speicher), Name `pt:<hash>`.
+ */
+async function ciphertextCacheKey(ciphertextB64: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ciphertextB64));
+  return "pt:" + toBase64Url(new Uint8Array(digest));
+}
+
+async function cachePlaintext(store: DeviceStorage, ciphertextB64: string, plaintext: Uint8Array): Promise<void> {
+  // Eine eigene Kopie: putSecret leert sein Argument (S1-Vorgabe "plaintext danach löschen"); der
+  // Aufrufer braucht seinen Wert (den Rückgabewert von decrypt bzw. den gerade verschlüsselten Klartext)
+  // aber unangetastet.
+  await store.putSecret(await ciphertextCacheKey(ciphertextB64), new Uint8Array(plaintext));
+}
+
+async function cachedPlaintext(store: DeviceStorage, ciphertextB64: string): Promise<Uint8Array | undefined> {
+  return store.getSecret(await ciphertextCacheKey(ciphertextB64));
+}
+
 /** Das private UND das öffentliche KeyPackage, das `joinFromWelcomes` für den eigenen Beitritt braucht
  * (ts-mls verlangt beide getrennt als Argumente von `joinGroup`, auch wenn sie zusammengehören). Gefunden
  * über den `KeyPackageRef`, den das Welcome in `secrets[].newMember` nennt (RFC 9420 §16.8) — index.ts
@@ -257,9 +286,16 @@ export async function encryptForGroup(store: DeviceStorage, authService: Authent
   const state = await loadGroupState(store, roomId);
   if (!state) throw new E2EError("storage", `Keine lokale Gruppe für ${roomId} (ensureGroup zuerst aufrufen).`);
   const context = await makeContext(authService);
-  const { newState, message } = await createApplicationMessage({ context, state, message: plaintextJSON });
+  // Eine Kopie für createApplicationMessage: plaintextJSON gehört dem Aufrufer (sendEncrypted verschlüsselt
+  // bei einem 409-Nachholen denselben Klartext ein zweites Mal), ts-mls/putSecret könnten ihn sonst leeren.
+  const plaintextCopy = new Uint8Array(plaintextJSON);
+  const { newState, message } = await createApplicationMessage({ context, state, message: plaintextCopy });
   await saveGroupState(store, roomId, newState);
-  return { ciphertext: toBase64Url(encode(mlsMessageEncoder, message)) };
+  const ciphertext = toBase64Url(encode(mlsMessageEncoder, message));
+  // Cache SOFORT, nicht erst beim (nie eintretenden) eigenen decrypt: der Sender kann seine eigene
+  // Nachricht nie über processMessage lesen (Sender-Ratchet), siehe cachePlaintext-Kommentar.
+  await cachePlaintext(store, ciphertext, plaintextJSON);
+  return { ciphertext };
 }
 
 /** Entschlüsselt ein `chat.message.v1`/`chat.edit.v1`-Ereignis mit `enc="mls"` (Vertrag Abschnitt 3/5).
@@ -268,6 +304,12 @@ export async function encryptForGroup(store: DeviceStorage, authService: Authent
  * keinen Fehlerpfad). Deckt sowohl eine kaputte Hülle (kein lesbares MLSMessage) als auch eine
  * fehlgeschlagene AEAD-Prüfung ab (ts-mls wirft bei Letzterem `CryptoError`, siehe Testprotokoll). */
 export async function decryptForGroup(store: DeviceStorage, authService: AuthenticationService, roomId: string, ciphertext: MLSCiphertext): Promise<DecryptResult> {
+  // Vorrang: schon einmal gelesen (eigene gesendete Nachricht ODER ein zweiter Entschlüsselungsversuch
+  // nach einem Neuladen) — siehe cachePlaintext-Kommentar: Forward Secrecy lässt ein zweites
+  // processMessage auf demselben Ciphertext grundsätzlich fehlschlagen, das ist kein Manipulationsfall.
+  const cached = await cachedPlaintext(store, ciphertext.ciphertext);
+  if (cached) return { ok: true, plaintext: cached };
+
   const state = await loadGroupState(store, roomId);
   if (!state) return { ok: false, reason: "no_group" };
   let wire: Uint8Array;
@@ -284,6 +326,9 @@ export async function decryptForGroup(store: DeviceStorage, authService: Authent
     const result = await processMessage({ context, state, message: decoded });
     if (result.kind !== "applicationMessage") return { ok: false, reason: "not_application_message" };
     await saveGroupState(store, roomId, result.newState);
+    // Für ein künftiges Neuladen cachen, BEVOR result.message durch putSecret geleert wird (siehe
+    // cachePlaintext: der Cache bekommt eine eigene Kopie, der Rückgabewert hier bleibt unberührt).
+    await cachePlaintext(store, ciphertext.ciphertext, result.message);
     return { ok: true, plaintext: result.message };
   } catch (e) {
     // AEAD-Prüfung fehlgeschlagen (falsches Chiffrat), falsche Epoche, kein passender privater Schlüssel
