@@ -267,7 +267,7 @@ Der Web-Client hat in dieser Version **keine Einstellungsseite**. Das **Mikrofon
 - **Gespräche nur zu zweit**, ohne Video, ohne Halten, ohne Weiterleiten und ohne Liste verpasster Anrufe.
 - Es gibt **keine Passwort-Wiederherstellung per E-Mail**, keine Zwei-Faktor-Anmeldung und keine Anmeldung ohne Einladung.
 - Der Gerätename wird aus der Browserkennung geraten und kann ungenau sein.
-- **Verschlüsselte Direktnachrichten und private Räume nur mit einem Gerät je Konto:** ein zweites Gerät desselben Kontos bleibt außen vor (siehe [Verschlüsselte Direktnachrichten](#verschlüsselte-direktnachrichten)); Unterstützung für mehrere Geräte kommt mit einer späteren Scheibe. Verlust der Browserdaten bedeutet Verlust des Zugriffs auf den bisherigen verschlüsselten Verlauf, es gibt noch keine Sicherung des Schlüsselmaterials.
+- **Verschlüsselte Direktnachrichten und private Räume nur mit einem Gerät je Konto:** ein zweites Gerät desselben Kontos bleibt außen vor (siehe [Verschlüsselte Direktnachrichten](#verschlüsselte-direktnachrichten)); Unterstützung für mehrere Geräte kommt mit einer späteren Scheibe. Abmelden und wieder Anmelden im **selben Browser** ist unschädlich (seit 2026-12-08; vorher schlug danach das Senden in verschlüsselten Direktnachrichten mit „Senden hat nicht geklappt“ fehl). **Lösche aber nicht die Websitedaten:** Verlust der Browserdaten bedeutet Verlust des Zugriffs auf den bisherigen verschlüsselten Verlauf, es gibt noch keine Sicherung des Schlüsselmaterials.
 
 ## Änderungen
 

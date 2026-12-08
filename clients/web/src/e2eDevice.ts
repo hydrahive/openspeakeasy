@@ -90,7 +90,13 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null
   const [ready, setReady] = useState<E2E | null>(null);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      // Abgemeldet: Beim nächsten Anmelden (auch im selben Tab, ohne Neuladen) muss init() erneut laufen,
+      // denn erst init() bindet das vorhandene Gerät an die NEUE Sitzung (sonst 403 device_required).
+      session.current = null;
+      setReady(null);
+      return;
+    }
     if (session.current?.userId === user.id) return; // schon versucht (erfolgreich oder nicht) für dieses Konto
     const entry: { userId: string; e2e: E2E | null; deviceId: string | null; failed: boolean } = { userId: user.id, e2e: null, deviceId: null, failed: false };
     let cancelled = false;

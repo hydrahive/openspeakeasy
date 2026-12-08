@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDM, person, signUp, write } from "./helpers";
-import { pgDump } from "./server";
+import { openAccountMenu, openDM, person, PW, signUp, write } from "./helpers";
+import { clearLoginThrottle, pgDump, state } from "./server";
 
 // M2 Scheibe 2, Abnahme-Test (Vertrag docs/entwicklung/m2-s2-vertrag.md Abschnitt 7): Zwei echte Browser
 // tauschen über den echten Server verschlüsselte DMs aus. Eigene Konten, jedes nur in EINEM Profil
@@ -154,5 +154,32 @@ test.describe.serial("M2 Scheibe 2: verschlüsselte Direktnachrichten im echten 
     await expect(b.locator("article.msg", { hasText: "diese kommt unverändert an" })).toBeVisible({ timeout: 5000 });
     // Kein Fehlerbildschirm/Absturz: Die Kopfzeile des Raums ist weiterhin da.
     await expect(b.getByRole("heading", { level: 1 })).toBeVisible();
+  });
+
+  test("Nach Abmelden und erneutem Anmelden im selben Browser (gleiche Websitedaten) gehen verschlüsselte DMs weiter", async ({ browser }) => {
+    const a = await person(browser, "owner", "owdm3");
+    const b = await person(browser, "member", "medm3");
+    await waitForDevice(a);
+    await waitForDevice(b);
+
+    // A meldet sich ab und wieder an, OHNE die Seite neu zu laden und ohne Websitedaten zu löschen: neue
+    // Sitzung, dasselbe Gerät in IndexedDB. Vorher bekam die neue Sitzung 403 device_required.
+    await (await openAccountMenu(a)).getByRole("button", { name: "Abmelden" }).click();
+    await a.goto(state().baseURL + "/#/anmelden");
+    clearLoginThrottle(); // konten.spec.ts sperrt das Formular für 127.0.0.1 (läuft alphabetisch vorher)
+    await a.getByLabel("Benutzername").fill("owdm3");
+    await a.getByLabel("Passwort", { exact: true }).fill(PW);
+    await a.getByRole("button", { name: "Anmelden" }).click();
+    await waitForDevice(a);
+
+    await openDM(a, "medm3");
+    await expect(lockClosed(a)).toBeVisible();
+    await write(a, "nach dem Neuanmelden 3141");
+    // Vorher: „Nicht gesendet: Senden hat nicht geklappt.“ (403 device_required beim Abholen von Bs KeyPackages).
+    await expect(a.locator("article.msg:not(.sending):not(.failed)", { hasText: "nach dem Neuanmelden 3141" })).toBeVisible({ timeout: 5000 });
+    await expect(a.locator("article.msg.failed")).toHaveCount(0);
+
+    await openDM(b, "owdm3");
+    await expect(b.locator("article.msg", { hasText: "nach dem Neuanmelden 3141" })).toBeVisible({ timeout: 5000 });
   });
 });

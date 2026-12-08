@@ -6,7 +6,8 @@ import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { decode, mlsMessageDecoder, wireformats } from "ts-mls";
 import { createE2E } from "./index";
-import { fromBase64Url } from "./base64url";
+import { fromBase64Url, toBase64Url } from "./base64url";
+import { suite } from "./device";
 
 interface FakeDevice {
   device_id: string;
@@ -24,6 +25,7 @@ interface FakeAccount {
  * echte Backend-Teil; hier interessiert das Zusammenspiel der Client-Funktionen). */
 function makeFakeServer() {
   const accounts = new Map<string, FakeAccount>();
+  const bindCalls: string[] = [];
   let refCounter = 0;
 
   function account(userId: string): FakeAccount {
@@ -49,6 +51,21 @@ function makeFakeServer() {
       if (acc.devices.has(body.device_id)) return json(409, { error: { code: "device_exists", message: "schon da" } });
       acc.devices.set(body.device_id, { device_id: body.device_id, device_key: body.device_key, display_name: body.display_name, key_packages: [] });
       return json(201, { device_id: body.device_id, created_at: new Date().toISOString() });
+    }
+
+    // Neu-Bindung (Nachtrag zu M2 S1): Der Fake prüft die Ed25519-Signatur wirklich (wie internal/e2e/bind.go),
+    // damit der Test belegt, dass der Client "Kontext ‖ device_id ‖ challenge" mit dem Geräteschlüssel signiert.
+    const bind = url.match(/^\/api\/v1\/e2e\/devices\/([^/]+)\/session$/);
+    if (bind) {
+      const deviceId = decodeURIComponent(bind[1]!);
+      if (method === "GET") return json(200, { challenge: toBase64Url(BIND_CHALLENGE) });
+      const dev = accounts.get(sessionUserId)?.devices.get(deviceId);
+      if (!dev) return json(404, { error: { code: "device_not_found", message: "kein eigenes Gerät" } });
+      const signed = concat(new TextEncoder().encode("openspeakeasy-device-bind-v1\x00"), fromBase64Url(deviceId), fromBase64Url(body.challenge as string));
+      const ok = await (await suite()).signature.verify(fromBase64Url(dev.device_key), signed, fromBase64Url(body.signature as string));
+      if (!ok) return json(400, { error: { code: "bad_signature", message: "Signatur falsch" } });
+      bindCalls.push(deviceId);
+      return json(200, { device_id: deviceId });
     }
 
     const kpUpload = url.match(/^\/api\/v1\/e2e\/devices\/([^/]+)\/key-packages$/);
@@ -123,7 +140,18 @@ function makeFakeServer() {
     return ((url: string, init?: RequestInit) => handle(url, { ...init, headers: { ...init?.headers, "X-Test-User": userId } })) as typeof fetch;
   }
 
-  return { fetchAs };
+  return { fetchAs, bindCalls };
+}
+
+const BIND_CHALLENGE = new Uint8Array(32).fill(7);
+function concat(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let i = 0;
+  for (const p of parts) {
+    out.set(p, i);
+    i += p.length;
+  }
+  return out;
 }
 
 describe("createE2E: Zusammenspiel Gerät, Geräteliste, KeyPackages (gegen einen Fake-Server)", () => {
@@ -148,6 +176,25 @@ describe("createE2E: Zusammenspiel Gerät, Geräteliste, KeyPackages (gegen eine
     const second = await e2e.init({ userId, displayName: "Anna" });
     expect(second.isNewDevice).toBe(false);
     expect(second.deviceId).toBe(first.deviceId);
+  });
+
+  it("nach erneutem Anmelden bindet init das vorhandene Gerät mit gültiger Signatur an die neue Sitzung", async () => {
+    const userId = ids("anna");
+    const first = await createE2E({ fetch: server.fetchAs(userId) }).init({ userId, displayName: "Anna" });
+    expect(server.bindCalls).toEqual([]); // ein neues Gerät wird beim Registrieren gebunden, kein Umbinden
+
+    // Neues E2E-Objekt, gleicher Gerätespeicher (IndexedDB) — wie nach Abmelden und erneutem Anmelden.
+    const again = await createE2E({ fetch: server.fetchAs(userId) }).init({ userId, displayName: "Anna" });
+    expect(again.deviceId).toBe(first.deviceId);
+    expect(server.bindCalls).toEqual([first.deviceId]); // Fake hat die Signatur geprüft
+  });
+
+  it("scheitert die Bindung, scheitert init (kein falsches „bereit“)", async () => {
+    const userId = ids("anna");
+    await createE2E({ fetch: server.fetchAs(userId) }).init({ userId, displayName: "Anna" });
+    // Anderes Sitzungskonto: Der Server kennt das Gerät für diese Sitzung nicht (404 device_required-Fall).
+    const wrong = createE2E({ fetch: ((url: string, init?: RequestInit) => server.fetchAs("@fremd:srv")(url, init)) as typeof fetch });
+    await expect(wrong.init({ userId, displayName: "Anna" })).rejects.toMatchObject({ code: "unknown_device" });
   });
 
   it("A holt die Geräteliste von B und B die von A, beide geprüft; A holt ein KeyPackage von B", async () => {

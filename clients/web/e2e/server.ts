@@ -119,6 +119,15 @@ export function newInvite(role: "owner" | "member", uses = 1): string {
   return out.split("\n").find((l) => l.includes("/#/einladung/"))!.trim();
 }
 
+/** Hebt die Anmeldesperre nach Fehlversuchen für diesen Testserver auf. konten.spec.ts erzeugt absichtlich
+ * zehn Fehlversuche von 127.0.0.1 und sperrt damit das Anmeldeformular für alle später laufenden Specs
+ * (die Sperre gilt je Adresse). Wer danach noch über das Formular anmelden muss, ruft das vorher auf. */
+export function clearLoginThrottle(): void {
+  const dbBase = process.env.SPEAKEASY_TEST_DATABASE_URL;
+  if (!dbBase) throw new Error("SPEAKEASY_TEST_DATABASE_URL ist nicht gesetzt");
+  execFileSync("psql", [dbBase, "-v", "ON_ERROR_STOP=1", "-qc", `DELETE FROM ${state().schema}.login_failures`]);
+}
+
 export function state(): Running {
   return JSON.parse(readFileSync(stateFile, "utf8")) as Running;
 }

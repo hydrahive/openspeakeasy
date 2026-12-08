@@ -49,6 +49,40 @@ Fehler:
 - `400 invalid_input`: Länge der Schlüssel, `display_name` über 64 Zeichen.
 - `409 too_many_devices`: mehr als 20 aktive Geräte.
 
+### 1b. Gerät an eine neue Sitzung binden: `GET`/`POST /api/v1/e2e/devices/{device_id}/session`
+Nachtrag 2026-12-08. Ein Gerät hängt immer an genau **einer** Sitzung. Nach dem Abmelden, einer abgelaufenen
+Sitzung oder einem Neustart des Clients mit neuer Anmeldung kennt der Server das Gerät für die neue Sitzung nicht
+mehr, alles mit Gerät antwortet `403 device_required`. **Jeder Client** (Web, Desktop, Mobil) ruft deshalb bei
+jedem Start mit einem schon vorhandenen Gerät zuerst diesen Ablauf auf, bevor er etwas Verschlüsseltes tut.
+
+1. `GET …/session` liefert `{"challenge":"<base64url, 32 Byte>"}`. Die Challenge gilt nur für diese Sitzung und
+   dieses Gerät und etwa 5 bis 10 Minuten (zustandslos, HMAC auf dem Server).
+2. Der Client signiert mit dem **privaten Geräteschlüssel** (Ed25519, derselbe wie `device_key`):
+
+   ```
+   signierte Bytes = "openspeakeasy-device-bind-v1" ‖ 0x00 ‖ device_id (16 Byte, roh) ‖ challenge (32 Byte, roh)
+   ```
+3. `POST …/session` mit `{"challenge":"<wie erhalten>","signature":"<base64url, 64 Byte>"}` → `200 {"device_id"}`.
+   Hing das Gerät an einer alten Sitzung, verliert diese es. Schon gebunden: ebenfalls `200` (wiederholbar).
+
+Fehler: `404 device_not_found` (gibt es nicht, fremdes Konto oder widerrufen, absichtlich nicht unterschieden),
+`400 bad_signature` (Signatur falsch, Challenge zu alt oder für eine andere Sitzung/ein anderes Gerät),
+`409 session_has_device` (diese Sitzung hat schon ein anderes Gerät).
+
+**Prüfwert** (base64url ohne Auffüllung; geprüft in `internal/e2e/bind_vector_test.go` und
+`clients/web/src/e2e/bind.test.ts`):
+
+| Wert | Inhalt |
+|---|---|
+| Seed des Geräteschlüssels | Bytes `00 01 02 … 1f` |
+| `device_key` | `A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg` |
+| `device_id` | Bytes `d0 d1 … df` = `0NHS09TV1tfY2drb3N3e3w` |
+| `challenge` | 32 × `c0` |
+| signierte Bytes (hex) | `6f70656e737065616b656173792d6465766963652d62696e642d763100` `d0d1…df` `c0…c0` |
+| `signature` | `pXm1mJi8TSSIe7sXts-CVh9WHJf0RNKrayjeyzHTtiCLtZULjGAAn8GrIGV4h8ZrcOe-oolPx-pp1nNh5shVAw` |
+
+Ed25519 ist deterministisch: Ein fremder Client muss mit diesem Seed genau diese Signatur erzeugen.
+
 ### 2. KeyPackages hochladen: `POST /api/v1/e2e/devices/{device_id}/key-packages`
 Recht: eigenes Gerät **und** das Gerät der Sitzung.
 
