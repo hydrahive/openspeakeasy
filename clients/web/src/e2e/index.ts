@@ -1,15 +1,30 @@
 // Client-Schnittstelle `E2E`/`createE2E` nach dem Vertrag M2 Scheibe 1 (Abschnitt „Client-Schnittstelle“).
 // Der übrige Client importiert NUR dieses Modul (und die hier exportierten Typen), nie `ts-mls` direkt.
 
-import { decode, encode, mlsMessageDecoder, privateKeyPackageEncoder, wireformats, type KeyPackage, type SignatureKeyPair } from "ts-mls";
+import { decode, encode, keyPackageEncoder, makeKeyPackageRef, mlsMessageDecoder, privateKeyPackageEncoder, wireformats, type KeyPackage, type SignatureKeyPair } from "ts-mls";
 import { createE2EApi, type E2EApi } from "./api";
 import { fromBase64Url, toBase64Url } from "./base64url";
-import { generateAccountKey, generateDeviceKey, generateOwnKeyPackage, randomDeviceId, SUITE_ID, type GeneratedKeyPackage } from "./device";
+import { generateAccountKey, generateDeviceKey, generateOwnKeyPackage, randomDeviceId, suite, SUITE_ID, type GeneratedKeyPackage } from "./device";
 import { deviceListCanonicalBytes, signDeviceList, verifyDeviceList, type DeviceInfo, type DeviceId, type VerifiedDeviceList } from "./deviceList";
 import { E2EError } from "./errors";
+import { createAuthenticationService } from "./auth";
+import {
+  currentEpoch as groupCurrentEpoch,
+  decryptForGroup,
+  encryptForGroup,
+  ensureGroup as groupEnsureGroup,
+  joinFromWelcomes as groupJoinFromWelcomes,
+  processCommitEvent as groupProcessCommitEvent,
+  rotateOwnLeafForTests as groupRotateOwnLeafForTests,
+  sendWithEpochRetry as groupSendWithEpochRetry,
+  type DecryptResult,
+  type MLSCiphertext,
+  type MLSCommitEvent,
+} from "./group";
 import { DeviceStorage } from "./storage";
 
 export type { DeviceId, DeviceInfo, VerifiedDeviceList };
+export type { DecryptResult, MLSCiphertext, MLSCommitEvent };
 export { E2EError };
 
 /** Wie viele normale KeyPackages `init` zu Beginn erzeugt und ab wann `replenishKeyPackages` nachlädt
@@ -29,6 +44,36 @@ export interface E2E {
   claimKeyPackages(userId: string): Promise<{ deviceId: DeviceId; keyPackage: Uint8Array; lastResort: boolean }[]>;
   /** Löscht den lokalen Gerätespeicher (Abmelden mit „Gerät vergessen“). */
   wipe(): Promise<void>;
+
+  // ---- M2 Scheibe 2: DM-Gruppen (Vertrag docs/entwicklung/m2-s2-vertrag.md) ----
+
+  /** Legt die Gruppe für `roomId` an, wenn lokal noch keine besteht (Vertrag Abschnitt 1): claimt ein
+   * KeyPackage je Gerät von `peerUserId` (S1 Endpunkt 3), erzeugt die Gruppe lokal, fügt alle Peer-Geräte in
+   * einem Commit hinzu und meldet Commit+Welcomes dem Server (`epoch: 0`). Bei `409 epoch_conflict`
+   * (gleichzeitiges Anlegen, Vertrag Abschnitt 1) verwirft sie die eigene Gruppe und tritt über das Welcome
+   * des Peers bei; `result.createdHere` sagt, welcher Fall eingetreten ist. Besteht die Gruppe lokal schon,
+   * wird nichts neu angelegt (kein Netzwerkzugriff). */
+  ensureGroup(roomId: string, peerUserId: string): Promise<{ createdHere: boolean }>;
+  /** Holt alle noch nicht abgeholten Welcomes dieses Geräts über ALLE Räume (`GET /api/v1/e2e/welcomes`,
+   * Vertrag Abschnitt 2: "init ruft nur diesen Endpunkt auf") und tritt jeder noch unbekannten Gruppe bei.
+   * Gibt die Anzahl neu beigetretener Gruppen zurück. */
+  joinFromWelcomes(): Promise<number>;
+  /** Verschlüsselt `plaintextJSON` für die Gruppe `roomId` als MLS-Application-Nachricht (Vertrag
+   * Abschnitt 3: `{"ciphertext":"<base64url>"}`). Die Gruppe muss lokal schon bestehen. */
+  encrypt(roomId: string, plaintextJSON: Uint8Array): Promise<MLSCiphertext>;
+  /** Entschlüsselt ein `chat.message.v1`/`chat.edit.v1`-Ereignis mit `enc="mls"`. Liefert bei einem
+   * Entschlüsselungsfehler `{ok:false, reason}` statt eine Exception zu werfen (Vertrag Abschnitt 5). */
+  decrypt(roomId: string, event: MLSCiphertext): Promise<DecryptResult>;
+  /** Wendet ein Ereignis `mls.commit.v1` auf den lokalen Gruppenzustand an (Vertrag Abschnitt 2, normale
+   * `seq`-Reihenfolge der Ereigniskette). Ein schon angewendeter eigener Commit wird übersprungen. */
+  processCommit(roomId: string, event: MLSCommitEvent): Promise<void>;
+  /** Aktuelle Epoche der lokalen Gruppe, oder `undefined`, wenn es lokal keine gibt (Diagnose/Tests). */
+  currentGroupEpoch(roomId: string): Promise<bigint | undefined>;
+  /** Sendet eine verschlüsselte Nachricht über `sendFn`; bei `409 epoch_conflict` ruft sie zuerst `catchUp`
+   * auf (Nachholen fehlender Commits ist Sache des Aufrufers, der die Ereigniskette kennt), verschlüsselt
+   * dann mit dem jetzt aktuellen Gruppenzustand neu und versucht `sendFn` ein zweites, letztes Mal (Vertrag
+   * Auftrag Punkt 5). */
+  sendWithEpochRetry(roomId: string, plaintextJSON: Uint8Array, sendFn: (ciphertext: MLSCiphertext) => Promise<void>, catchUp: () => Promise<void>): Promise<void>;
 }
 
 /** Unverschlüsselte Metadaten je Konto: die höchste gesehene `version` und der gemerkte `account_key`
@@ -115,7 +160,16 @@ class E2EImpl implements E2E {
   }
 
   /** Erzeugt `count` normale KeyPackages plus ein Last-Resort-Paket, speichert die privaten Teile lokal und
-   * lädt die öffentlichen hoch (Endpunkt 2). */
+   * lädt die öffentlichen hoch (Endpunkt 2).
+   *
+   * Nötige Änderung an S1 (Bericht Scheibe 2, Teil 1): Der lokale Name des privaten Teils war in S1 ein
+   * reiner Zufallswert (`kp:<zufällig>`), weil S1 nie wieder ein einzelnes Paket herausgreifen musste. S2
+   * braucht beim Beitreten über ein Welcome (`joinFromWelcomes`) genau das private KeyPackage, dessen
+   * öffentlicher `KeyPackageRef` im Welcome als `newMember` steht (RFC 9420 §16.8) — ein Zufallswert ließe
+   * sich dafür nicht wiederfinden. Der lokale Name ist deshalb jetzt der echte `KeyPackageRef`
+   * (`makeKeyPackageRef`, base64url), identisch zu dem, den der Server aus demselben öffentlichen Paket
+   * berechnet (`internal/httpapi/schnittstellen.md`, Endpunkt 2: „berechnet ref (KeyPackageRef, RFC 9420
+   * §5.2, SHA-256)“) — kein neuer Zustand, nur ein sprechender statt zufälliger Schlüssel. */
   private async generateAndUpload(deviceKey: SignatureKeyPair, count: number): Promise<number> {
     const store = this.store();
     const identity = `${this.userId}/${this.deviceId}`;
@@ -123,12 +177,18 @@ class E2EImpl implements E2E {
     for (let i = 0; i < count; i++) packages.push(await generateOwnKeyPackage(deviceKey, identity));
     const lastResort = await generateOwnKeyPackage(deviceKey, identity);
 
+    const impl = await suite();
     for (const pkg of [...packages, lastResort]) {
-      // Lokaler Name für den privaten Teil: ein Zähler reicht in S1 (es gibt noch keinen echten `ref`-Abgleich
-      // mit dem Server-KeyPackageRef, das kommt mit der Verwendung der Pakete in S2).
-      const localRef = toBase64Url(crypto.getRandomValues(new Uint8Array(8)));
+      const ref = await makeKeyPackageRef(pkg.publicPackage, impl.hash);
+      const refStr = toBase64Url(ref);
       const encoded = encode(privateKeyPackageEncoder, pkg.privatePackage);
-      await store.putSecret("kp:" + localRef, encoded);
+      await store.putSecret("kp:" + refStr, encoded);
+      // Die öffentliche Hälfte steht daneben (eigener Name, gleicher Ref): group.ts (S2) braucht sie beim
+      // Beitritt über ein Welcome als `keyPackage`-Argument von `joinGroup` (ts-mls verlangt öffentlich UND
+      // privat getrennt, auch wenn beide zusammengehören). Kein Geheimnis an sich (die öffentliche Hälfte
+      // steht ohnehin auf dem Server), aber im selben verschlüsselten Store abgelegt: einfacher als ein
+      // zweiter, unverschlüsselter Store nur für diesen einen Zweck.
+      await store.putSecret("kp-pub:" + refStr, encode(keyPackageEncoder, pkg.publicPackage));
     }
     await this.api.uploadKeyPackages(this.deviceId, {
       key_packages: packages.map((p) => toBase64Url(p.wire)),
@@ -189,8 +249,86 @@ class E2EImpl implements E2E {
     this.storage = null;
     await DeviceStorage.wipe(serverId(), this.userId);
   }
+
+  /** Der Authentifizierungsdienst (auth.ts, S1-Regel) für jede ts-mls-Operation dieser Instanz: prüft Add-
+   * Proposals beim Anlegen/Nachholen eines Commits und Mitgliedschaften beim Beitreten, immer gegen die
+   * echte, signierte Geräteliste (`fetchDeviceList`, Rollback-Schutz inklusive). */
+  private authService() {
+    return createAuthenticationService((userId) => this.fetchDeviceList(userId));
+  }
+
+  async ensureGroup(roomId: string, peerUserId: string): Promise<{ createdHere: boolean }> {
+    const store = this.store();
+    const deviceKeyBytes = await store.getSecret("device");
+    const devicePublicKeyStr = await store.getMeta<string>("devicePublicKey");
+    if (!deviceKeyBytes || !devicePublicKeyStr) throw new E2EError("storage", "Kein Geräteschlüssel gespeichert.");
+    const deviceKey: SignatureKeyPair = { signKey: deviceKeyBytes, publicKey: fromBase64Url(devicePublicKeyStr) };
+    const identity = `${this.userId}/${this.deviceId}`;
+    // Ein frisches, eigenes KeyPackage nur für die eigene Mitgliedschaft in dieser Gruppe (createGroup
+    // verlangt eins; es wird NICHT an den KeyPackage-Vorrat des Geräts (Endpunkt 2) angehängt, das ist für
+    // fremde Claims gedacht, nicht für die eigene erste Gruppenmitgliedschaft).
+    const own = await generateOwnKeyPackage(deviceKey, identity);
+
+    const peerKeyPackages = await this.claimKeyPackages(peerUserId);
+    // Vertrag Abschnitt 1: "Liefert claimKeyPackages für ein Konto KEIN einziges KeyPackage, bleibt die DM
+    // Klartext; es entsteht keine leere Gruppe." Diese Funktion wird vom Aufrufer nur gerufen, wenn der Raum
+    // mls_enabled ist (das setzt der Server schon beim Anlegen der DM, PUT …/dm/{username}?e2e=1, voraus,
+    // dass beide Konten ein Gerät hatten) — bleibt peerKeyPackages hier trotzdem leer, ist das ein
+    // Server-Client-Widerspruch, kein Fall, den diese Funktion heilen kann.
+    if (peerKeyPackages.length === 0) throw new E2EError("unknown_device", `${peerUserId} hat kein abholbares KeyPackage (Gerät fehlt oder Vorrat leer).`);
+
+    const result = await groupEnsureGroup(
+      store,
+      this.api,
+      this.authService(),
+      roomId,
+      { publicPackage: own.publicPackage, privatePackage: own.privatePackage },
+      peerKeyPackages.map((p) => ({ deviceId: p.deviceId, keyPackage: p.keyPackage })),
+    );
+    return { createdHere: result.createdHere };
+  }
+
+  async joinFromWelcomes(): Promise<number> {
+    return groupJoinFromWelcomes(this.store(), this.api, this.authService());
+  }
+
+  async encrypt(roomId: string, plaintextJSON: Uint8Array): Promise<MLSCiphertext> {
+    return encryptForGroup(this.store(), this.authService(), roomId, plaintextJSON);
+  }
+
+  async decrypt(roomId: string, event: MLSCiphertext): Promise<DecryptResult> {
+    return decryptForGroup(this.store(), this.authService(), roomId, event);
+  }
+
+  async processCommit(roomId: string, event: MLSCommitEvent): Promise<void> {
+    return groupProcessCommitEvent(this.store(), this.authService(), roomId, event);
+  }
+
+  async currentGroupEpoch(roomId: string): Promise<bigint | undefined> {
+    return groupCurrentEpoch(this.store(), roomId);
+  }
+
+  async sendWithEpochRetry(
+    roomId: string,
+    plaintextJSON: Uint8Array,
+    sendFn: (ciphertext: MLSCiphertext) => Promise<void>,
+    catchUp: () => Promise<void>,
+  ): Promise<void> {
+    return groupSendWithEpochRetry(this.store(), this.authService(), roomId, plaintextJSON, sendFn, catchUp);
+  }
+
+  /** NUR für Tests (group.test.ts): siehe group.ts, `rotateOwnLeafForTests`. Kein Teil des `E2E`-Interface. */
+  async rotateOwnLeafForTests(roomId: string): Promise<void> {
+    return groupRotateOwnLeafForTests(this.store(), this.api, this.authService(), roomId);
+  }
 }
 
 export function createE2E(api: { fetch: typeof fetch }): E2E {
+  return new E2EImpl(createE2EApi(api.fetch));
+}
+
+/** NUR für group.test.ts ("veraltete Epoche"): wie `createE2E`, aber mit Zugriff auf
+ * `rotateOwnLeafForTests` (kein Teil des `E2E`-Interface, siehe dort). */
+export function createE2EForTests(api: { fetch: typeof fetch }): E2E & { rotateOwnLeafForTests(roomId: string): Promise<void> } {
   return new E2EImpl(createE2EApi(api.fetch));
 }

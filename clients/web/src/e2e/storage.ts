@@ -112,6 +112,31 @@ export class DeviceStorage {
     }
   }
 
+  /** Alle Schlüssel in `secrets`, deren Name mit `prefix` beginnt (S2: private KeyPackages `kp:<lokale
+   * Kennung>` wiederfinden, siehe Begründung in index.ts/group.ts — S1 kannte dafür keinen Bedarf, weil
+   * nichts die privaten Pakete je wieder einzeln brauchte). Nur Namen, keine Werte (die bleiben verschlüsselt,
+   * bis `getSecret` sie einzeln entschlüsselt). */
+  async listSecretNames(prefix: string): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(SECRETS_STORE, "readonly");
+      const req = tx.objectStore(SECRETS_STORE).getAllKeys();
+      req.onsuccess = () => resolve((req.result as string[]).filter((k) => k.startsWith(prefix)));
+      req.onerror = () => reject(new E2EError("storage", "Auflisten der Schlüssel in IndexedDB fehlgeschlagen: " + String(req.error)));
+    });
+  }
+
+  /** Löscht ein einzelnes Geheimnis (S2: ein privates KeyPackage ist nach dem Beitritt verbraucht, Vertrag
+   * RFC 9420 §16.8 „ein KeyPackage wird nur einmal verwendet“ — Last-Resort ausgenommen, das bleibt liegen
+   * und wird deshalb über diese Methode nie entfernt, siehe group.ts). */
+  async deleteSecret(name: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(SECRETS_STORE, "readwrite");
+      tx.objectStore(SECRETS_STORE).delete(name);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(new E2EError("storage", "Löschen in IndexedDB fehlgeschlagen: " + String(tx.error)));
+    });
+  }
+
   async getMeta<T>(key: string): Promise<T | undefined> {
     return idbGet<T>(this.db, META_STORE, key);
   }
