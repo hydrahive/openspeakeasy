@@ -2,6 +2,7 @@
 titel: "Vertrag M2, Scheibe 2: Verschlüsselte Direktnachrichten"
 zielgruppe: Entwickler
 stand: aktuell
+geprüft: 2026-12-08
 seit: M2
 ---
 
