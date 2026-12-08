@@ -1,0 +1,99 @@
+// M2 Scheibe 6 (Kern), Abnahme laut docs/entwicklung/m2-s6-vertrag.md Abschnitt 9: ein Konto mit zwei Geräten.
+// A1 = Anna, erster Browser-Kontext (erstes Gerät, hat den Kontoschlüssel). A2 = Anna, ZWEITER Kontext (zweites
+// Gerät, Anmeldung mit Benutzername/Passwort). B = Ben. Alles gegen den echten Server, echte Krypto.
+import { expect, test, type Page } from "@playwright/test";
+import { openAccountMenu, openDM, person, PW, write } from "./helpers";
+import { clearLoginThrottle, pgDump, state } from "./server";
+
+async function waitForDevice(page: Page): Promise<void> {
+  await page.waitForFunction(() => window.__e2e !== undefined, { timeout: 10_000 });
+}
+
+const lockClosed = (p: Page) => p.getByTitle(/^Ende-zu-Ende verschlüsselt/);
+const home = (p: Page) => p.goto(state().baseURL + "/#/");
+const msg = (p: Page, t: string) => p.locator("article.msg:not(.sending):not(.failed)", { hasText: t });
+
+test.describe.serial("M2 Scheibe 6: mehrere Geräte je Konto im echten Browser", () => {
+  test("A2 wird per Code gekoppelt, liest und schreibt; alter Verlauf bleibt unlesbar; nach dem Entfernen liest A2 nichts Neues", async ({ browser }) => {
+    const a1 = await person(browser, "owner", "mganna");
+    const b = await person(browser, "member", "mgben");
+    await waitForDevice(a1);
+    await waitForDevice(b);
+
+    // 1. A1 und B: verschlüsselte DM mit „vorher 111“.
+    await openDM(a1, "mgben");
+    await expect(lockClosed(a1)).toBeVisible();
+    await write(a1, "vorher 111");
+    await expect(msg(a1, "vorher 111")).toBeVisible({ timeout: 5000 });
+    await openDM(b, "mganna");
+    await expect(msg(b, "vorher 111")).toBeVisible({ timeout: 5000 });
+
+    // 2. A2 meldet sich an → Balken „nicht gekoppelt“, Code anzeigen.
+    const a2 = await (await browser.newContext()).newPage();
+    clearLoginThrottle();
+    await a2.goto(state().baseURL + "/#/anmelden");
+    await a2.getByLabel("Benutzername").fill("mganna");
+    await a2.getByLabel("Passwort", { exact: true }).fill(PW);
+    await a2.getByRole("button", { name: "Anmelden" }).click();
+    await waitForDevice(a2);
+    const banner = a2.getByRole("region", { name: "Gerät nicht gekoppelt" });
+    await expect(banner).toBeVisible({ timeout: 10_000 });
+    await banner.getByRole("button", { name: "Koppeln" }).click();
+    const codeEl = a2.getByLabel("Kopplungscode");
+    await expect(codeEl).toHaveText(/^\d{3} \d{3}$/);
+    const code = (await codeEl.textContent())!.trim();
+
+    // A1 koppelt unter „Meine Geräte“: Code eingeben, Gerätename prüfen, bestätigen.
+    await (await openAccountMenu(a1)).getByRole("link", { name: "Geräte" }).click();
+    await a1.getByRole("button", { name: "Gerät koppeln" }).click();
+    const dlg = a1.getByRole("dialog", { name: "Gerät koppeln" });
+    await dlg.getByLabel("Kopplungscode").fill(code);
+    await dlg.getByRole("button", { name: /Weiter|Suchen|Prüfen/ }).click();
+    await expect(dlg.getByText(/koppeln\?/)).toBeVisible();
+    await dlg.getByRole("button", { name: "Koppeln", exact: true }).click();
+
+    // 3. A2 meldet „Gekoppelt“, Balken weg.
+    await expect(a2.getByText("Gekoppelt.")).toBeVisible({ timeout: 10_000 });
+    await a2.getByRole("dialog", { name: "Gerät koppeln" }).getByRole("button", { name: "Schließen" }).click();
+    await expect(banner).toHaveCount(0);
+
+    // B schreibt „nachher 222“ → A1 und A2 lesen es.
+    await write(b, "nachher 222");
+    await expect(msg(b, "nachher 222")).toBeVisible({ timeout: 5000 });
+    await home(a1); // A1 steht noch auf „Meine Geräte“ (ohne Seitenleiste)
+    await openDM(a1, "mgben");
+    await expect(msg(a1, "nachher 222")).toBeVisible({ timeout: 5000 });
+    await openDM(a2, "mgben");
+    await expect(msg(a2, "nachher 222")).toBeVisible({ timeout: 5000 });
+
+    // A2 schreibt „von A2 333“ → A1 und B lesen es.
+    await write(a2, "von A2 333");
+    await expect(msg(a2, "von A2 333")).toBeVisible({ timeout: 5000 });
+    await expect(msg(a1, "von A2 333")).toBeVisible({ timeout: 5000 });
+    await expect(msg(b, "von A2 333")).toBeVisible({ timeout: 5000 });
+
+    // 4. „vorher 111“ ist auf A2 als nicht entschlüsselbar markiert (kein Absturz, keine Lücke).
+    await expect(a2.getByText("Konnte nicht entschlüsselt werden.").first()).toBeVisible();
+    await expect(msg(a2, "vorher 111")).toHaveCount(0);
+
+    // 5. A1 entfernt A2 unter „Meine Geräte“; B schreibt „nach Widerruf 444“ → A1 liest es, A2 nicht.
+    await (await openAccountMenu(a1)).getByRole("link", { name: "Geräte" }).click();
+    a1.once("dialog", (d) => void d.accept());
+    const rowA2 = a1.locator("li").filter({ hasNotText: "dieses Gerät" }).filter({ has: a1.getByRole("button", { name: "Entfernen" }) });
+    await rowA2.getByRole("button", { name: "Entfernen" }).click();
+    await expect(rowA2).toHaveCount(0, { timeout: 5000 });
+
+    await write(b, "nach Widerruf 444");
+    await expect(msg(b, "nach Widerruf 444")).toBeVisible({ timeout: 10_000 });
+    await home(a1);
+    await openDM(a1, "mgben");
+    await expect(msg(a1, "nach Widerruf 444")).toBeVisible({ timeout: 5000 });
+    await a2.reload();
+    await openDM(a2, "mgben");
+    await expect(msg(a2, "nach Widerruf 444")).toHaveCount(0);
+
+    // 6. Dump: keine der Klartexte in der Datenbank.
+    const dump = pgDump();
+    for (const t of ["vorher 111", "nachher 222", "von A2 333", "nach Widerruf 444"]) expect(dump).not.toContain(t);
+  });
+});

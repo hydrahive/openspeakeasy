@@ -51,7 +51,33 @@ function clearNoteText(kind: RoomInfo["kind"]): string {
   return `Nicht Ende-zu-Ende verschlüsselt: Der Betreiber dieses Servers kann ${who} technisch lesen.`;
 }
 
-export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callBusy, e2e }: { roomId: string; user: User; rt: Realtime; conn: ConnState; unread: UnreadApi; online: Online; onCall?: StartCall; callBusy: boolean; e2e: E2E | null }) {
+export function RoomView({
+  roomId,
+  user,
+  rt,
+  conn,
+  unread,
+  online,
+  onCall,
+  callBusy,
+  e2e,
+  paired = true,
+}: {
+  roomId: string;
+  user: User;
+  rt: Realtime;
+  conn: ConnState;
+  unread: UnreadApi;
+  online: Online;
+  onCall?: StartCall;
+  callBusy: boolean;
+  e2e: E2E | null;
+  /** M2 S6 Vertrag Abschnitt 8: ist dieses Gerät (noch) nicht gekoppelt (`false`), zeigt ein verschlüsselter
+   * Raum statt des Eingabefelds denselben Hinweis wie der globale Balken (kein „Senden hat nicht
+   * geklappt“). `null`/`undefined` (noch keine Aussage) oder `true` ändern nichts am bisherigen Verhalten.
+   * Optional mit Default `true` (nur App.tsx reicht ihn echt durch; bestehende Tests brauchen ihn nicht). */
+  paired?: boolean | null;
+}) {
   const [room, setRoom] = useState<RoomInfo | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const [evs, setEvs] = useState<WireEvent[]>([]);
@@ -597,8 +623,13 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
             <div ref={bottom} />
           </div>
           {/* M2 S3 Abschnitt 4: Mitglied laut room_members, aber ohne eigenes Gerät (noch) nicht in der
-              lokalen MLS-Gruppe — kann nichts entschlüsseln/senden, bis ein anderes Gerät heilt. */}
-          {noDevice ? (
+              lokalen MLS-Gruppe — kann nichts entschlüsseln/senden, bis ein anderes Gerät heilt.
+              M2 S6 Abschnitt 8: DIESES Gerät ist (noch) nicht gekoppelt — derselbe Hinweis wie der globale
+              Balken, statt des Eingabefelds (kein „Senden hat nicht geklappt“, der Composer kommt gar
+              nicht erst zum Versuch). */}
+          {room.mls_enabled && paired === false ? (
+            <p className="hint">Dieses Gerät ist noch nicht gekoppelt – verschlüsselte Unterhaltungen sind hier nicht lesbar.</p>
+          ) : noDevice ? (
             <p className="hint">Du kannst diesen Raum noch nicht lesen (kein Gerät).</p>
           ) : canSend ? (
             <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} files={files} onFiles={addFiles} onDropFile={dropFile} mentionsEnabled={!room.mls_enabled} />
@@ -625,7 +656,9 @@ export function RoomView({ roomId, user, rt, conn, unread, online, onCall, callB
                   <OutgoingView key={o.txn} o={o} retry={retry} />
                 ))}
             </div>
-            {canSend && !threadRoot.deleted ? (
+            {room.mls_enabled && paired === false ? (
+              <p className="hint">Dieses Gerät ist noch nicht gekoppelt – verschlüsselte Unterhaltungen sind hier nicht lesbar.</p>
+            ) : canSend && !threadRoot.deleted ? (
               <Composer label="Antwort schreiben" boxId="reply" boxLabel="Antwort" value={replyText} onChange={setReplyText} onSend={() => void submit(threadRoot.root.event_id)} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} mentionsEnabled={!room.mls_enabled} />
             ) : (
               <p className="hint">{threadRoot.deleted ? "Die Ursprungsnachricht wurde gelöscht. Antworten sind nicht mehr möglich." : ""}</p>

@@ -4,7 +4,7 @@
 // NICHT geändert, nur hier eingebunden) und wird per dynamischem `import()` geladen, damit ts-mls/HPKE/
 // noble (ca. 25 KB gzip) nicht im Startbundle landen, sondern erst nach der Anmeldung nachgeladen werden.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { guessDeviceName, type User } from "./api";
 import type { Realtime } from "./realtime";
 import type { E2E } from "./e2e";
@@ -82,6 +82,22 @@ function loadE2EModule(): Promise<E2EModule> {
   return loadingModule;
 }
 
+/** Rückgabe von `useE2EDevice` (M2 S6 Vertrag Abschnitt 8: Grundlage für den Balken "nicht gekoppelt" und
+ * die Code-Anzeige). `paired` ist `null`, solange `init` noch läuft/die Sitzung noch nicht bereit ist (noch
+ * keine Aussage möglich — die Oberfläche zeigt dann weder Balken noch "Gekoppelt"), sonst der zuletzt von
+ * `init`/`finishPairing`/`refreshPaired` gemeldete Stand. */
+export interface E2EDeviceState {
+  e2e: E2E | null;
+  paired: boolean | null;
+  /** `deviceId` DIESES Geräts (M2 S6 Vertrag Abschnitt 8: "dieses Gerät"-Markierung in der Geräteliste auf
+   * `pages/Devices.tsx`) — `null`, solange `init` noch läuft/fehlgeschlagen ist. */
+  deviceId: string | null;
+  /** Fragt den aktuellen Kopplungsstand dieses Geräts erneut ab (ohne vollen `init`-Durchlauf) — für die
+   * Code-Anzeige: nach jedem `e2e.pairing_completed`-Weckruf bzw. alle 3 s, solange sie offen ist (Vertrag
+   * Abschnitt 2e). Ändert `paired` nur, wenn sich wirklich etwas geändert hat (kein unnötiges Rendern). */
+  refreshPaired: () => Promise<boolean>;
+}
+
 /**
  * Registriert das Gerät still, sobald ein Konto angemeldet ist, füllt KeyPackages nach, wenn der Server
  * `e2e.key_packages_low` meldet, und holt neue Welcomes ab (nach `init` einmal, dann bei jedem `mls.welcome`-
@@ -91,9 +107,9 @@ function loadE2EModule(): Promise<E2EModule> {
  * Gibt die bereite `E2E`-Sitzung zurück (oder `null`, solange `init` noch läuft oder fehlgeschlagen ist),
  * damit die Oberfläche (RoomView, M2 S2 Teil 2) verschlüsseln/entschlüsseln kann, ohne selbst eine zweite
  * Sitzung zu öffnen (ein Gerätespeicher je Konto und Tab, IndexedDB erlaubt keine zwei offenen Instanzen
- * desselben Namens sinnvoll parallel).
+ * desselben Namens sinnvoll parallel). Dazu `paired`/`refreshPaired` (M2 S6 Vertrag Abschnitt 8).
  */
-export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null {
+export function useE2EDevice(rt: Realtime | null, user: User | null): E2EDeviceState {
   // Verhindert ein zweites init() für dasselbe Konto in dieser Tab-Lebenszeit (StrictMode doppelt mountet,
   // erneutes Rendern mit demselben Nutzer usw.) — init() selbst ist idempotent, aber ein zweiter Lauf wäre
   // unnötige Arbeit (neue KeyPackages generieren kostet Zeit). Hält außerdem EINE E2E-Instanz je Konto:
@@ -105,6 +121,11 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null
   const replenishing = useRef(false);
   // joinFromWelcomes läuft über `joinWelcomes` (Kette auf Modulebene, nie parallel).
   const [ready, setReady] = useState<E2E | null>(null);
+  // M2 S6 Vertrag Abschnitt 8: `null` = noch keine Aussage möglich (init läuft noch); `false`/`true` danach
+  // der zuletzt bekannte Stand. Eigener State statt aus `ready` abgeleitet, weil `refreshPaired` ihn auch
+  // ändern muss, OHNE `ready` (die E2E-Instanz selbst) neu zu setzen.
+  const [paired, setPaired] = useState<boolean | null>(null);
+  const [deviceId, setDeviceId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -112,6 +133,8 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null
       // denn erst init() bindet das vorhandene Gerät an die NEUE Sitzung (sonst 403 device_required).
       session.current = null;
       setReady(null);
+      setPaired(null);
+      setDeviceId(null);
       return;
     }
     if (session.current?.userId === user.id) return; // schon versucht (erfolgreich oder nicht) für dieses Konto
@@ -136,6 +159,8 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null
         await joinWelcomes(e2e, "nach init");
         if (cancelled) return;
         setReady(e2e);
+        setPaired(result.paired);
+        setDeviceId(result.deviceId);
       } catch (e) {
         if (cancelled) return;
         // Zweitgerät eines bestehenden Kontos (Server antwortet account_key_mismatch, in src/e2e/api.ts auf
@@ -172,8 +197,27 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2E | null
       }
       if (msg.type === "mls.welcome") void joinWelcomes(s.e2e, "mls.welcome");
       if (msg.type === "e2e.device_list_changed") notifyDeviceListChanged(msg.userId);
+      // M2 S6 Vertrag Abschnitt 2d/8: Weckruf an GENAU Ns Sitzung, sobald A die Kopplung beglaubigt hat —
+      // sofort `finishPairing` versuchen (die Oberfläche ruft `startPairing` selbst auf und kennt die
+      // `pairingId`; dieser Hook merkt sich keine, `finishPairing` prüft das selbst gegen `pendingPairing`
+      // und wirft harmlos, falls es eine ANDERE/keine laufende Anfrage betrifft).
+      if (msg.type === "e2e.pairing_completed") {
+        void s.e2e
+          .finishPairing(msg.pairingId)
+          .then(() => s.e2e.isPaired())
+          .then(setPaired)
+          .catch(() => undefined); // noch nicht die eigene/noch nicht fertige Anfrage: kein Fehler fürs UI
+      }
     });
   }, [rt, user]);
 
-  return ready;
+  const refreshPaired = useCallback(async (): Promise<boolean> => {
+    const e2e = session.current?.e2e;
+    if (!e2e) return false;
+    const p = await e2e.isPaired();
+    setPaired(p);
+    return p;
+  }, []);
+
+  return useMemo(() => ({ e2e: ready, paired, deviceId, refreshPaired }), [ready, paired, deviceId, refreshPaired]);
 }

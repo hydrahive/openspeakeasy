@@ -182,6 +182,20 @@ export interface E2E {
    * eigenen Kontoschlüssel. Bei `409 version_conflict` wie `approvePairing`: neu lesen, neu bauen, genau
    * ein weiterer Versuch. Das eigene Gerät widerrufen ist erlaubt (Vertrag: "Abmelden mit Gerät vergessen"). */
   revokeDevice(deviceId: DeviceId): Promise<void>;
+  /** Endpunkt 7 (Vertrag Abschnitt 7, "Kein gekoppeltes Gerät mehr"): widerruft ALLE Geräte des Kontos,
+   * löscht Kontoschlüssel und Geräteliste serverseitig (Sitzung mit Passwort-Bestätigung). Dieses Gerät
+   * startet danach wie ein ERSTES Gerät: lokaler Speicher wird geleert (`wipe`) und sofort neu `init`et,
+   * mit frischem Kontoschlüssel (wie beim allerersten Gerät eines neuen Kontos). `displayName` kommt vom
+   * Aufrufer (Oberfläche, z. B. `guessDeviceName()` aus `../api`) — diese Datei errät ihn nicht selbst
+   * (Bundle-Trennung: `e2e/` importiert nichts aus dem übrigen Client). Nach erfolgreichem Rückgabewert
+   * ist diese `E2E`-Instanz wieder normal nutzbar (`paired: true`), OHNE dass der Aufrufer eine neue
+   * Instanz erzeugen muss. */
+  resetAccount(password: string, displayName: string): Promise<{ deviceId: DeviceId; paired: boolean }>;
+  /** Wie `init()`s `paired`-Rückgabewert, aber OHNE Netzwerkzugriff (nur ein lokaler Blick in den
+   * Gerätespeicher) — für die Oberfläche (M2 S6 Vertrag Abschnitt 8): nach einem `e2e.pairing_completed`-
+   * Weckruf bzw. alle 3 s, solange die Code-Anzeige offen ist, `finishPairing` versuchen und DANACH mit
+   * `isPaired()` prüfen, ob es wirklich geklappt hat (statt den ganzen `init`-Ablauf zu wiederholen). */
+  isPaired(): Promise<boolean>;
 }
 
 /** Ergebnis von `lookupPairing` (Endpunkt 2c) — alles, was `approvePairing` ohne weiteren Netzwerkzugriff
@@ -781,6 +795,26 @@ class E2EImpl implements E2E {
         throw e instanceof E2EError || e instanceof Error ? e : new E2EError("server", String(e));
       }
     }
+  }
+
+  async resetAccount(password: string, displayName: string): Promise<{ deviceId: DeviceId; paired: boolean }> {
+    const userId = this.userId;
+    try {
+      await this.api.resetAccount({ password });
+    } catch (e) {
+      throw e instanceof E2EError ? e : new E2EError("server", String(e));
+    }
+    // Vertrag Abschnitt 7: "Das aktuelle Gerät startet danach wie ein erstes Gerät (neuer Kontoschlüssel)."
+    // Lokal heißt das: der ALTE (jetzt serverseitig widerrufene) Gerätespeicher muss weg, sonst würde das
+    // nächste init() `existingDeviceId` wiederfinden und versuchen, ein längst gelöschtes Gerät neu an die
+    // Sitzung zu binden (404 device_not_found) statt ein frisches erstes Gerät zu registrieren.
+    await this.wipe();
+    const result = await this.init({ userId, displayName });
+    return { deviceId: result.deviceId, paired: result.paired };
+  }
+
+  async isPaired(): Promise<boolean> {
+    return (await this.store().getSecret("account")) !== undefined;
   }
 
   /** Liefert den 32-Byte-Ed25519-Seed des Kontoschlüssels (für `sealAccountKey`, Vertrag Abschnitt 3:

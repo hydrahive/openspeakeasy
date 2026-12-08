@@ -164,4 +164,17 @@ describe("RoomView: M2 S3 Teil B", () => {
     render(<RoomView roomId="!raum:srv" user={user} rt={fakeRt()} conn="online" unread={{ map: new Map(), clear: vi.fn() } as never} online={new Set()} callBusy={false} e2e={fakeE2E()} />);
     await expect(screen.findByRole("button", { name: "Raum verlassen" })).resolves.toBeTruthy();
   });
+
+  it("M2 S6 Abschnitt 8: ein noch nicht gekoppeltes Gerät zeigt in einem verschlüsselten Raum denselben Hinweis statt des Eingabefelds", async () => {
+    stubRoomsApi([]);
+    render(<RoomView roomId="!raum:srv" user={user} rt={fakeRt()} conn="online" unread={{ map: new Map(), clear: vi.fn() } as never} online={new Set()} callBusy={false} e2e={fakeE2E()} paired={false} />);
+    await expect(screen.findByText("Dieses Gerät ist noch nicht gekoppelt – verschlüsselte Unterhaltungen sind hier nicht lesbar.")).resolves.toBeTruthy();
+    expect(screen.queryByLabelText("Nachricht", { exact: true })).toBeNull();
+  });
+
+  it("M2 S6 Abschnitt 8: paired=true (Default) zeigt weiterhin den Composer, keine Regression", async () => {
+    stubRoomsApi([]);
+    render(<RoomView roomId="!raum:srv" user={user} rt={fakeRt()} conn="online" unread={{ map: new Map(), clear: vi.fn() } as never} online={new Set()} callBusy={false} e2e={fakeE2E()} />);
+    await expect(screen.findByLabelText("Nachricht", { exact: true })).resolves.toBeTruthy();
+  });
 });

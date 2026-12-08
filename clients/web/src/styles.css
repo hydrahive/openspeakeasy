@@ -305,6 +305,15 @@ dialog .row.end { display: flex; gap: .5rem; justify-content: flex-end; grid-tem
 .call-bar .call-actions { margin-left: auto; gap: .5rem; }
 .call-bar .call-actions select { width: auto; }
 
+/* M2 Scheibe 6 (Mehrere Geräte): Balken "nicht gekoppelt", Code-Anzeige, Abschnitt "Verschlüsselte Geräte"
+   auf Meine Geräte, im selben Stil wie der Anruf-Banner (.call-banner). */
+.pairing-banner { margin: .5rem 14px; border-color: var(--warn, #c98a2b); display: flex; gap: .75rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.pairing-code { font-size: 2rem; font-weight: 700; letter-spacing: .1em; text-align: center; margin: .75rem 0; }
+.pairing-done { color: var(--ac); font-weight: 600; }
+.devices-e2e { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.devices-e2e h2 { margin-top: 0; }
+p.warn { color: var(--bad); }
+
 @media (max-width: 1000px) {
   .app-shell, .app-shell.with-members { grid-template-columns: 56px 200px 1fr; }
   .members { display: none; }

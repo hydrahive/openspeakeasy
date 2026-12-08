@@ -2,7 +2,7 @@
 titel: Web-Client (Desktopbrowser)
 zielgruppe: Nutzer
 stand: aktuell
-geprüft: 2026-12-07
+geprüft: 2026-12-08
 seit: M1
 vorlage: client
 ---
@@ -154,9 +154,21 @@ Ein **privater** Raum (nicht offen, nicht Direktnachricht) lässt sich zusätzli
 - **Raum verlassen:** In einem privaten Raum (nicht in einer Direktnachricht, nicht in einem offenen Raum) steht unten **„Raum verlassen“** — für jede Rolle, auch für einen Besitzer. Nach Bestätigung bist du sofort kein Mitglied mehr und siehst den Raum nicht mehr in deiner Kanalliste.
 - **Grenze:** Höchstens **50 Mitglieder** in einem Ende-zu-Ende-verschlüsselten Raum; ein 51. Hinzufügen wird abgelehnt.
 
+### Mehrere Geräte
+
+Seit dieser Version kannst du ein **zweites (oder weiteres) Gerät koppeln** und darauf dieselben verschlüsselten Direktnachrichten und privaten Räume lesen und schreiben wie auf deinem ersten Gerät.
+
+- **Erkennen:** Meldest du dich auf einem neuen Gerät an, dessen Konto schon einen Kontoschlüssel hat, zeigt dieses Gerät oben einen dezenten Balken: „Dieses Gerät ist noch nicht gekoppelt – verschlüsselte Unterhaltungen sind hier nicht lesbar. [Koppeln]“. In einer verschlüsselten Direktnachricht oder einem verschlüsselten Raum steht derselbe Hinweis statt des Eingabefelds.
+- **Koppeln — auf dem NEUEN Gerät (N):** Klicke im Balken auf **Koppeln** (oder öffne **Meine Geräte → Gerät koppeln**). Es erscheint ein großer, sechsstelliger **Kopplungscode** mit Ablaufzeit.
+- **Koppeln — auf einem bereits gekoppelten Gerät (A):** Öffne **Meine Geräte → Gerät koppeln**, gib den Code von N ein und bestätige **Weiter**. Es erscheint der **Gerätename** von N; nach **Koppeln** ist N beglaubigt.
+- **Fertig:** N zeigt kurz darauf „Gekoppelt“, der Balken verschwindet. Ab jetzt nimmt jede verschlüsselte Gruppe, die ein Gerät dieses Kontos teilt, N automatisch als weiteres Mitglied auf — du musst dafür nichts tun.
+- **Entfernen:** Unter **Meine Geräte → Verschlüsselte Geräte** steht neben jedem Gerät **Entfernen** (mit Rückfrage). Ein entferntes Gerät kann danach keine neuen verschlüsselten Nachrichten mehr lesen. Ob es den schon gelesenen Verlauf weiter anzeigt, ist nicht zugesichert — entferne ein verlorenes Gerät deshalb trotzdem sofort.
+- **Kein gekoppeltes Gerät mehr?** Hast du alle Browserdaten verloren und kein anderes gekoppeltes Gerät zur Hand, bietet **Meine Geräte** statt der Geräteliste den Knopf **Verschlüsselung zurücksetzen** (Passwort-Bestätigung Pflicht). **Achtung:** Das macht alle bisherigen verschlüsselten Verläufe auf **allen** Geräten dieses Kontos unlesbar — nutze es nur als letzten Ausweg.
+- **Grenzen:** Alter Verlauf von **vor** der Kopplung bleibt auf dem neu gekoppelten Gerät für immer unlesbar (Eigenschaft der Verschlüsselung, keine Einstellung). Beim Koppeln vertraust du dem **Server**, dass er bei der Code-Abfrage das richtige Gerät zeigt — eine Prüfsumme/Sicherheitsnummer zum Gegenlesen gibt es noch nicht, kommt mit einer späteren Version.
+
 ### Geräte ansehen und abmelden
 
-Im Menü der Nutzerleiste (Zahnrad) unter **Geräte** siehst du alle Geräte, auf denen du angemeldet bist, mit Anmelde- und letzter Aktivitätszeit. Das aktuelle Gerät ist mit „dieses Gerät“ markiert.
+Im Menü der Nutzerleiste (Zahnrad) unter **Geräte** siehst du alle Geräte, auf denen du angemeldet bist, mit Anmelde- und letzter Aktivitätszeit. Das aktuelle Gerät ist mit „dieses Gerät“ markiert. Darunter, im Abschnitt **Verschlüsselte Geräte**, verwaltest du die Kopplung (siehe [Mehrere Geräte](#mehrere-geräte) oben).
 
 - **Abmelden** bei einem anderen Gerät beendet dessen Anmeldung **sofort**; das Gerät muss sich neu anmelden.
 - **Hier abmelden** beendet die Anmeldung auf dem Gerät, an dem du sitzt, und führt zur Anmeldeseite.
@@ -267,7 +279,7 @@ Der Web-Client hat in dieser Version **keine Einstellungsseite**. Das **Mikrofon
 - **Gespräche nur zu zweit**, ohne Video, ohne Halten, ohne Weiterleiten und ohne Liste verpasster Anrufe.
 - Es gibt **keine Passwort-Wiederherstellung per E-Mail**, keine Zwei-Faktor-Anmeldung und keine Anmeldung ohne Einladung.
 - Der Gerätename wird aus der Browserkennung geraten und kann ungenau sein.
-- **Verschlüsselte Direktnachrichten und private Räume nur mit einem Gerät je Konto:** ein zweites Gerät desselben Kontos bleibt außen vor (siehe [Verschlüsselte Direktnachrichten](#verschlüsselte-direktnachrichten)); Unterstützung für mehrere Geräte kommt mit einer späteren Scheibe. Abmelden und wieder Anmelden im **selben Browser** ist unschädlich (seit 2026-12-08; vorher schlug danach das Senden in verschlüsselten Direktnachrichten mit „Senden hat nicht geklappt“ fehl). **Lösche aber nicht die Websitedaten:** Verlust der Browserdaten bedeutet Verlust des Zugriffs auf den bisherigen verschlüsselten Verlauf, es gibt noch keine Sicherung des Schlüsselmaterials.
+- **Mehrere Geräte (siehe [Mehrere Geräte](#mehrere-geräte) oben):** Alter Verlauf von vor der Kopplung bleibt auf dem neuen Gerät für immer unlesbar. Beim Koppeln vertraust du dem Server, dass er bei der Code-Abfrage das richtige Gerät zeigt; eine Sicherheitsnummer zum Gegenlesen gibt es noch nicht. War ein Gerät offline, während ein anderes gekoppelt **und** wieder entfernt wurde, kann seine verschlüsselte Gruppe vorübergehend hängen bleiben, bis es die Mitgliederliste neu abgleicht. Abmelden und wieder Anmelden im **selben Browser** ist unschädlich. **Lösche aber nicht die Websitedaten:** Verlust der Browserdaten ohne ein zweites gekoppeltes Gerät bedeutet Verlust des Zugriffs auf den bisherigen verschlüsselten Verlauf (Ausweg: **Verschlüsselung zurücksetzen**, macht ihn aber auch auf allen anderen Geräten unlesbar).
 
 ## Änderungen
 

@@ -14,6 +14,7 @@ import { titleFor, totals, useUnread } from "./unread";
 import { useOnline } from "./presence";
 import { CallBar, CallEndedNotice, IncomingCallBanner, useCallSession, useMicDevices } from "./components/Calls";
 import { AuthScreen } from "./components/AuthScreen";
+import { PairingBanner } from "./components/Pairing";
 import { Logo } from "./icons/Logo";
 import { useE2EDevice } from "./e2eDevice";
 
@@ -80,7 +81,7 @@ export function App() {
   // M2 Scheibe 1 (ADR 0016): stille Geräteregistrierung samt KeyPackages, siehe e2eDevice.ts. M2 Scheibe 2
   // Teil 2: `e2e` ist die bereite Sitzung (oder `null`, solange init() noch läuft/fehlgeschlagen ist) für
   // RoomView, um verschlüsselte DMs zu öffnen/senden/empfangen.
-  const e2e = useE2EDevice(rt, auth.state === "user" ? auth.user : null);
+  const { e2e, paired, deviceId, refreshPaired } = useE2EDevice(rt, auth.state === "user" ? auth.user : null);
 
   // Anrufe (Scheibe 6): nur, wenn der Server sie anbietet (calls_enabled). Eine Sitzung je App, über
   // alle Seiten hinweg gültig — das Klingeln und die Anrufleiste müssen sichtbar bleiben, egal welche
@@ -154,12 +155,13 @@ export function App() {
       {user && callsEnabled && (
         <CallEndedNotice reason={callSession.view.endedReason} micError={callSession.micError} onDismissReason={callSession.dismissEndedReason} onDismissMicError={callSession.dismissMicError} />
       )}
+      {user && <PairingBanner e2e={e2e} paired={paired} refreshPaired={refreshPaired} />}
       {!user && (
         <AuthScreen>{route.name === "invite" ? <Register token={route.token} serverName={serverName} onDone={signedIn} /> : <Login serverName={serverName} onDone={signedIn} />}</AuthScreen>
       )}
       {user && route.name === "devices" && (
         <main className="standalone">
-          <Devices onEndedCurrent={signedOut} />
+          <Devices onEndedCurrent={signedOut} e2e={e2e} paired={paired} deviceId={deviceId} refreshPaired={refreshPaired} />
         </main>
       )}
       {user && route.name === "invites" && (
@@ -205,6 +207,7 @@ export function App() {
                 onCall={callsEnabled ? callSession.startCall : undefined}
                 callBusy={callSession.view.call !== null}
                 e2e={e2e}
+                paired={paired}
               />
             )}
           </main>
