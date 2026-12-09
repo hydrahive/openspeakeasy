@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"openspeakeasy/internal/db"
+	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/password"
 )
 
@@ -616,8 +617,13 @@ func (s *Service) RevokeSession(ctx context.Context, userID, sessionID int64) er
 	return nil
 }
 
-// ChangePassword ändert das Passwort und beendet alle anderen Sitzungen.
-func (s *Service) ChangePassword(ctx context.Context, userID int64, current, next string, keepSession int64) error {
+// ChangePassword ändert das Passwort und beendet alle anderen Sitzungen. backupWrap ist optional
+// (Vertrag M2 S5 Abschnitt 4a: "Der Client packt mit dem neuen Passwort neu ein ... und schickt die
+// Einpackung in derselben Anfrage mit"); nil heißt: keine Einpackung mitschicken (Gerät kennt den
+// Sicherungsschlüssel nicht lokal, oder es gibt noch keine Verlaufssicherung). Passwort und
+// Einpackung werden in EINER Transaktion geschrieben, damit es kein Zeitfenster gibt, in dem beide
+// nicht zusammenpassen.
+func (s *Service) ChangePassword(ctx context.Context, userID int64, current, next string, keepSession int64, backupWrap *e2e.PutBackupWrapInput) error {
 	var username, hash string
 	if err := s.db.Pool.QueryRow(ctx, "SELECT username, password_hash FROM users WHERE id = $1", userID).Scan(&username, &hash); err != nil {
 		return err
@@ -655,6 +661,11 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, current, nex
 	if _, err := tx.Exec(ctx, "UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL", userID, keepSession); err != nil {
 		return err
 	}
+	if backupWrap != nil {
+		if err := e2e.WriteBackupWrapTx(ctx, tx, userID, *backupWrap); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }
 
@@ -677,7 +688,11 @@ func (s *Service) ResetPassword(ctx context.Context, username string) (string, e
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id int64
-	if err := tx.QueryRow(ctx, "UPDATE users SET password_hash = $1 WHERE username = $2 RETURNING id", hash, username).Scan(&id); err != nil {
+	// password_reset_at (M2 S5, Vertrag Abschnitt 4a/8): markiert, dass ein ADMIN das Passwort
+	// zurückgesetzt hat (nicht der Nutzer selbst über ChangePassword) — die password-Einpackung des
+	// Sicherungsschlüssels gilt ab diesem Zeitpunkt als veraltet (wrap_stale), bis ein gekoppeltes
+	// Gerät sich mit dem neuen Passwort anmeldet und automatisch neu einpackt.
+	if err := tx.QueryRow(ctx, "UPDATE users SET password_hash = $1, password_reset_at = now() WHERE username = $2 RETURNING id", hash, username).Scan(&id); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNotFound
 		}

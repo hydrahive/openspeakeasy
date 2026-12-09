@@ -27,6 +27,7 @@ import (
 
 	"openspeakeasy/internal/blobs"
 	"openspeakeasy/internal/db"
+	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/events"
 	"openspeakeasy/internal/ids"
 	"openspeakeasy/internal/rights"
@@ -665,6 +666,14 @@ func (s *Service) changeMemberTx(ctx context.Context, a Actor, r *Room, uid int6
 				return err
 			}
 			changed = tag.RowsAffected() > 0
+			if changed {
+				// Verlaufssicherung (M2 S5, Vertrag Abschnitt 10a): Entfernt aus einem Raum räumt der
+				// Server die Sicherungsdatensätze DIESES Kontos für DIESEN Raum ab — ohne Mitgliedschaft
+				// darf das Konto den Raum nicht mehr lesen (room.read), die Sicherung wäre toter Speicher.
+				if _, err := tx.Exec(ctx, `DELETE FROM e2e_backup_records WHERE user_id = $1 AND room_pk = $2`, uid, r.pk); err != nil {
+					return err
+				}
+			}
 		}
 		if r.MLSEnabled && changed {
 			if err := s.appendMemberEventTx(ctx, tx, r, a, username, add); err != nil {
@@ -881,6 +890,12 @@ func (s *Service) SendEnc(ctx context.Context, a Actor, roomID, typ, enc string,
 			// Signatur, Hash und Kette bleiben; die Datenbank erzwingt, dass ein geschwärztes Ereignis leer ist.
 			if _, err := tx.Exec(ctx, `UPDATE events SET content = '{}', content_salt = ''
 				WHERE room_pk = $1 AND (event_id = $2 OR (type = $3 AND target = $2))`, r.pk, p.target, TypeEdit); err != nil {
+				return err
+			}
+			// Verlaufssicherung (M2 S5, Vertrag Abschnitt 3.3): Löschen entfernt die Sicherungsdatensätze
+			// ALLER Konten für diese Nachricht in derselben Transaktion — sonst bliebe der Text bei jedem
+			// liegen, dessen Geräte die Löschung nie mitbekommen (offline, entfernt).
+			if err := e2e.DeleteBackupRecordsForEvent(ctx, tx, r.pk, p.target); err != nil {
 				return err
 			}
 		}

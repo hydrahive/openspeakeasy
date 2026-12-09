@@ -200,6 +200,7 @@ func (s *Server) routes() []Route {
 	all := append(append(append(base, s.routesAuth()...), s.routesRooms()...), append(s.routesAttachments(), s.routesWS()...)...)
 	all = append(all, s.routesAdmin()...)
 	all = append(all, s.routesE2E()...)
+	all = append(all, s.routesE2EBackup()...)
 	all = append(all, s.routesPairing()...)
 	all = append(all, s.routesAgents()...)
 	all = append(all, s.routesMCP()...)

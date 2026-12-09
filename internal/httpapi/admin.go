@@ -27,13 +27,18 @@ type adminUserJSON struct {
 	CreatedAt      time.Time  `json:"created_at"`
 	LastLoginAt    *time.Time `json:"last_login_at,omitempty"`
 	ActiveSessions int        `json:"active_sessions"`
+	// HasRecoveryKey (M2 S5, Vertrag Abschnitt 9): "ein interner Weg, mit dem die Verwaltung
+	// erfährt, ob ein Konto eine recovery-Einpackung hat" — Grundlage für die Admin-Warnung vor
+	// reset-password (Abschnitt 4d). false auch, wenn e2e nicht verdrahtet ist (s.e2e == nil).
+	HasRecoveryKey bool `json:"has_recovery_key"`
 }
 
-func (s *Server) adminUserView(u accounts.AdminUser) adminUserJSON {
+func (s *Server) adminUserView(u accounts.AdminUser, hasRecoveryKey bool) adminUserJSON {
 	return adminUserJSON{
 		ID: "@" + u.Username + ":" + s.cfg.ServerName, Username: u.Username, DisplayName: u.DisplayName,
 		Owner: u.Role == accounts.RoleOwner, Disabled: u.Disabled, LockedUntil: u.LockedUntil,
 		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt, ActiveSessions: u.ActiveSessions,
+		HasRecoveryKey: hasRecoveryKey,
 	}
 }
 
@@ -66,16 +71,28 @@ func (s *Server) routesAdmin() []Route {
 	return []Route{
 		{
 			Method: "GET", Path: "/api/v1/admin/users", Auth: "Sitzung, Rolle Besitzer", Since: "M1",
-			Summary: "Listet alle Konten mit Zustand: Rolle, Sperre, Anmeldesperre (`locked_until`, falls nach 10 Fehlversuchen in 10 Minuten gesperrt), Erstellung, letzte Anmeldung (`last_login_at`, falls schon einmal angemeldet) und Zahl aktiver Sitzungen.",
+			Summary: "Listet alle Konten mit Zustand: Rolle, Sperre, Anmeldesperre (`locked_until`, falls nach 10 Fehlversuchen in 10 Minuten gesperrt), Erstellung, letzte Anmeldung (`last_login_at`, falls schon einmal angemeldet), Zahl aktiver Sitzungen und `has_recovery_key` (M2 S5: ob eine Verlaufssicherung mit Wiederherstellungsschlüssel existiert, Grundlage für die Warnung vor `reset-password`).",
 			handler: s.auth(true, func(w http.ResponseWriter, r *http.Request) {
 				list, err := s.accounts.ListAdminUsers(r.Context())
 				if err != nil {
 					s.handleServiceErr(w, r, err)
 					return
 				}
+				var hasRecovery map[int64]bool
+				if s.e2e != nil {
+					ids := make([]int64, 0, len(list))
+					for _, u := range list {
+						ids = append(ids, u.ID)
+					}
+					hasRecovery, err = s.e2e.HasRecoveryWrapForUsers(r.Context(), ids)
+					if err != nil {
+						s.handleServiceErr(w, r, err)
+						return
+					}
+				}
 				out := make([]adminUserJSON, 0, len(list))
 				for _, u := range list {
-					out = append(out, s.adminUserView(u))
+					out = append(out, s.adminUserView(u, hasRecovery[u.ID]))
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"users": out})
 			}),

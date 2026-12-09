@@ -238,6 +238,16 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"GET /api/v1/admin/agents": true, "POST /api/v1/admin/agents/{id}/disable": true, "POST /api/v1/admin/agents/{id}/enable": true,
 		"GET /api/v1/e2e/welcomes":        false,
 		"POST /api/v1/rooms/{room}/leave": false,
+		// Verlaufssicherung (M2 S5, Vertrag Abschnitt 5): nur Menschen (authHuman), da ein Agent
+		// keinen eigenen Schlüsselbund hat, den er sichern könnte; den Raumzugriff je Datensatz prüft
+		// backup_test.go im Detail.
+		"POST /api/v1/e2e/backup/records":              false,
+		"POST /api/v1/e2e/backup/records/batch":        false,
+		"DELETE /api/v1/e2e/backup/records/{event_id}": false,
+		"GET /api/v1/e2e/backup/records":               false,
+		"GET /api/v1/e2e/backup/wrap":                  false,
+		"PUT /api/v1/e2e/backup/wrap":                  false,
+		"DELETE /api/v1/e2e/backup/wrap":               false,
 		// MCP S1 (Vertrag Abschnitt 1): nur per Bearer (Agenten-Schlüssel); ein Mensch per Cookie
 		// bekommt 401 wie ohne Anmeldung — Docs() listet nur den dokumentierten POST-Endpunkt
 		// (GET/DELETE /mcp sind Transport-Fehler, nicht Teil der REST-Tabelle, siehe mcp_test.go).
@@ -275,6 +285,9 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"PUT /api/v1/dm/{username}": true, // rights.DMCreate lehnt Agenten ab (vor jeder Raumprüfung)
 		"GET /api/v1/agents":        true, "POST /api/v1/agents": true, "DELETE /api/v1/agents/{id}": true,
 		"POST /api/v1/agents/{id}/keys": true, "DELETE /api/v1/agents/{id}/keys/{key_id}": true,
+		"POST /api/v1/e2e/backup/records": true, "POST /api/v1/e2e/backup/records/batch": true,
+		"DELETE /api/v1/e2e/backup/records/{event_id}": true, "GET /api/v1/e2e/backup/records": true,
+		"GET /api/v1/e2e/backup/wrap": true, "PUT /api/v1/e2e/backup/wrap": true, "DELETE /api/v1/e2e/backup/wrap": true,
 	}
 	agentDurch := map[string]bool{
 		"GET /api/v1/me": true, "GET /api/v1/rooms": true, "GET /api/v1/rooms/{room}/events": true, "POST /api/v1/rooms/{room}/events": true,
@@ -293,6 +306,7 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		path = strings.ReplaceAll(path, "{user_id}", "@nobody:a.example.org")
 		path = strings.ReplaceAll(path, "{pairing_id}", "AAAAAAAAAAAAAAAA")
 		path = strings.ReplaceAll(path, "{key_id}", "1")
+		path = strings.ReplaceAll(path, "{event_id}", "$xEvent1")
 		if r := e.do(method, path, map[string]any{}, nil); r.Code != 401 {
 			t.Errorf("%s ohne Anmeldung: %d statt 401", k, r.Code)
 		}
