@@ -300,12 +300,6 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	} else if ck, err := r.Cookie(s.cookieName(r)); err == nil {
 		conn.token = ck.Value
 	}
-	u := userFrom(r)
-	uv := s.userView(u)
-	if err := conn.write(wsOut{Type: "ready", User: &uv}); err != nil {
-		return
-	}
-
 	// Solange diese Verbindung offen ist, gilt das Konto als online (auch ohne watch_presence: Wer nur
 	// mitliest, ist trotzdem da).
 	leave := s.presence.Join(a.Username)
@@ -330,6 +324,15 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	// e2e.device_list_changed (an alle Sitzungen).
 	unregisterE2E := s.e2eConns.register(a.SessionID, conn)
 	defer unregisterE2E()
+
+	// „ready“ erst, wenn die Verbindung überall angemeldet ist (online, Anrufe, E2E). Vorher ging es als
+	// Erstes raus: Wer gleich danach handelte (z. B. ein anderer Tab ruft an), traf auf „nicht erreichbar“
+	// (call_offline) — gesehen als Wackler in TestVoiceJoinLeavesPreviousRoomAndEndsCall.
+	u := userFrom(r)
+	uv := s.userView(u)
+	if err := conn.write(wsOut{Type: "ready", User: &uv}); err != nil {
+		return
+	}
 	s.calls.ConnectionBack(a.Username)
 	if cur, ok := s.calls.Current(a.Username); ok {
 		conn.sendCallEvent(calls.Event{To: a.Username, Kind: callEventKindFor(cur, a.Username), Call: cur})
