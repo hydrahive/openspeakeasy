@@ -11,6 +11,7 @@ export type Route =
   | { name: "password" }
   | { name: "notify" }
   | { name: "admin" }
+  | { name: "agents" }
   | { name: "room"; id: string }
   | { name: "setup" };
 
@@ -41,6 +42,8 @@ export function parseRoute(hash: string): Route {
       return { name: "notify" };
     case "verwaltung":
       return { name: "admin" };
+    case "agenten":
+      return { name: "agents" };
     case "raum": {
       let id = rest.join("/");
       try {

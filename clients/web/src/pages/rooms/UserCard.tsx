@@ -6,7 +6,7 @@
 //    Entsperren, Anmeldesperre aufheben, Sitzungen beenden).
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { adminApi, api, type Member } from "../../api";
-import { Avatar, Button, errorText } from "../../components/ui";
+import { AgentBadge, Avatar, Button, errorText } from "../../components/ui";
 import { navigate } from "../../route";
 import { isOnline, presenceLabel, type Online } from "../../presence";
 import type { StartCall } from "./shared";
@@ -42,6 +42,7 @@ export function UserCard({
   const isSelf = m.username === me;
   const name = m.display_name || m.username;
   const on = isOnline(online, m.username);
+  const isAgent = m.kind === "agent";
 
   // Schließen mit Esc und mit Klick daneben; Fokus geht beim Öffnen in die Karte.
   useEffect(() => {
@@ -75,9 +76,9 @@ export function UserCard({
       <div className="user-card-head">
         <Avatar name={name} size={40} />
         <div>
-          <strong>{name}</strong>
+          <strong>{name}</strong> {isAgent && <AgentBadge />}
           <div className="hint">{m.id}</div>
-          <div className="hint">{presenceLabel(on)}</div>
+          {isAgent ? <div className="hint">Agent von {m.agent_owner || "unbekannt"}</div> : <div className="hint">{presenceLabel(on)}</div>}
         </div>
       </div>
       {isSelf ? (

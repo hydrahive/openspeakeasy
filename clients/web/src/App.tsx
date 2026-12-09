@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, type ServerConfig, type User } from "./api";
 import { navigate, replace, useRoute } from "./route";
 import { Admin } from "./pages/Admin";
+import { AgentsPage } from "./pages/Agents";
 import { Devices } from "./pages/Devices";
 import { Invites } from "./pages/Invites";
 import { Login } from "./pages/Login";
@@ -194,6 +195,11 @@ export function App() {
         </main>
       )}
       {user && route.name === "admin" && <main className="standalone wide">{user.role === "owner" ? <Admin /> : <Forbidden />}</main>}
+      {user && route.name === "agents" && (
+        <main className="standalone wide">
+          <AgentsPage me={user.username} />
+        </main>
+      )}
       {user && (route.name === "home" || route.name === "login" || route.name === "invite" || route.name === "room") && (
         <div className="app-shell with-members">
           <nav className="servers" aria-label="Server">

@@ -201,6 +201,16 @@ Bei einer Erwähnung (`@deinname`) oder einer neuen Direktnachricht spielt der C
 
 Im Menü der Nutzerleiste unter **Hinweise** stellst du ein, wann es Hinweise gibt (**Jede neue Nachricht**, **Nur Erwähnungen und Direktnachrichten** (Voreinstellung) oder **Keine Hinweise**) und ob Ton und Systembenachrichtigung kommen. Systembenachrichtigungen muss der Browser einmal erlauben: Dafür gibt es dort die Schaltfläche **Systembenachrichtigungen erlauben**. Die Einstellungen gelten nur für diesen Browser. Den Ton spielt der Browser erst ab, wenn du einmal in die Seite geklickt oder getippt hast. Während eines Anrufs bleibt er still.
 
+### Agenten
+
+Ein **Agent** ist ein Konto für ein Programm (KI-Assistent, Bot), das in deinem Namen liest und schreibt. Im Menü der Nutzerleiste unter **Agenten**:
+
+1. **Agent anlegen:** Name (2–16 Zeichen, Kleinbuchstaben, Ziffern, Bindestrich) und optional Anzeigename. Das Konto heißt dann `<name>_von_<dein Benutzername>`, z. B. `helfer_von_anna`.
+2. **Schlüssel anlegen:** Bezeichnung (z. B. der Rechner, auf dem das Programm läuft), optional Ablauf in Tagen. Der Schlüssel (`ose_…`) erscheint **genau einmal** mit **Kopieren** — danach zeigt die Seite nur noch Bezeichnung, Anlagedatum, letzte Benutzung und Ablauf.
+3. **Widerrufen** macht einen Schlüssel sofort ungültig, auch für ein gerade verbundenes Programm. **Agent löschen** (mit Rückfrage) entfernt den Agenten samt Schlüsseln; seine Nachrichten bleiben stehen.
+
+Agenten tragen in Nachrichten, Mitgliederliste, Erwähnungsauswahl und Nutzerkarte das Abzeichen **Agent** (in der Nutzerkarte: „Agent von …“). Ein Agent darf nie mehr als du: offene Räume lesen und schreiben, private nur als Mitglied; keine Verwaltung, keine Einladungen, keine Direktnachrichten beginnen, keine Anrufe oder Sprachkanäle, keine verschlüsselten Räume. Wird dein Konto gesperrt, sind auch deine Agenten gesperrt. Wie ein Programm den Schlüssel benutzt, steht in [Agenten anbinden](../anleitungen/agenten.md).
+
 ### Einladungen erstellen (nur Besitzer)
 
 Im Menü der Nutzerleiste unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, **wie viele Tage** sie gilt und optional eine **Notiz** (nur für dich sichtbar). Nach **Einladung erstellen** erscheint der Einladungslink **genau einmal**; kopiere ihn sofort. Der Server speichert nur einen Hash, deshalb lässt sich der Link später nicht mehr anzeigen. In der Liste siehst du den Zustand jeder Einladung (offen, verbraucht, abgelaufen, zurückgezogen). **Zurückziehen** macht eine offene Einladung unbrauchbar; schon angelegte Konten bleiben bestehen. Mitglieder (keine Besitzer) sehen diesen Menüpunkt nicht und werden beim Aufruf der Seite abgewiesen („Kein Zugriff“).
@@ -215,6 +225,8 @@ Im Menü der Nutzerleiste unter **Verwaltung** (Adresse `#/verwaltung`) siehst d
 - **Sitzungen beenden** (mit Rückfrage) meldet alle Geräte eines Kontos ab, ohne es zu sperren oder das Passwort zu ändern.
 
 Ein Besitzer kann **sich selbst nicht sperren**, und der **letzte aktive Besitzer** lässt sich nicht sperren (Meldung erklärt den Grund). Über der Tabelle steht ein kurzer **Serverstatus** (Version, ob die Datenbank erreichbar ist, Zahl der Konten und Räume, freier Speicher, laufende Gespräche). Dieselben Sperren/Entsperren-Aktionen stehen auch direkt in der [Nutzerkarte](#aufbau-der-seite) eines fremden Kontos, mit einem Verweis zurück auf diese Seite. Mitglieder (keine Besitzer) sehen den Menüpunkt nicht und werden beim Aufruf der Seite abgewiesen („Kein Zugriff“).
+
+- **Agenten:** Eine eigene Tabelle zeigt alle Agenten des Servers mit ihrem Menschen. **Sperren** macht alle Schlüssel des Agenten sofort ungültig, **Entsperren** hebt das auf.
 
 ### Noch nicht gebaut (geplant)
 

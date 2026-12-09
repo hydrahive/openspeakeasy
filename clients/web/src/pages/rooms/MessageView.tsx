@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Avatar, Button } from "../../components/ui";
+import { AgentBadge, Avatar, Button } from "../../components/ui";
 import { Rich } from "../../components/Rich";
 import { Attachments } from "../../components/Attachments";
 import { type AttachmentRef } from "../../attachments";
@@ -56,6 +56,9 @@ export function MessageView(props: {
   msg: Message;
   me: string;
   nameFor?: NameFor;
+  /** Agenten S1 (Vertrag A5): Abzeichen „Agent“ am Absender. Ohne diese Prop (z. B. ältere
+   * Aufrufer/Tests) erscheint einfach kein Abzeichen. */
+  senderIsAgent?: (sender: string) => boolean;
   change: (type: "chat.edit.v1" | "chat.delete.v1", target: string, body?: string) => Promise<string | null>;
   onThread: (() => void) | undefined;
   inThread?: boolean;
@@ -64,6 +67,7 @@ export function MessageView(props: {
   const root = msg.root;
   const mine = root.sender.startsWith("@" + me + ":");
   const senderName = props.nameFor ? props.nameFor(root.sender) : shortName(root.sender);
+  const senderIsAgent = props.senderIsAgent?.(root.sender) ?? false;
   const [mode, setMode] = useState<"view" | "edit" | "confirm">("view");
   const [draft, setDraft] = useState(msg.body);
   const [err, setErr] = useState<string | null>(null);
@@ -89,7 +93,7 @@ export function MessageView(props: {
       <Avatar name={senderName} size={32} />
       <div className="msg-main">
         <header>
-          <strong>{senderName}</strong> <time dateTime={new Date(root.ts).toISOString()}>{timeOf(root.ts)}</time>
+          <strong>{senderName}</strong> {senderIsAgent && <AgentBadge />} <time dateTime={new Date(root.ts).toISOString()}>{timeOf(root.ts)}</time>
           {msg.edited && !msg.deleted && <span className="badge">bearbeitet</span>}
           {mode === "view" && (showEditDelete || showReplyAction) && (
             <span className="msg-actions">

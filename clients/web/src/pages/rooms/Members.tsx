@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Member, type User } from "../../api";
-import { Avatar, Button, errorText, Field, Form } from "../../components/ui";
+import { AgentBadge, Avatar, Button, errorText, Field, Form } from "../../components/ui";
 import { isOnline, type Online } from "../../presence";
 import { type UnreadApi } from "../../unread";
 import type { E2E } from "../../e2e";
@@ -212,7 +212,7 @@ function MemberRow({ m, online, onOpen }: { m: Member; online: boolean; onOpen: 
         <Dot online={online} asIcon />
       </span>
       <div>
-        <b>{m.display_name || m.username}</b>
+        <b>{m.display_name || m.username}</b> {m.kind === "agent" && <AgentBadge title={m.agent_owner ? `Agent von ${m.agent_owner}` : "Agent"} />}
         {m.owner && <br />}
         {m.owner && <small>Besitzer</small>}
       </div>

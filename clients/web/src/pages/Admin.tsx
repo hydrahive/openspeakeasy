@@ -2,12 +2,13 @@
 // /api/v1/admin/users) mit Aktionen je Zeile, Serverstatus (GET /api/v1/admin/status) und ein Verweis
 // auf die vorhandene Einladungsseite (keine zweite Verwaltung dafür).
 import { useCallback, useEffect, useState } from "react";
-import { adminApi, type AdminStatus, type AdminUser } from "../api";
+import { adminApi, type AdminAgent, type AdminStatus, type AdminUser } from "../api";
 import { Button, ErrorBox, errorText, formatTime } from "../components/ui";
 
 export function Admin() {
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [status, setStatus] = useState<AdminStatus | null>(null);
+  const [agents, setAgents] = useState<AdminAgent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -17,10 +18,18 @@ export function Admin() {
       setError(errorText(e));
     }
   }, []);
+  const loadAgents = useCallback(async () => {
+    try {
+      setAgents((await adminApi.agents()).agents);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
   useEffect(() => {
     void load();
+    void loadAgents();
     adminApi.status().then(setStatus).catch(() => undefined);
-  }, [load]);
+  }, [load, loadAgents]);
 
   return (
     <section className="card wide">
@@ -33,7 +42,91 @@ export function Admin() {
       <p className="hint">
         Einladungen verwaltet die eigene Seite: <a href="#/einladungen">Einladungen</a>.
       </p>
+      <h2>Agenten</h2>
+      {agents === null ? <p>Lade …</p> : <AgentTable agents={agents} onChanged={loadAgents} />}
     </section>
+  );
+}
+
+/** Agenten-Tabelle der Verwaltung (Vertrag A5): Name, Mensch, Status, Sperren/Entsperren. Legt/löscht
+ * keine Agenten (das macht jeder Mensch selbst auf #/agenten) — nur sperren/entsperren. */
+function AgentTable({ agents, onChanged }: { agents: AdminAgent[]; onChanged: () => Promise<void> }) {
+  if (agents.length === 0) return <p className="hint">Noch kein Agent auf diesem Server.</p>;
+  return (
+    <table className="admin-users">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Mensch</th>
+          <th>Status</th>
+          <th>Angelegt</th>
+          <th>Aktionen</th>
+        </tr>
+      </thead>
+      <tbody>
+        {agents.map((a) => (
+          <AgentRow key={a.id} a={a} onChanged={onChanged} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function AgentRow({ a, onChanged }: { a: AdminAgent; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      setConfirm(false);
+      await onChanged();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <tr>
+        <td>{a.display_name || a.username}</td>
+        <td>{a.owner}</td>
+        <td>{a.disabled ? "gesperrt" : "aktiv"}</td>
+        <td>{formatTime(new Date(a.created_at).toISOString())}</td>
+        <td className="admin-actions">
+          {a.disabled ? (
+            <Button busy={busy} onClick={() => void run(() => adminApi.enableAgent(a.id))}>
+              Entsperren
+            </Button>
+          ) : confirm ? (
+            <>
+              <Button kind="danger" busy={busy} onClick={() => void run(() => adminApi.disableAgent(a.id))}>
+                Wirklich sperren
+              </Button>
+              <Button onClick={() => setConfirm(false)}>Abbrechen</Button>
+            </>
+          ) : (
+            <Button kind="danger" onClick={() => setConfirm(true)}>
+              Sperren
+            </Button>
+          )}
+        </td>
+      </tr>
+      {error && (
+        <tr>
+          <td colSpan={5}>
+            <p className="error-box" role="alert">
+              {error}
+            </p>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
