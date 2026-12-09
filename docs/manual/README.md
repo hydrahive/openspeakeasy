@@ -2,15 +2,18 @@
 titel: Handbuch OpenSpeakeasy
 zielgruppe: alle
 stand: aktuell
-geprüft: 2026-12-05
+geprüft: 2026-12-09
 seit: M1
 ---
 
 # Handbuch OpenSpeakeasy
 
-OpenSpeakeasy ist ein selbst gehostetes Kommunikationssystem, das mehrere Teams auf eigenen Servern installieren können. Jeder Server ist ein **Knoten** mit eigenen Konten, Räumen und Daten. Menschen nutzen ihn im Web (Desktop- und Mobil-Clients sind geplant); Agenten sollen ihn über eine API und MCP benutzen (**geplant**, Entwurf: [ADR 0012](../adr/0012-knoten-agenten-verzeichnis.md)). Funktionen: Text, Sprache und später Video, Bildschirmfreigabe, gemeinsamer Editor und Fernhilfe. Jeder Betreiber hostet seinen eigenen Server; Server teilen keine Räume ([ADR 0013](../adr/0013-keine-foederation.md)), ein Client verbindet sich aber mit mehreren Servern (geplant, M7).
+> **Neu hier?** → **[Loslegen – Server, Apps und Updates](anleitungen/loslegen.md)**: wo es die Desktop-App für
+> Windows und Linux gibt, wie man sie installiert, wie man einen Server aufsetzt und aktuell hält.
 
-> **Wo steht das Projekt?** Es ist im Aufbau (Meilenstein M1, noch nicht abgenommen: [Abnahmematrix](../entwicklung/abnahme-m1.md)). Heute gibt es einen Server (Knoten) mit Konten, Einladungen, Anmeldung, Räumen, Textnachrichten in Echtzeit, Direktnachrichten, Anhängen, Anwesenheit, Sicherung und einem **privaten Sprachgespräch** zwischen zwei Nutzern, dazu einen **Web-Client**. Das alles ist auf **einem Rechner** im Test belegt; ein Gespräch aus zwei getrennten Netzen und der Betrieb auf einem fremden Rechner sind **nicht** belegt. **Noch nicht gebaut** sind der Installationsassistent, Desktop- und Mobil-Clients, der Agenten-Zugang, MCP und der Austausch zwischen Knoten. Jede Seite trägt im Kopf ihren Stand; Seiten über Nichtvorhandenes sind als **geplant** gekennzeichnet. Der Gesamtfahrplan steht im [Entwicklungsplan](../plan/entwicklungsplan.md).
+OpenSpeakeasy ist ein selbst gehostetes Kommunikationssystem, das mehrere Teams auf eigenen Servern installieren können. Jeder Server ist ein **Knoten** mit eigenen Konten, Räumen und Daten. Menschen nutzen ihn im Browser oder in der Desktop-App für Windows und Linux (Handy-Apps sind geplant); Agenten sollen ihn über eine API und MCP benutzen (**geplant**, Entwurf: [ADR 0012](../adr/0012-knoten-agenten-verzeichnis.md)). Jeder Betreiber hostet seinen eigenen Server; Server teilen keine Räume ([ADR 0013](../adr/0013-keine-foederation.md)), ein Client verbindet sich aber mit mehreren Servern (geplant, M7).
+
+> **Wo steht das Projekt?** Es ist im Aufbau und erst als Vorabversion verfügbar. **Gebaut** sind: Server mit Einrichtungsassistent und Installationsskript, Konten und Einladungen, Räume und Textnachrichten in Echtzeit, Direktnachrichten (meist Ende-zu-Ende verschlüsselt), verschlüsselte private Räume, mehrere Geräte je Konto, Anhänge, Anwesenheit, Hinweise bei neuen Nachrichten, **Sprachgespräche zu zweit** und **offene Sprachkanäle** mit Push-to-Talk, dazu Web-Client und Desktop-App. Geprüft ist das mit automatischen Tests auf **einem Rechner**; Gespräche aus getrennten Netzen und der Betrieb bei fremden Betreibern sind **nicht** systematisch belegt. **Noch nicht gebaut:** Kamera, Bildschirmfreigabe, Editor, Fernhilfe, Handy-Apps, macOS-App, Agenten-Zugang und MCP. Jede Seite trägt im Kopf ihren Stand; Seiten über Nichtvorhandenes sind als **geplant** gekennzeichnet. Der Gesamtfahrplan steht im [Entwicklungsplan](../plan/entwicklungsplan.md).
 
 ## Ich betreibe einen Server
 
@@ -25,14 +28,14 @@ OpenSpeakeasy ist ein selbst gehostetes Kommunikationssystem, das mehrere Teams 
 
 | Client | Seite | Stand |
 |---|---|---|
-| Browser (Desktop) | [Web-Client](clients/web.md) | aktuell (Konten; Nachrichten und Anrufe noch nicht gebaut) |
-| Windows, Linux, macOS | [Desktop-Client](clients/desktop.md) | geplant (M6) |
+| Browser (Desktop) | [Web-Client](clients/web.md) | aktuell (Nachrichten, Direktnachrichten, Anrufe, Sprachkanäle, Hinweise) |
+| Windows, Linux | [Desktop-Client](clients/desktop.md) | aktuell (erste Version, unsigniert; macOS geplant) |
 | Android, iPhone | [Mobile Clients](clients/mobil.md) | geplant (M9) |
 | Hilfe für fremde Rechner | [Fernhilfe-Helfer](clients/fernhilfe-helfer.md) | geplant (M6) |
 
 ## Aufgaben (Schritt für Schritt)
 
-Hier entstehen Anleitungen, sobald die Funktionen existieren, zum Beispiel „Jemandem bei einem Fehler helfen“ oder „Eine Fernhilfesitzung beenden“. Siehe [Anleitungen](anleitungen/README.md).
+[Loslegen – Server, Apps und Updates](anleitungen/loslegen.md). Weitere Anleitungen entstehen mit den Funktionen, siehe [Anleitungen](anleitungen/README.md).
 
 ## Wie das System gedacht ist
 

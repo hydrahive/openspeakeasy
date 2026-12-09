@@ -15,26 +15,32 @@ in denen man frei reden konnte.
 - **Erweiterbar ohne Eingriff in den Kern.** Communitys sollen eigene Module bauen können (geplant,
   [ADR 0014](docs/adr/0014-erweiterungsmodule.md)).
 
+## Loslegen
+
+**→ [Loslegen – Server, Apps und Updates](docs/manual/anleitungen/loslegen.md)**: Downloads, Desktop-App für Windows und
+Linux installieren, eigenen Server einrichten und aktualisieren.
+
+Downloads unter [Releases](https://github.com/hydrahive/openspeakeasy/releases): `desktop-nightly` (Desktop-App) und
+`nightly` (Server). Beides sind automatisch gebaute Vorabversionen.
+
 ## Stand
 
-**Meilenstein M1 ist in Arbeit und noch nicht abgenommen** ([Abnahmematrix](docs/entwicklung/abnahme-m1.md)).
+Im Aufbau, als Vorabversion nutzbar. **Gebaut und mit automatischen Tests belegt** (auf einem Rechner, im echten
+Browser): Einladung und Konto, Anmeldung mit Geräteliste, Räume und Textnachrichten in Echtzeit, Bearbeiten und Löschen,
+Fäden, Codeblöcke, Direktnachrichten (meist **Ende-zu-Ende verschlüsselt**, MLS), verschlüsselte private Räume,
+mehrere Geräte je Konto, Ungelesen-Zähler und Erwähnungen, Hinweise (Ton, Systembenachrichtigung), Anhänge,
+Anwesenheit, **Sprachgespräche zu zweit** und **offene Sprachkanäle** (Sprachaktivierung, Push-to-Talk) über einen
+eigenen Medienserver, Einrichtungsassistent, Installations- und Update-Skript, Sicherung. Clients: **Web** (in den
+Server eingebettet) und **Desktop-App** für Windows und Linux (unsigniert).
 
-**Gebaut und im Test belegt** (auf einem Rechner, im echten Browser): Einladung und Konto, Anmeldung mit Geräteliste,
-Räume und Textnachrichten in Echtzeit, Bearbeiten und Löschen, Fäden, Codeblöcke mit Diff, Direktnachrichten,
-Ungelesen-Zähler und Erwähnungen, Anhänge, Anwesenheit, Sicherung und Wiederherstellung, ein **privates
-Sprachgespräch** über einen eigenen Medienserver, Drosselung gegen Spam, Admin-Befehle und eine **verwaltete
-Datenbank** (der Server betreibt sein eigenes PostgreSQL). Der **Web-Client** ist in die Server-Programmdatei
-eingebettet.
+**Nicht belegt:** Gespräche aus getrennten Netzen in großer Zahl und der Betrieb bei fremden Betreibern.
 
-**Nicht belegt:** ein Gespräch aus zwei getrennten Netzen, ein öffentliches Zertifikat und der Betrieb auf einem
-fremden Rechner.
+**Noch nicht gebaut:** Kamera, Bildschirmfreigabe, gemeinsamer Editor, Fernhilfe, Handy-Apps, macOS-App, private
+Sprachkanäle, Agenten-Zugang und MCP, mehrere Server im Client. Der genaue Stand je Seite steht im
+[Handbuch](docs/manual/README.md), die Reihenfolge im [Entwicklungsplan](docs/plan/entwicklungsplan.md).
 
-**Noch nicht gebaut:** Einrichtungsassistent, HTTPS im Server, Desktop- und Mobil-Client,
-Fernhilfe-Helfer, Agenten-Zugang, MCP, mehrere Server im Client, Serververzeichnis und Erweiterungsmodule. Der genaue
-Stand je Seite steht im [Handbuch](docs/manual/README.md), die Reihenfolge im [Entwicklungsplan](docs/plan/entwicklungsplan.md).
-
-**Nicht Ende-zu-Ende verschlüsselt:** Nachrichten, auch Direktnachrichten, liegen in M1 im Klartext in der Datenbank;
-der Betreiber kann sie lesen. Zugriffskontrolle gibt es, Verschlüsselung ist für M2 vorgesehen.
+**Was der Betreiber sehen kann:** Nachrichten in offenen Räumen und unverschlüsselten Direktnachrichten liegen im
+Klartext in der Datenbank. Sprache läuft über den Medienserver des Betreibers und ist nicht Ende-zu-Ende verschlüsselt.
 
 ## Grundsätze
 
@@ -66,7 +72,7 @@ make build     Server bauen: bin/speakeasyd
 | `cmd/speakeasyd` | Startprogramm des Servers und Admin-Befehle |
 | `internal/` | Konten, Räume und Ereignisse, Rechte, Anrufe, Medienserver, verwaltete Datenbank, Konfiguration, HTTP- und WebSocket-Schnittstelle |
 | `protocol/` | JSON-Schemata der Schnittstellen |
-| `clients/` | Web-Client (vorhanden); Desktop, Mobil, Fernhilfe-Helfer (noch leer) |
+| `clients/` | Web-Client und Desktop-App (Electron); Mobil und Fernhilfe-Helfer noch nicht gebaut |
 | `deploy/` | Betriebsdateien (systemd, Caddy, Sicherung); `.env.example` wird aus dem Code erzeugt |
 | `tools/` | Prüfwerkzeuge: Adressregel, Handbuch, erzeugte Dokumentation |
 | `docs/manual/` | Handbuch für Betreiber und Nutzer |
