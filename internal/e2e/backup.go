@@ -40,6 +40,7 @@ var (
 type BackupRecord struct {
 	EventID    string
 	RoomID     string
+	Seq        int64 // seq des zugrundeliegenden Ereignisses, für die Fortsetzung über before_seq (5d)
 	Ciphertext []byte
 }
 
@@ -186,7 +187,7 @@ func (s *Service) ListBackupRecords(ctx context.Context, userID int64, roomID st
 		before = 1<<63 - 1 // größtmögliche seq: "Vorgabe: alles"
 	}
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT e2e_backup_records.event_id, e2e_backup_records.ciphertext
+		SELECT e2e_backup_records.event_id, e2e_backup_records.event_seq, e2e_backup_records.ciphertext
 		FROM e2e_backup_records JOIN rooms r ON r.id = e2e_backup_records.room_pk
 		WHERE e2e_backup_records.user_id = $1 AND r.room_id = $2 AND e2e_backup_records.event_seq < $3
 		ORDER BY e2e_backup_records.event_seq DESC LIMIT $4`, userID, roomID, before, limit+1)
@@ -197,7 +198,7 @@ func (s *Service) ListBackupRecords(ctx context.Context, userID int64, roomID st
 	var out []BackupRecord
 	for rows.Next() {
 		var rec BackupRecord
-		if err := rows.Scan(&rec.EventID, &rec.Ciphertext); err != nil {
+		if err := rows.Scan(&rec.EventID, &rec.Seq, &rec.Ciphertext); err != nil {
 			return nil, false, err
 		}
 		rec.RoomID = roomID

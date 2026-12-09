@@ -154,7 +154,7 @@ func (s *Server) routesE2EBackup() []Route {
 		},
 		{
 			Method: "GET", Path: "/api/v1/e2e/backup/records", Auth: "Sitzung, Leserecht im Raum", Since: "M2",
-			Summary: "Liest die eigene Sicherung eines Raums (M2 S5, Vertrag Abschnitt 5d): `room_id` Pflicht, `before_seq` optional (Vorgabe: alles), `limit` 1–200 (Vorgabe 100). Liefert nur Metadaten und Chiffrat, älteste zuerst; `has_more` wie beim normalen Nachladen des Verlaufs.",
+			Summary: "Liest die eigene Sicherung eines Raums (M2 S5, Vertrag Abschnitt 5d): `room_id` Pflicht, `before_seq` optional (Vorgabe: alles), `limit` 1–200 (Vorgabe 100). Liefert nur Metadaten und Chiffrat (`{records: [{event_id, room_id, seq, ciphertext}], has_more}`, `seq` des Ereignisses zum Weiterblättern über `before_seq`), älteste zuerst; `has_more` wie beim normalen Nachladen des Verlaufs.",
 			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
@@ -181,7 +181,7 @@ func (s *Server) routesE2EBackup() []Route {
 				}
 				out := make([]map[string]any, 0, len(records))
 				for _, rec := range records {
-					out = append(out, map[string]any{"event_id": rec.EventID, "room_id": rec.RoomID, "ciphertext": encodeB64(rec.Ciphertext)})
+					out = append(out, map[string]any{"event_id": rec.EventID, "room_id": rec.RoomID, "seq": rec.Seq, "ciphertext": encodeB64(rec.Ciphertext)})
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"records": out, "has_more": hasMore})
 			}),
