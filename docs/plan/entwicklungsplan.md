@@ -869,6 +869,7 @@ Der Modus ist ein **Raumattribut und ändert sich nicht rückwirkend**. Wer von 
 - Der Nutzer erhält **bei Kontoerstellung** einen **Wiederherstellungsschlüssel** (Zeichenfolge oder 24 Wörter), den er selbst aufbewahrt. Er entschlüsselt eine **verschlüsselte Sicherung** der Raumschlüssel, die auf dem Server liegt (Muster wie die Schlüsselsicherung im Matrix-SDK, 4.3).
 - Ohne Wiederherstellungsschlüssel und ohne Gerät: **Zugriff auf alte Ende-zu-Ende-Nachrichten ist verloren**. Das muss vor der ersten privaten Nachricht erklärt werden. Kein Hintertürchen für den Betreiber.
 - **Zielkonflikt:** Bequemlichkeit (Passwort-abgeleitete Sicherung) gegen Sicherheit (zufälliger Schlüssel). Voreinstellung: zufälliger Schlüssel, Passphrase als Option.
+- **[ENTSCHIEDEN 2026-12-09, Vertrag [M2 S5](../entwicklung/m2-s5-vertrag.md)]:** Voreinstellung umgedreht. Gesichert werden die **Inhalte** (nicht die Raumschlüssel), der Sicherungsschlüssel ist mit dem **Passwort** eingepackt, ein zufälliger Wiederherstellungsschlüssel ist die empfohlene Option. Begründung und ehrliche Grenze dort in Abschnitt 10.
 
 **Entzug künftigen Zugriffs:**
 - Mitglied wird entfernt oder Gerät widerrufen: neue Epoche mit neuem Schlüssel für alle Verbleibenden. **Künftige** Nachrichten und Medien sind für das entfernte Gerät nicht lesbar. **Frühere** bleiben lesbar, wenn es sie hat (Grenze jeder Verschlüsselung, offen sagen).
