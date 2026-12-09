@@ -98,25 +98,35 @@ test.describe.serial("M2 Scheibe 2: verschlüsselte Direktnachrichten im echten 
     // "Manipulation ist ausschließlich eine Client-Prüfung beim Entschlüsseln" — der Server prüft/
     // signiert die Hülle vorher schon, das Verändern NACH der Hülle simuliert einen Angreifer zwischen
     // Server und Browser). Nur die erste, damit die zweite, unveränderte Nachricht als Gegenprobe dient.
+    // Genau EINE Nachricht wird verändert: die ZWEITE verschiedene verschlüsselte chat.message.v1 (nach seq).
+    // Bei der ersten tritt B der Gruppe gerade erst bei; die dritte dient als unveränderte Gegenprobe.
+    // Verändert wird auf BEIDEN Wegen, auf denen B Nachrichten bekommt — live über den WebSocket UND beim
+    // Nachladen über HTTP (RoomView lädt nach einem Gruppenbeitritt neu). Vorher nur der WebSocket: Kam die
+    // Nachricht je nach Timing über HTTP, war sie unverändert und der Test rot, ohne Fehler im Produkt.
     let tamperedCount = 0;
-    // Erst die ZWEITE verschlüsselte Nachricht wird verändert: Bei der ersten tritt B der Gruppe gerade erst
-    // bei (Welcome); RoomView lädt den Raum danach über HTTP neu — die unveränderte Fassung würde den
-    // Platzhalter wieder ersetzen, und der Test prüfte dann den Beitritt statt der Manipulation.
-    let encSeen = 0;
+    const encSeqs: number[] = [];
+    type Ev = { type?: string; enc?: string; seq?: number; content?: { ciphertext?: string } };
+    const tamper = (ev: Ev | undefined): boolean => {
+      if (!ev || ev.type !== "chat.message.v1" || ev.enc !== "mls" || typeof ev.seq !== "number" || typeof ev.content?.ciphertext !== "string") return false;
+      if (!encSeqs.includes(ev.seq)) {
+        encSeqs.push(ev.seq);
+        encSeqs.sort((x, y) => x - y);
+      }
+      if (encSeqs.length < 2 || ev.seq !== encSeqs[1]) return false;
+      const ct = ev.content.ciphertext;
+      // Ein Byte in der Mitte des base64url-Textes kippen (anderes Zeichen aus demselben Alphabet).
+      const i = Math.floor(ct.length / 2);
+      ev.content.ciphertext = ct.slice(0, i) + (ct[i] === "A" ? "B" : "A") + ct.slice(i + 1);
+      tamperedCount++;
+      return true;
+    };
     await ctxB.routeWebSocket(/\/api\/v1\/ws$/, (ws) => {
       const server = ws.connectToServer();
       server.onMessage((raw) => {
         const text = typeof raw === "string" ? raw : raw.toString("utf8");
         try {
-          const msg = JSON.parse(text) as { type?: string; event?: { type?: string; enc?: string; content?: { ciphertext?: string } } };
-          if (msg.type === "event" && msg.event?.type === "chat.message.v1" && msg.event.enc === "mls") encSeen++;
-          if (tamperedCount === 0 && encSeen === 2 && msg.type === "event" && msg.event?.type === "chat.message.v1" && msg.event.enc === "mls" && typeof msg.event.content?.ciphertext === "string") {
-            const ct = msg.event.content.ciphertext;
-            // Ein Byte in der Mitte des base64url-Textes kippen (anderes Zeichen aus demselben Alphabet).
-            const i = Math.floor(ct.length / 2);
-            const flipped = ct[i] === "A" ? "B" : "A";
-            msg.event.content.ciphertext = ct.slice(0, i) + flipped + ct.slice(i + 1);
-            tamperedCount++;
+          const msg = JSON.parse(text) as { type?: string; event?: Ev };
+          if (msg.type === "event" && tamper(msg.event)) {
             ws.send(JSON.stringify(msg));
             return;
           }
@@ -125,6 +135,13 @@ test.describe.serial("M2 Scheibe 2: verschlüsselte Direktnachrichten im echten 
         }
         ws.send(text);
       });
+    });
+    await ctxB.route(/\/api\/v1\/rooms\/[^/]+\/events(\?|$)/, async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const res = await route.fetch();
+      const body = (await res.json()) as { events?: Ev[] };
+      for (const ev of body.events ?? []) tamper(ev);
+      await route.fulfill({ response: res, json: body });
     });
 
     await signUp(b, "member", "medm2");

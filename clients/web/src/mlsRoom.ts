@@ -241,6 +241,26 @@ async function revokedDevicesIn(e2e: MLSRoomE2E, roomId: string): Promise<string
   return revokedDevicesStillInGroup(devices, deviceListsByUser);
 }
 
+/** Geräte, die laut der geprüften Geräteliste ihres Kontos in die Gruppe gehören, dort aber (noch) fehlen —
+ * typisch ein neu gekoppeltes Gerät (M2 S6 Abschnitt 5: „Soll = alle Geräte jedes Mitglieds“). Betrachtet
+ * werden die Konten, die schon Blätter in der Gruppe haben (bei einer DM: beide). Ohne abrufbare Liste zählt
+ * ein Konto nicht. Das Gegenstück zu `revokedDevicesIn`. */
+export async function missingDevicesIn(e2e: MLSRoomE2E, roomId: string): Promise<string[]> {
+  const devices = await e2e.groupMemberDevices(roomId);
+  const missing: string[] = [];
+  for (const userId of new Set(devices.map((d) => d.userId))) {
+    let list: { devices: { deviceId: string }[] };
+    try {
+      list = await e2e.fetchDeviceList(userId);
+    } catch {
+      continue;
+    }
+    const have = new Set(devices.filter((d) => d.userId === userId).map((d) => d.deviceId));
+    for (const d of list.devices) if (!have.has(d.deviceId)) missing.push(`${userId}/${d.deviceId}`);
+  }
+  return missing;
+}
+
 /** Reicht Fehler von `sendWire` durch, übersetzt aber einen `409 epoch_conflict`/`409 membership_pending`
  * (am `code`-Feld erkannt — RealtimeError aus realtime.ts hat genau dieses Feld, ohne dass dieses Modul
  * realtime.ts kennen muss) in `EpochConflictError` bzw. `MembershipPendingError`, die `sendWithEpochRetry`
@@ -315,6 +335,15 @@ export async function sendEncrypted(args: SendEncryptedArgs): Promise<void> {
     await args.e2e.healRoom(args.roomId, memberEvents, args.catchUp);
     const revokedAfter = await revokedDevicesIn(args.e2e, args.roomId);
     if (revokedAfter.length > 0) throw new MembershipNotHealedError(args.roomId);
+  }
+
+  // Fehlende GERÄTE (z. B. ein neu gekoppeltes Gerät des Gegenübers oder ein eigenes zweites Gerät) vor dem
+  // Senden aufnehmen, sonst kann genau dieses Gerät die Nachricht nie lesen. Bisher heilte der Sende-Pfad
+  // nur bei fehlenden KONTEN — ein gekoppeltes Gerät kam in eine bestehende DM erst, wenn zufällig jemand
+  // mit offenem Raum ein e2e.device_list_changed mitbekam (Fund: Desktop-App las eine DM nicht, Chrome schon).
+  // Wie beim Hinzufügen von Konten keine Sperre: scheitert das Nachziehen, wird trotzdem gesendet.
+  if ((await missingDevicesIn(args.e2e, args.roomId).catch(() => [])).length > 0) {
+    await args.e2e.healRoom(args.roomId, memberEvents, args.catchUp).catch((e: unknown) => console.warn("healRoom (fehlende Geräte) vor dem Senden fehlgeschlagen:", e));
   }
 
   const plaintextJSON = new TextEncoder().encode(JSON.stringify(args.plaintext));
