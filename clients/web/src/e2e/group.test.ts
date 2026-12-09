@@ -71,6 +71,29 @@ describe("M2 Scheibe 2: DM-Gruppen (ensureGroup, encrypt/decrypt, 409-Nachholen)
     if (replyResult.ok) expect(JSON.parse(new TextDecoder().decode(replyResult.plaintext))).toEqual({ body: "Antwort von B" });
   });
 
+  it("ensureGroup auf eine bestehende Gruppe holt KEIN KeyPackage ab (Vorrat des Gegenübers bleibt)", async () => {
+    const userA = ids("anna");
+    const userB = ids("bob");
+    let claims = 0;
+    const countingFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/key-packages/claim")) claims++;
+      return server.fetchAs(userA)(input, init);
+    }) as typeof fetch;
+    const a = createE2EForTests({ fetch: countingFetch });
+    const b = createE2EForTests({ fetch: server.fetchAs(userB) });
+    await a.init({ userId: userA, displayName: "Anna" });
+    await b.init({ userId: userB, displayName: "Bob" });
+    const roomId = `!room-${n}:server${n}.example.org`;
+
+    expect((await a.ensureGroup(roomId, userB)).createdHere).toBe(true);
+    const afterCreate = claims;
+    expect(afterCreate).toBeGreaterThan(0); // beim Anlegen wird abgeholt
+    const again = await a.ensureGroup(roomId, userB);
+    expect(again.createdHere).toBe(false);
+    expect(await a.currentGroupEpoch(roomId)).toBe(1n);
+    expect(claims).toBe(afterCreate); // beim zweiten Mal nicht mehr
+  });
+
   it("Manipulation: 1 Byte im Ciphertext verändert -> {ok:false} statt Absturz", async () => {
     const { userB, a, b, roomId } = await setUpTwoAccounts();
     await a.ensureGroup(roomId, userB);

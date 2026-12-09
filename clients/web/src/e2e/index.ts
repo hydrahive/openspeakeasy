@@ -511,6 +511,10 @@ class E2EImpl implements E2E {
 
   async ensureGroup(roomId: string, peerUserId: string): Promise<{ createdHere: boolean }> {
     const store = this.store();
+    // Besteht die Gruppe lokal schon, ist nichts zu tun — vorher holte jedes Senden trotzdem erst ein
+    // KeyPackage JEDES Geräts des Gegenübers ab (verbraucht dessen Vorrat, Abholung ist endgültig) und
+    // erzeugte ein eigenes, das dann verworfen wurde. Fehlende Geräte nimmt sendEncrypted über healRoom auf.
+    if ((await groupCurrentEpoch(store, roomId)) !== undefined) return { createdHere: false };
     const deviceKeyBytes = await store.getSecret("device");
     const devicePublicKeyStr = await store.getMeta<string>("devicePublicKey");
     if (!deviceKeyBytes || !devicePublicKeyStr) throw new E2EError("storage", "Kein Geräteschlüssel gespeichert.");
