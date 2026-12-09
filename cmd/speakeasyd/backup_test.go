@@ -70,11 +70,25 @@ func startServer(t *testing.T, bin, dir, dbURL, mediaPort string) *testServer {
 		"SPEAKEASY_PUBLIC_BASE_URL=http://127.0.0.1:"+port,
 		"SPEAKEASY_MEDIA_PORT="+mediaPort,
 	)
-	cmd, _ := starte(t, bin, env)
+	cmd, log := starte(t, bin, env)
 	jar, _ := cookiejar.New(nil)
 	s := &testServer{base: "http://127.0.0.1:" + port, client: &http.Client{Jar: jar, Timeout: 20 * time.Second}, cmd: cmd, env: env}
-	warteBis(t, s.base+"/healthz")
-	return s
+	// Bis zu 20 s warten (statt 5 s wie warteBis): Die wiederhergestellte Instanz spielt beim Start
+	// Migrationen und Schlüssel ein und war in der CI unter Last gelegentlich langsamer. Schlägt es fehl,
+	// gehört das Server-Log in die Meldung, sonst steht dort nur „connection refused“.
+	var letzterFehler error
+	for i := 0; i < 400; i++ {
+		resp, err := s.client.Get(s.base + "/healthz")
+		if err == nil {
+			_ = resp.Body.Close()
+			return s
+		}
+		letzterFehler = err
+		time.Sleep(50 * time.Millisecond)
+	}
+	s.stop() // erst beenden: danach schreibt der Prozess nicht mehr ins Log (kein gleichzeitiger Zugriff)
+	t.Fatalf("Server unter %s nicht erreichbar: %v\nServer-Log:\n%s", s.base, letzterFehler, log.String())
+	return nil
 }
 
 func (s *testServer) stop() {
