@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"openspeakeasy/internal/accounts"
 	"openspeakeasy/internal/rights"
 	"openspeakeasy/internal/rooms"
 	"openspeakeasy/internal/voice"
@@ -69,12 +70,37 @@ func (e *voiceEnv) ParticipantsChanged(roomID string, participants []voice.Parti
 }
 
 // canReadRoomCached prüft rights.Can(RoomRead) für einen Raum. "Cached" ist hier nur dokumentarisch
-// (kein eigener Zwischenspeicher, S1 hat nur community-Sprachkanäle, bei denen jede Sitzung ohnehin
-// liest): Get fragt die Datenbank, was für community-Räume ein schneller Index-Treffer ist; private
-// Sprachkanäle (Abschnitt 7, noch nicht gebaut) würden hier ohne Codeänderung mitlaufen.
+// (kein eigener Zwischenspeicher): Get fragt die Datenbank, was für community-Räume ein schneller
+// Index-Treffer ist; private Sprachkanäle (Sprachkanäle S2) laufen über denselben Mitgliedscheck wie
+// private Text-Räume mit.
 func (s *Server) canReadRoomCached(ctx context.Context, a rooms.Actor, roomID string) bool {
 	_, err := s.rooms.Get(ctx, a, roomID)
 	return err == nil
+}
+
+// kickFromVoice wirft username sofort aus einem Sprachkanal (Sprachkanäle S2, Vertrag Abschnitt B:
+// "Entfernen während des Gesprächs"): wird beim Entfernen aus der Mitgliederliste eines privaten
+// Sprachkanals und beim eigenen Verlassen aufgerufen, falls das Konto GERADE in diesem Kanal ist.
+// voice.Manager.Leave verteilt voice_participants schon an alle mit RoomRead — aber username selbst
+// hat nach dem Entfernen KEIN RoomRead mehr (private Mitgliederliste) und bekäme über den normalen
+// Weg nichts mehr. Deshalb hier zusätzlich EXPLIZIT an alle offenen Verbindungen von username selbst
+// senden, mit der aktuellen (schon reduzierten) Teilnehmerliste — ohne erneute Rechteprüfung: Das
+// Konto darf erfahren, dass es gerade aus dem Kanal geflogen ist, auch wenn es den Raum sonst nicht
+// mehr lesen darf.
+func (s *Server) kickFromVoice(username, roomID string) {
+	username = accounts.NormalizeUsername(username)
+	if !s.voice.Leave(username, roomID) {
+		return // war gar nicht in diesem Kanal
+	}
+	s.mediaParts.close(username)
+	parts := s.voice.Participants(roomID)
+	pj := make([]voiceParticipantJSON, 0, len(parts))
+	for _, p := range parts {
+		pj = append(pj, voiceParticipantJSON{Username: p.Username, Muted: p.Muted, Speaking: p.Speaking})
+	}
+	for _, c := range s.callConns.conns(username) {
+		_ = c.w.write(wsOut{Type: "voice_participants", RoomID: roomID, VoiceParticipants: &pj})
+	}
 }
 
 // voiceErr bildet voice.Err* auf stabile Fehlercodes ab (gleiches Muster wie callErr in ws_calls.go).

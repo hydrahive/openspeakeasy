@@ -96,7 +96,15 @@ func Can(s Subject, a string, r Resource) Decision {
 			return allow()
 		}
 		return deny("owner_only")
-	case DMCreate, UserList, CallStart, CallAnswer, VoiceConnect, VoiceSpeak:
+	case DMCreate, UserList, CallStart, CallAnswer, VoiceSpeak:
+		return allow()
+	case VoiceConnect:
+		// Sprachkanäle S2: ein PRIVATER Sprachkanal braucht Mitgliedschaft (wie RoomRead bei privaten
+		// Text-Räumen). Das 1:1-Gespräch (kein Raum, r.Kind leer/KindDM) und offene Sprachkanäle
+		// (KindVoice + VisCommunity) bleiben unverändert: jedes aktive Konto darf sich verbinden.
+		if r.Kind == KindVoice && r.Visibility == VisPrivate && !r.IsMember {
+			return deny("not_member")
+		}
 		return allow()
 	case RoomManage:
 		// Die Rolle zählt zuerst: Wer nicht Besitzer ist, erfährt nicht, ob der Raum existiert.

@@ -4,9 +4,10 @@ import { Avatar, Button, ErrorBox, errorText, Field, Form } from "../../componen
 import { navigate } from "../../route";
 import { countFor, type UnreadApi } from "../../unread";
 import { isOnline, type Online } from "../../presence";
-import { IconDirectMessage, IconGear, IconMic, IconPlus, IconRoom, IconVoiceChannel } from "../../icons/Icons";
+import { IconDirectMessage, IconGear, IconLock, IconMic, IconPlus, IconRoom, IconVoiceChannel } from "../../icons/Icons";
 import { CallButton, Counts, Dot, EmptyState, type StartCall, useRoomsState, useVoiceParticipants } from "./shared";
 import type { Realtime } from "../../realtime";
+import { Members } from "./Members";
 // Reiner Typ-Import (verschwindet beim Kompilieren): Sidebar.tsx referenziert ts-mls dadurch NICHT, der
 // dynamische import() bleibt allein in e2eDevice.ts (Vertrag "Nur src/e2e/ importiert ts-mls").
 import type { E2E } from "../../e2e";
@@ -115,12 +116,13 @@ export function CreateRoomDialogContent({ onDone, e2e }: { onDone: () => void; e
   );
 }
 
-/** Formular „Sprachkanal anlegen“ im Dialog hinter dem „+“ neben der Kategorie „Sprachkanäle“ (M3 S1
- * Vertrag Abschnitt 1): nur ein Name, immer `visibility: "community"` + `kind: "voice"` — anders als
- * bei normalen Räumen gibt es hier keine Sichtbarkeits-Wahl (private Sprachkanäle kommen später,
- * Vertrag Abschnitt 7). */
+/** Formular „Sprachkanal anlegen“ im Dialog hinter dem „+“ neben der Kategorie „Sprachkanäle“
+ * (Sprachkanäle S2, Vertrag Abschnitt B): Name und Sichtbarkeit offen/privat (wie bei Räumen). Bei
+ * `visibility: "private"` ist der Ersteller automatisch Mitglied (Server, rooms.go CreateRoom); e2e
+ * wird bei Sprachkanälen nie angeboten (Ton läuft immer über den Medienserver). */
 function CreateVoiceChannelDialogContent({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
+  const [vis, setVis] = useState<"community" | "private">("community");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -128,7 +130,7 @@ function CreateVoiceChannelDialogContent({ onDone }: { onDone: () => void }) {
     setBusy(true);
     setErr(null);
     try {
-      const { room } = await api.createRoom(name, "community", false, "voice");
+      const { room } = await api.createRoom(name, vis, false, "voice");
       setName("");
       onDone();
       navigate("/raum/" + encodeURIComponent(room.room_id));
@@ -144,6 +146,13 @@ function CreateVoiceChannelDialogContent({ onDone }: { onDone: () => void }) {
       <h2>Sprachkanal anlegen</h2>
       <Form label="Sprachkanal anlegen" onSubmit={() => void create()}>
         <Field name="voice_name" label="Name" value={name} onChange={setName} />
+        <div className="field">
+          <label htmlFor="voice_vis">Sichtbarkeit</label>
+          <select id="voice_vis" value={vis} onChange={(ev) => setVis(ev.target.value as "community" | "private")}>
+            <option value="community">Offen: jedes Konto auf diesem Server</option>
+            <option value="private">Privat: nur eingetragene Mitglieder</option>
+          </select>
+        </div>
         <ErrorBox error={err} />
         <div className="row end">
           <Button type="submit" kind="primary" busy={busy}>
@@ -208,6 +217,7 @@ export function Sidebar({
   const [dialog, setDialog] = useState<"room" | "dm" | "voice" | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [voiceJoinError, setVoiceJoinError] = useState<string | null>(null);
+  const [manageVoiceRoom, setManageVoiceRoom] = useState<string | null>(null);
   async function joinVoice(roomId: string, roomName: string) {
     setVoiceJoinError(null);
     try {
@@ -262,6 +272,7 @@ export function Sidebar({
         <ul className="ch-list voice-list" aria-label="Sprachkanäle">
           {voiceChannels.map((r) => {
             const parts = voiceParticipants[r.room_id] ?? r.voice?.participants ?? [];
+            const isPrivate = r.visibility === "private";
             return (
               <li key={r.room_id} className="ch-item voice-item">
                 <button
@@ -269,13 +280,29 @@ export function Sidebar({
                   className={"ch linklike" + (activeVoiceRoomId === r.room_id ? " act" : "")}
                   onClick={() => void joinVoice(r.room_id, r.name)}
                   aria-pressed={activeVoiceRoomId === r.room_id}
-                  title="Sprachkanal betreten"
+                  title={isPrivate ? "Privater Sprachkanal" : "Offener Sprachkanal"}
                 >
                   <span className="ic">
                     <IconVoiceChannel aria-hidden="true" />
                   </span>
                   <span className="label">{r.name}</span>
+                  {isPrivate && (
+                    <span role="img" aria-label="Privat" title="Privater Sprachkanal">
+                      <IconLock aria-hidden="true" size={13} />
+                    </span>
+                  )}
                 </button>
+                {isPrivate && user.role === "owner" && (
+                  <button
+                    type="button"
+                    className="linklike manage-voice"
+                    aria-label={`Mitglieder von ${r.name} verwalten`}
+                    title="Mitglieder verwalten"
+                    onClick={() => setManageVoiceRoom(r.room_id)}
+                  >
+                    <IconGear aria-hidden="true" size={14} />
+                  </button>
+                )}
                 {parts.length > 0 && (
                   <ul className="voice-participants" aria-label={`Teilnehmer in ${r.name}`}>
                     {parts.map((p) => (
@@ -381,6 +408,18 @@ export function Sidebar({
       {dialog === "voice" && (
         <dialog open aria-label="Sprachkanal anlegen">
           <CreateVoiceChannelDialogContent onDone={() => setDialog(null)} />
+        </dialog>
+      )}
+      {manageVoiceRoom && (
+        <dialog open aria-label="Mitglieder verwalten">
+          <h2>Mitglieder verwalten</h2>
+          {/* Sprachkanäle sind nie mls_enabled (e2e wird beim Anlegen immer abgelehnt): catchUp/
+              getMemberEvents werden darum nie wirklich aufgerufen, Members.tsx braucht sie aber
+              als Parameter (dieselbe Komponente wie bei privaten Räumen, WIEDERVERWENDET). */}
+          <Members roomId={manageVoiceRoom} mlsEnabled={false} e2e={null} catchUp={async () => {}} getMemberEvents={() => []} />
+          <div className="row end">
+            <Button onClick={() => setManageVoiceRoom(null)}>Schließen</Button>
+          </div>
         </dialog>
       )}
     </nav>

@@ -26,7 +26,7 @@ func (e *env) createVoiceRoom(c *http.Cookie, name string) string {
 	return r.json()["room"].(map[string]any)["room_id"].(string)
 }
 
-func TestVoiceCreateChannelOnlyCommunityAndOwner(t *testing.T) {
+func TestVoiceCreateChannelOnlyOwner(t *testing.T) {
 	e, _ := newCallEnv(t, calls.Config{})
 	owner := e.account(accounts.RoleOwner, "chef")
 	member := e.account(accounts.RoleMember, "anna")
@@ -34,11 +34,128 @@ func TestVoiceCreateChannelOnlyCommunityAndOwner(t *testing.T) {
 	if r := e.do("POST", "/api/v1/rooms", map[string]any{"name": "X", "visibility": "community", "kind": "voice"}, member); r.Code != 403 {
 		t.Fatalf("Mitglied darf keinen Sprachkanal anlegen: %d %s", r.Code, r.Body)
 	}
-	if r := e.do("POST", "/api/v1/rooms", map[string]any{"name": "X", "visibility": "private", "kind": "voice"}, owner); r.Code != 400 || r.errCode() != "invalid_input" {
-		t.Fatalf("privater Sprachkanal: %d %s", r.Code, r.Body)
-	}
 	if r := e.do("POST", "/api/v1/rooms", map[string]any{"name": "Lounge", "visibility": "community", "kind": "voice"}, owner); r.Code != 201 {
 		t.Fatalf("Sprachkanal anlegen: %d %s", r.Code, r.Body)
+	}
+}
+
+// Sprachkanäle S2 (Vertrag docs/entwicklung/agenten-s1-vertrag.md Abschnitt B): private Sprachkanäle
+// sind erlaubt, e2e bleibt in jedem Fall abgelehnt.
+func TestVoiceCreatePrivateChannelAllowedButNotE2E(t *testing.T) {
+	e, _ := newCallEnv(t, calls.Config{})
+	owner := e.account(accounts.RoleOwner, "chef")
+
+	if r := e.do("POST", "/api/v1/rooms", map[string]any{"name": "Geheim", "visibility": "private", "kind": "voice"}, owner); r.Code != 201 {
+		t.Fatalf("privater Sprachkanal muss erlaubt sein: %d %s", r.Code, r.Body)
+	}
+	if r := e.do("POST", "/api/v1/rooms", map[string]any{"name": "X", "visibility": "private", "kind": "voice", "e2e": true}, owner); r.Code != 400 || r.errCode() != "invalid_input" {
+		t.Fatalf("e2e bei Sprachkanälen muss abgelehnt werden: %d %s", r.Code, r.Body)
+	}
+}
+
+// Nicht-Mitglied: GET /rooms zeigt den privaten Kanal nicht, voice_join -> forbidden, kein
+// voice_participants (Vertrag: "bekommt kein voice_participants").
+func TestVoicePrivateChannelNonMemberForbidden(t *testing.T) {
+	e, _ := newCallEnv(t, calls.Config{})
+	owner := e.account(accounts.RoleOwner, "chef")
+	outsider := e.account(accounts.RoleMember, "fremd")
+
+	r := e.do("POST", "/api/v1/rooms", map[string]any{"name": "Geheim", "visibility": "private", "kind": "voice"}, owner)
+	if r.Code != 201 {
+		t.Fatalf("privaten Sprachkanal anlegen: %d %s", r.Code, r.Body)
+	}
+	roomID := r.json()["room"].(map[string]any)["room_id"].(string)
+
+	// Nicht-Mitglied sieht ihn nicht in der Liste.
+	lr := e.do("GET", "/api/v1/rooms", nil, outsider)
+	rooms, _ := lr.json()["rooms"].([]any)
+	for _, x := range rooms {
+		if x.(map[string]any)["room_id"] == roomID {
+			t.Fatal("ein Nicht-Mitglied darf den privaten Sprachkanal nicht in der Liste sehen")
+		}
+	}
+
+	// Nicht-Mitglied beobachtet die Verbindung (watcher), bekommt aber nie voice_participants.
+	watcher := e.open(outsider)
+	watcher.send(map[string]any{"type": "voice_join", "id": "j1", "room_id": roomID})
+	errm := watcher.next(2 * time.Second)
+	if errm["type"] != "error" || errm["code"] != "forbidden" {
+		t.Fatalf("voice_join eines Nicht-Mitglieds müsste forbidden sein: %v", errm)
+	}
+
+	// Jemand anderes (hier der Besitzer) tritt bei: der watcher bekommt davon NICHTS mit
+	// (RoomRead fehlt ihm, canReadRoomCached filtert ihn aus ParticipantsChanged heraus).
+	a := e.open(owner)
+	a.send(map[string]any{"type": "voice_join", "id": "j2", "room_id": roomID})
+	a.until("ack", 5*time.Second)
+	if m, err := watcher.tryNext(500 * time.Millisecond); err == nil {
+		t.Fatalf("Nicht-Mitglied darf kein voice_participants bekommen: %v", m)
+	}
+}
+
+// Mitglied entfernen während des Gesprächs: wird sofort aus dem Kanal und von der Medien-Sitzung
+// geworfen und bekommt selbst noch ein voice_participants (ohne sich selbst) zugestellt, obwohl es
+// den Raum danach nicht mehr lesen darf.
+func TestVoiceRemoveMemberKicksFromChannel(t *testing.T) {
+	e, _ := newCallEnv(t, calls.Config{})
+	owner := e.account(accounts.RoleOwner, "chef")
+	bob := e.account(accounts.RoleMember, "bob")
+
+	r := e.do("POST", "/api/v1/rooms", map[string]any{"name": "Geheim", "visibility": "private", "kind": "voice"}, owner)
+	roomID := r.json()["room"].(map[string]any)["room_id"].(string)
+	if ar := e.do("PUT", "/api/v1/rooms/"+roomID+"/members/bob", nil, owner); ar.Code != 204 {
+		e.t.Fatalf("bob als Mitglied eintragen: %d %s", ar.Code, ar.Body)
+	}
+
+	b := e.open(bob)
+	b.send(map[string]any{"type": "voice_join", "id": "j1", "room_id": roomID})
+	b.until("ack", 5*time.Second)
+	b.until("media_token", 5*time.Second)
+
+	if dr := e.do("DELETE", "/api/v1/rooms/"+roomID+"/members/bob", nil, owner); dr.Code != 204 {
+		e.t.Fatalf("bob entfernen: %d %s", dr.Code, dr.Body)
+	}
+
+	// bob bekommt noch voice_participants OHNE sich selbst zugestellt (kickFromVoice sendet direkt
+	// an seine Verbindungen, trotz fehlendem RoomRead danach).
+	m, _ := b.until("voice_participants", 5*time.Second)
+	parts, _ := m["participants"].([]any)
+	if len(parts) != 0 {
+		t.Fatalf("bob müsste nach dem Entfernen allein (ohne sich selbst) in der Teilnehmerliste sein: %v", parts)
+	}
+
+	// Ein erneutes voice_join scheitert jetzt mit forbidden (keine Mitgliedschaft mehr).
+	b.send(map[string]any{"type": "voice_join", "id": "j2", "room_id": roomID})
+	errm := b.next(2 * time.Second)
+	if errm["type"] != "error" || errm["code"] != "forbidden" {
+		t.Fatalf("bob darf nach dem Entfernen nicht erneut beitreten: %v", errm)
+	}
+}
+
+// Verlässt ein Mitglied selbst einen privaten Sprachkanal (POST .../leave), während es im Kanal ist,
+// wird es ebenso sofort aus dem Gespräch geworfen.
+func TestVoiceLeaveRoomKicksFromChannel(t *testing.T) {
+	e, _ := newCallEnv(t, calls.Config{})
+	owner := e.account(accounts.RoleOwner, "chef")
+	bob := e.account(accounts.RoleMember, "bob")
+
+	r := e.do("POST", "/api/v1/rooms", map[string]any{"name": "Geheim", "visibility": "private", "kind": "voice"}, owner)
+	roomID := r.json()["room"].(map[string]any)["room_id"].(string)
+	e.do("PUT", "/api/v1/rooms/"+roomID+"/members/bob", nil, owner)
+
+	b := e.open(bob)
+	b.send(map[string]any{"type": "voice_join", "id": "j1", "room_id": roomID})
+	b.until("ack", 5*time.Second)
+	b.until("media_token", 5*time.Second)
+
+	if lr := e.do("POST", "/api/v1/rooms/"+roomID+"/leave", nil, bob); lr.Code != 204 {
+		e.t.Fatalf("Raum verlassen: %d %s", lr.Code, lr.Body)
+	}
+
+	m, _ := b.until("voice_participants", 5*time.Second)
+	parts, _ := m["participants"].([]any)
+	if len(parts) != 0 {
+		t.Fatalf("bob müsste nach dem Verlassen allein in der Teilnehmerliste sein: %v", parts)
 	}
 }
 

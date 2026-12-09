@@ -21,7 +21,7 @@ import { RealtimeError, type Realtime } from "../realtime";
 import { loadVoiceSettings, type VoiceSettings } from "./settings";
 import { createSpeakingDetector, type SpeakingDetector } from "./speaking";
 import { computeTrackEnabled, createPushToTalk, type PushToTalkHandle } from "./transmit";
-import { applyVoiceParticipants, withLocalSelfState } from "./participants";
+import { applyVoiceParticipants, isKicked, withLocalSelfState } from "./participants";
 
 export type VoiceMediaStatus = "idle" | "connecting" | "connected" | "reconnecting" | "failed" | "unavailable";
 
@@ -48,6 +48,9 @@ export interface VoiceChannelController {
   dismissMicError: () => void;
   /** Aktueller Mikrofonpegel 0..1 (für den Pegelbalken in den Einstellungen), 0 ohne Verbindung. */
   level: () => number;
+  /** Hinweis nach einem Rauswurf (Sprachkanäle S2, Vertrag Abschnitt B), bis bestätigt. */
+  kickedNotice: string | null;
+  dismissKickedNotice: () => void;
 }
 
 /** < 5x/s (Server-Drosselung `voiceState`, siehe ws_voice.go), mit etwas Puffer. */
@@ -97,6 +100,7 @@ export function voiceErrorText(code: string): string {
  */
 export function useVoiceChannel(rt: Realtime | null, me: string, iceServers: IceServer[]): VoiceChannelController {
   const [view, setView] = useState<VoiceChannelView | null>(null);
+  const [kickedNotice, setKickedNotice] = useState<string | null>(null);
   const session = useRef<Session | null>(null);
   const viewRef = useRef<VoiceChannelView | null>(null);
   viewRef.current = view;
@@ -158,28 +162,48 @@ export function useVoiceChannel(rt: Realtime | null, me: string, iceServers: Ice
     [applyTrackState, sendState],
   );
 
-  const leave = useCallback(() => {
-    const s = session.current;
-    const roomId = viewRef.current?.roomId;
-    session.current = null;
-    if (s) {
-      s.detector.stop();
-      s.detectorTrack?.stop();
-      s.ptt.stop();
-      if (s.pendingTimer) clearTimeout(s.pendingTimer);
-      s.offParticipants();
-      s.offSignal();
-      s.mc.close();
-    }
-    if (roomId) {
-      if (rt) void rt.voiceLeave(roomId).catch(() => undefined);
-      document.querySelectorAll<HTMLAudioElement>(`audio[data-speakeasy-voice="${roomId}"]`).forEach((el) => {
-        el.srcObject = null;
-        el.remove();
-      });
-    }
-    setView(null);
-  }, [rt]);
+  /**
+   * Räumt die lokale Sitzung ab. `notifyServer=false` (Sprachkanäle S2, Vertrag Abschnitt B: "Der
+   * Client räumt dann auf") wird benutzt, wenn der Server das Konto schon selbst entfernt hat
+   * (Rauswurf: Mitglied entfernt oder Raum verlassen, während man im Kanal war) — ein zusätzliches
+   * `voice_leave` wäre dann überflüssig (das Konto ist dort längst nicht mehr Mitglied, der Server
+   * würde es ohnehin ignorieren) und könnte sogar `forbidden` liefern, wenn der private Kanal
+   * inzwischen nicht mehr lesbar ist.
+   */
+  const leave = useCallback(
+    (notifyServer = true) => {
+      const s = session.current;
+      const roomId = viewRef.current?.roomId;
+      session.current = null;
+      if (s) {
+        s.detector.stop();
+        s.detectorTrack?.stop();
+        s.ptt.stop();
+        if (s.pendingTimer) clearTimeout(s.pendingTimer);
+        s.offParticipants();
+        s.offSignal();
+        s.mc.close();
+      }
+      if (roomId) {
+        if (notifyServer && rt) void rt.voiceLeave(roomId).catch(() => undefined);
+        document.querySelectorAll<HTMLAudioElement>(`audio[data-speakeasy-voice="${roomId}"]`).forEach((el) => {
+          el.srcObject = null;
+          el.remove();
+        });
+      }
+      setView(null);
+    },
+    [rt],
+  );
+
+  /** Rauswurf (Sprachkanäle S2): kommt ein `voice_participants` für den EIGENEN Kanal ohne den
+   * eigenen Benutzernamen, während man noch drin ist, hat der Server das Konto entfernt (Mitglied
+   * entfernt oder selbst verlassen, während man im Gespräch war — `kickFromVoice` auf dem Server).
+   * Räumt lokal auf (ohne erneutes `voice_leave`, s.o.) und zeigt den Hinweis bis zur Bestätigung. */
+  const kicked = useCallback(() => {
+    leave(false);
+    setKickedNotice("Du wurdest aus dem Kanal entfernt.");
+  }, [leave]);
 
   // Sicherheitsnetz: bei jedem Unmount des Tabs sofort alles abräumen (Mikrofon freigeben, Kanal
   // verlassen) — wie closeMedia in Calls.tsx.
@@ -190,6 +214,7 @@ export function useVoiceChannel(rt: Realtime | null, me: string, iceServers: Ice
       if (!rt) throw new Error("Keine Verbindung.");
       if (session.current && viewRef.current?.roomId === roomId) return; // schon drin (z. B. Doppelklick)
       if (session.current || viewRef.current) leave(); // Kanalwechsel: alten sauber verlassen (Server verschiebt sonst auch)
+      setKickedNotice(null); // ein neuer Beitritt verdrängt einen alten Rauswurf-Hinweis
       const settings = loadVoiceSettings();
       try {
         await rt.voiceJoin(roomId);
@@ -201,6 +226,13 @@ export function useVoiceChannel(rt: Realtime | null, me: string, iceServers: Ice
 
       const offParticipants = rt.watchVoiceParticipants((m) => {
         if (m.roomId !== roomId) return;
+        // Rauswurf (Sprachkanäle S2, Vertrag Abschnitt B): isKicked prüft gegen die NEUE Liste vom
+        // Server, nicht gegen withLocalSelfState (das würde den eigenen Eintrag künstlich wieder
+        // einfügen und den Rauswurf verschleiern).
+        if (isKicked(m.roomId, roomId, m.participants, me)) {
+          kicked();
+          return;
+        }
         setView((cur) =>
           cur && cur.roomId === roomId
             ? { ...cur, participants: withLocalSelfState(applyVoiceParticipants(cur.participants, m.participants), me, { muted: cur.muted, speaking: cur.speaking }) }
@@ -290,8 +322,9 @@ export function useVoiceChannel(rt: Realtime | null, me: string, iceServers: Ice
   );
 
   const dismissMicError = useCallback(() => setView((cur) => (cur ? { ...cur, micError: null } : cur)), []);
+  const dismissKickedNotice = useCallback(() => setKickedNotice(null), []);
 
   const level = useCallback(() => session.current?.detector.level ?? 0, []);
 
-  return { view, join, leave, toggleMute, updateSettings, dismissMicError, level };
+  return { view, join, leave: () => leave(true), toggleMute, updateSettings, dismissMicError, level, kickedNotice, dismissKickedNotice };
 }

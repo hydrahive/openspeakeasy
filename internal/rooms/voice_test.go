@@ -22,13 +22,6 @@ func TestCreateVoiceChannelOnlyOwnerAndCommunity(t *testing.T) {
 		t.Fatalf("Mitglied darf keinen Sprachkanal anlegen: %v", err)
 	}
 
-	// Besitzer, visibility private -> 400 invalid_input, Feld "kind" (S1: nur community).
-	_, err := f.svc.CreateRoom(context.Background(), owner, "Geheimkanal", rights.VisPrivate, rights.KindVoice, false)
-	var ie ErrInput
-	if !errors.As(err, &ie) || ie.Field != "kind" {
-		t.Fatalf("privater Sprachkanal muss abgelehnt werden: %v", err)
-	}
-
 	// Besitzer, visibility community -> klappt, kind=voice.
 	r, err := f.svc.CreateRoom(context.Background(), owner, "Lounge", rights.VisCommunity, rights.KindVoice, false)
 	if err != nil {
@@ -36,6 +29,64 @@ func TestCreateVoiceChannelOnlyOwnerAndCommunity(t *testing.T) {
 	}
 	if r.Kind != rights.KindVoice {
 		t.Fatalf("Kind müsste voice sein: %q", r.Kind)
+	}
+}
+
+// Sprachkanäle S2 (Vertrag docs/entwicklung/agenten-s1-vertrag.md Abschnitt B): private Sprachkanäle
+// sind jetzt erlaubt, der Ersteller wird Mitglied (wie bei privaten Räumen); e2e bleibt in jedem
+// Fall abgelehnt (Ton ist ohnehin nicht Ende-zu-Ende verschlüsselt).
+func TestCreatePrivateVoiceChannel(t *testing.T) {
+	f := newFixture(t)
+	owner := f.user("owner", "chef")
+
+	r, err := f.svc.CreateRoom(context.Background(), owner, "Geheimkanal", rights.VisPrivate, rights.KindVoice, false)
+	if err != nil {
+		t.Fatalf("privater Sprachkanal muss erlaubt sein: %v", err)
+	}
+	if r.Kind != rights.KindVoice || r.Visibility != rights.VisPrivate {
+		t.Fatalf("Kind/Visibility falsch: %q/%q", r.Kind, r.Visibility)
+	}
+
+	// Ersteller ist Mitglied (wie bei privaten Räumen) -> List() liefert ihn mit member=true.
+	list, err := f.svc.List(context.Background(), owner)
+	if err != nil {
+		t.Fatalf("Liste: %v", err)
+	}
+	found := false
+	for _, x := range list {
+		if x.RoomID == r.RoomID {
+			found = true
+			if !x.Member {
+				t.Fatal("Ersteller eines privaten Sprachkanals müsste Mitglied sein")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("privater Sprachkanal müsste für den Ersteller in der Liste stehen")
+	}
+
+	// Ein fremdes Konto (kein Mitglied) sieht ihn NICHT in der Liste.
+	other := f.user("member", "anna")
+	otherList, err := f.svc.List(context.Background(), other)
+	if err != nil {
+		t.Fatalf("Liste (fremd): %v", err)
+	}
+	for _, x := range otherList {
+		if x.RoomID == r.RoomID {
+			t.Fatal("ein Nicht-Mitglied darf einen privaten Sprachkanal nicht in der Liste sehen")
+		}
+	}
+}
+
+func TestCreateVoiceChannelRejectsE2E(t *testing.T) {
+	f := newFixture(t)
+	owner := f.user("owner", "chef")
+
+	// Sprachkanal + e2e:true -> 400 invalid_input, Feld "e2e" (unabhängig von visibility).
+	_, err := f.svc.CreateRoom(context.Background(), owner, "Geheimkanal", rights.VisPrivate, rights.KindVoice, true)
+	var ie ErrInput
+	if !errors.As(err, &ie) || ie.Field != "e2e" {
+		t.Fatalf("e2e bei Sprachkanälen muss abgelehnt werden: %v", err)
 	}
 }
 

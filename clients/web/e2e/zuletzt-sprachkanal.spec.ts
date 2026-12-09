@@ -67,7 +67,7 @@ async function person(browser: Browser, role: "owner" | "member", name: string):
 }
 
 async function join(p: Page, channel: string) {
-  await voiceList(p).getByRole("button", { name: channel }).click();
+  await voiceList(p).getByRole("button", { name: new RegExp("^" + channel) }).click();
   await expect(bar(p)).toContainText("Verbunden", { timeout: 15_000 });
 }
 
@@ -128,5 +128,52 @@ test.describe.serial("Offener Sprachkanal im echten Browser", () => {
     for (const p of [a, b]) await bar(p).getByRole("button", { name: "Verlassen" }).click();
     await expect(people(d, "Lounge")).toHaveCount(0, { timeout: 5000 });
     for (const p of [a, b, c]) await expect(p.locator("audio[data-speakeasy-voice]")).toHaveCount(0);
+  });
+
+  test("privater Sprachkanal: nur Mitglieder sehen und hören sich; Entfernen wirft sofort aus dem Gespräch", async ({ browser }) => {
+    test.setTimeout(90_000);
+    const a = await person(browser, "owner", "spanna");
+    const b = await person(browser, "member", "spbert");
+    const c = await person(browser, "member", "spcarl");
+
+    // A legt „Geheim“ privat an und fügt B hinzu.
+    await side(a).getByRole("button", { name: "Sprachkanal anlegen" }).click();
+    const dlg = a.getByRole("dialog", { name: "Sprachkanal anlegen" });
+    await dlg.getByLabel("Name").fill("Geheim");
+    await dlg.getByLabel("Sichtbarkeit").selectOption("private");
+    await dlg.getByRole("button", { name: "Sprachkanal anlegen" }).click();
+    await expect(voiceList(a).getByRole("button", { name: /^Geheim/ })).toBeVisible();
+    await side(a).getByRole("button", { name: "Mitglieder von Geheim verwalten" }).click();
+    const manage = a.getByRole("dialog", { name: "Mitglieder verwalten" });
+    await manage.getByText("Mitglieder verwalten", { exact: true }).last().click(); // <details> aufklappen
+    await manage.getByLabel("Benutzername").fill("spbert");
+    await manage.getByRole("button", { name: "Hinzufügen" }).click();
+    await expect(manage.getByText("spbert ist jetzt Mitglied.")).toBeVisible();
+    await manage.getByRole("button", { name: "Schließen" }).click();
+
+    // B sieht den Kanal, C nicht.
+    for (const p of [b, c]) await p.reload();
+    await expect(voiceList(b).getByRole("button", { name: /^Geheim/ })).toBeVisible();
+    await expect(voiceList(c).getByRole("button", { name: /^Geheim/ })).toHaveCount(0);
+
+    // A und B treten bei und hören sich.
+    await join(a, "Geheim");
+    await join(b, "Geheim");
+    for (const p of [a, b]) await expect.poll(() => flowing(p), { timeout: 20_000, message: "Gegenüber nicht hörbar" }).toBe(1);
+    // C (kein Mitglied) sieht auch die Teilnehmer nicht.
+    await expect(people(c, "Geheim")).toHaveCount(0);
+
+    // A entfernt B → B fliegt sofort raus, mit Hinweis; bei A verschwindet B aus der Liste.
+    await side(a).getByRole("button", { name: "Mitglieder von Geheim verwalten" }).click();
+    await manage.getByText("Mitglieder verwalten", { exact: true }).last().click();
+    await manage.getByLabel("Benutzername").fill("spbert");
+    await manage.getByRole("button", { name: "Entfernen" }).click();
+    await expect(manage.getByText("spbert ist kein Mitglied mehr.")).toBeVisible();
+    await manage.getByRole("button", { name: "Schließen" }).click();
+    await expect(bar(b)).toHaveCount(0, { timeout: 5000 });
+    await expect(b.getByText("Du wurdest aus dem Kanal entfernt.")).toBeVisible();
+    await expect(b.locator("audio[data-speakeasy-voice]")).toHaveCount(0);
+    await expect(people(a, "Geheim").getByText("spbert", { exact: true })).toHaveCount(0, { timeout: 5000 });
+    await bar(a).getByRole("button", { name: "Verlassen" }).click();
   });
 });

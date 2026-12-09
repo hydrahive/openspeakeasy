@@ -141,7 +141,9 @@ Ruft dich jemand an, während du selbst gerade bei ihm anklingelst, gilt das als
 
 Ein Sprachkanal ist ein offener Raum zum Reden, wie bei TeamSpeak oder Discord: Wer drin ist, hört alle anderen. Er steht in der Kanalliste unter **Sprachkanäle**; darunter siehst du, wer gerade drin ist (ein grüner Rand zeigt, wer spricht, ein Mikrofon-Symbol, wer stumm ist) — auch, wenn du selbst nicht drin bist.
 
-1. **Anlegen (nur Besitzer):** „+“ neben **Sprachkanäle**, Namen eingeben. Sprachkanäle sind in dieser Version immer **offen**: Jedes Konto des Servers sieht sie und kann hinein. Private Sprachkanäle kommen später.
+1. **Anlegen (nur Besitzer):** „+“ neben **Sprachkanäle**, Namen eingeben und die **Sichtbarkeit** wählen:
+   - **Offen:** Jedes Konto des Servers sieht den Kanal und kann hinein.
+   - **Privat:** Nur eingetragene Mitglieder sehen den Kanal, seine Teilnehmer und können hinein (Schloss-Symbol in der Kanalliste). Wer ihn anlegt, ist Mitglied. Mitglieder verwaltet der Besitzer über das **Zahnrad** neben dem Kanal (**Mitglieder verwalten** → Benutzername → **Hinzufügen** bzw. **Entfernen**). Wer entfernt wird, während er im Kanal ist, fliegt **sofort** aus dem Gespräch und sieht „Du wurdest aus dem Kanal entfernt.“
 2. **Betreten:** Klick auf den Kanal. Der Browser fragt beim ersten Mal nach dem **Mikrofon**. Unten erscheint die **Sprachleiste** mit dem Kanalnamen und „Verbunden“. Bist du gerade in einem 1:1-Gespräch, wird es dabei beendet (immer nur ein Gespräch). Ein Klick auf einen anderen Kanal wechselt dorthin.
 3. **Sprechen:** Voreinstellung ist **Sprachaktivierung**: Dein Mikrofon sendet nur, solange du sprichst. Ist es zu empfindlich oder schneidet es dich ab, stell unter **Einstellungen** die **Schwelle** ein; der Pegelbalken daneben zeigt live, wie laut dein Mikrofon gerade ist. Alternativ **Push-to-Talk**: Du sendest nur, solange du die Taste hältst (Voreinstellung **Leertaste**, unter „Taste“ frei wählbar). Die Taste wirkt nur, solange das OpenSpeakeasy-Fenster bzw. der Tab vorn ist und nicht gerade in einem Eingabefeld getippt wird — global (z. B. im Spiel) geht das im Browser nicht.
 4. **Stummschalten** schaltet dein Mikrofon ganz ab, egal welcher Modus; die anderen sehen das Symbol. Unter **Einstellungen** wählst du auch das **Mikrofon**. Die Einstellungen merkt sich dieser Browser.
@@ -216,7 +218,7 @@ Ein Besitzer kann **sich selbst nicht sperren**, und der **letzte aktive Besitze
 
 ### Noch nicht gebaut (geplant)
 
-Private Sprachkanäle, Kamera (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
+Kamera (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
 
 ## Einstellungen
 

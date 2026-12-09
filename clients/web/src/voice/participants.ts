@@ -49,6 +49,18 @@ export function amIIn(participants: VoiceParticipant[], me: string): boolean {
   return participants.some((p) => p.username === me);
 }
 
+/**
+ * Rauswurf-Erkennung (Sprachkanäle S2, Vertrag Abschnitt B): Kommt ein `voice_participants` für den
+ * Kanal, in dem wir SELBST gerade sind (`messageRoomId === ownRoomId`), ohne dass wir in der
+ * (neuen, vom Server gemeldeten) Liste stehen, hat der Server uns entfernt (Mitglied entfernt oder
+ * selbst verlassen, während wir im Gespräch waren — `kickFromVoice` auf dem Server). Reine
+ * Funktion, damit useVoiceChannel.ts sie ohne DOM/WebRTC-Aufbau testen kann.
+ */
+export function isKicked(messageRoomId: string, ownRoomId: string, newParticipants: VoiceParticipant[], me: string): boolean {
+  if (messageRoomId !== ownRoomId) return false;
+  return !amIIn(newParticipants, me);
+}
+
 /** Teilnehmerstand je Sprachkanal (room_id -> Teilnehmerliste), für die Seitenleiste: zeigt, wer in
  * JEDEM sichtbaren Kanal drin ist, auch ohne selbst Mitglied zu sein (Vertrag Abschnitt 2). */
 export type VoiceParticipantsByRoom = Record<string, VoiceParticipant[]>;
