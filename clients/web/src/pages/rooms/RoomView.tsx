@@ -390,6 +390,7 @@ export function RoomView({
           sendWire: async (c, txn, type, enc) => {
             const ack = await rt.send(roomId, c, txn, type, enc);
             add(ack.event);
+            return ack.event; // M2 S5 Vertrag Abschnitt 3.1: event_id erst jetzt bekannt, Grundlage des Sicherungs-Hooks
           },
           catchUp,
           memberEvents: inbox.current?.memberEvents(),
@@ -490,6 +491,12 @@ export function RoomView({
         if (!e2e) throw new E2EUnavailable();
         const peerUserId = room.kind === "dm" ? room.peer?.id : undefined;
         if (room.kind === "dm" && !peerUserId) throw new E2EUnavailable();
+        // M2 S5 Vertrag Abschnitt 3.1/3.3: Für eine Bearbeitung braucht der Sicherungs-Hook die Metadaten
+        // DER URSPRUNGSNACHRICHT (sender/thread_root/ts/Anhänge) — der Sender kann seine eigene Nachricht
+        // nie über e2e.decrypt lesen, aber `view.byId` kennt sie aus der lokalen Verlaufsansicht (die
+        // eigene, schon gesendete Nachricht steht dort wie jede andere). Ohne Treffer (sehr alte, nicht
+        // geladene Nachricht) bleibt rootMeta undefined — sendEncrypted sichert dann einfach nicht.
+        const rootMsg = type === "chat.edit.v1" ? view.byId.get(target) : undefined;
         await sendEncrypted({
           e2e,
           roomId,
@@ -501,9 +508,11 @@ export function RoomView({
           sendWire: async (c, txn, t, enc) => {
             const ack = await rt.send(roomId, { ciphertext: c.ciphertext, target: c.target }, txn, t, enc);
             add(ack.event);
+            return ack.event;
           },
           catchUp,
           memberEvents: inbox.current?.memberEvents(),
+          rootMeta: rootMsg ? { sender: rootMsg.root.sender, threadRoot: rootMsg.threadRoot, ts: rootMsg.root.ts, attachments: rootMsg.attachments } : undefined,
         });
       } else {
         const content: Record<string, unknown> = type === "chat.edit.v1" ? { target, body: body ?? "" } : { target };

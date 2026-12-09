@@ -442,10 +442,11 @@ export function makeFakeServer() {
       const limit = params.get("limit") ? Number(params.get("limit")) : 100;
       let rows = [...acc.backupRecords.values()].filter((row) => row.roomId === roomIdFilter);
       if (beforeSeq !== undefined) rows = rows.filter((row) => row.eventSeq < beforeSeq);
-      rows.sort((a, b) => a.eventSeq - b.eventSeq); // älteste zuerst (Vertrag 5d)
+      // Wie der echte Server: die JÜNGSTEN `limit` vor before_seq, ausgeliefert älteste zuerst (Vertrag 5d).
+      rows.sort((a, b) => a.eventSeq - b.eventSeq);
       const hasMore = rows.length > limit;
-      const page = rows.slice(0, limit);
-      return json(200, { records: page.map((row) => ({ event_id: row.eventId, room_id: row.roomId, ciphertext: row.ciphertext })), has_more: hasMore });
+      const page = rows.slice(Math.max(0, rows.length - limit));
+      return json(200, { records: page.map((row) => ({ event_id: row.eventId, room_id: row.roomId, seq: row.eventSeq, ciphertext: row.ciphertext })), has_more: hasMore });
     }
 
     if (method === "GET" && url.startsWith("/api/v1/e2e/backup/wrap?kind=")) {

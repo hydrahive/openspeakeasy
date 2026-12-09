@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { api } from "../api";
+import type { E2E } from "../e2e";
 import { Button, ErrorBox, errorText, Field, fieldError, Form } from "../components/ui";
 
-export function PasswordPage() {
+/** `e2e` (M2 S5, Vertrag 4a): Ist die Verlaufssicherung eingerichtet, wird ihr Schlüssel mit dem neuen
+ * Passwort neu eingepackt und in DERSELBEN Anfrage mitgeschickt. Ohne `e2e` ändert sich nur das Passwort. */
+export function PasswordPage({ e2e }: { e2e?: E2E | null }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [repeat, setRepeat] = useState("");
@@ -21,7 +24,8 @@ export function PasswordPage() {
     setBusy(true);
     setError(null);
     try {
-      await api.changePassword(current, next);
+      const wrap = e2e ? await e2e.rewrapForPasswordChange(current, next).catch(() => undefined) : undefined;
+      await api.changePassword(current, next, wrap);
       setDone(true);
       setCurrent("");
       setNext("");

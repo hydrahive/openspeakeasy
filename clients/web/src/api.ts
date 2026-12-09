@@ -321,8 +321,9 @@ export const api = {
   logout: () => request<void>("POST", "/api/v1/logout"),
   sessions: () => request<{ sessions: SessionInfo[] }>("GET", "/api/v1/sessions"),
   endSession: (id: number) => request<void>("DELETE", `/api/v1/sessions/${id}`),
-  changePassword: (current_password: string, new_password: string) =>
-    request<void>("POST", "/api/v1/password", { current_password, new_password }),
+  /** `backup_wrap` (M2 S5, Vertrag 4a): neue Einpackung des Sicherungsschlüssels, atomar mit dem Passwort. */
+  changePassword: (current_password: string, new_password: string, backup_wrap?: { salt: string; wrapped: string; kdf_m: number; kdf_t: number; kdf_p: number }) =>
+    request<void>("POST", "/api/v1/password", { current_password, new_password, ...(backup_wrap ? { backup_wrap } : {}) }),
   invites: () => request<{ invites: Invite[] }>("GET", "/api/v1/invites"),
   createInvite: (p: { role: string; max_uses: number; days: number; note: string }) =>
     request<{ invite: Invite; link: string }>("POST", "/api/v1/invites", p),

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, ApiError, type User } from "../api";
 import { Button, ErrorBox, errorText, Field, Form } from "../components/ui";
+import { setPendingBackupPassword } from "../e2eDevice";
 
 export function Login({ serverName, onDone }: { serverName: string; onDone: (u: User) => void }) {
   const [username, setUsername] = useState("");
@@ -13,6 +14,8 @@ export function Login({ serverName, onDone }: { serverName: string; onDone: (u: 
     setError(null);
     try {
       const r = await api.login(username, password);
+      // M2 S5 (Vertrag 3.4/4a): Passwort EINMAL an die Verlaufssicherung reichen; sie verwirft es danach.
+      setPendingBackupPassword(password);
       onDone(r.user);
     } catch (e) {
       setError(e instanceof ApiError && e.code === "throttled" ? e.message : errorText(e));

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { setPendingBackupPassword } from "../e2eDevice";
 import { api, ApiError, type User } from "../api";
 import { Button, ErrorBox, errorText, Field, fieldError, Form } from "../components/ui";
 
@@ -21,6 +22,8 @@ export function Register({ token, serverName, onDone }: { token: string; serverN
     setError(null);
     try {
       const r = await api.register(token, username, displayName, password);
+      // M2 S5 (Vertrag 3.4/4a): Passwort EINMAL an die Verlaufssicherung reichen; sie verwirft es danach.
+      setPendingBackupPassword(password);
       onDone(r.user);
     } catch (e) {
       setError(e);

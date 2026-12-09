@@ -5,9 +5,26 @@
 // noble (ca. 25 KB gzip) nicht im Startbundle landen, sondern erst nach der Anmeldung nachgeladen werden.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { guessDeviceName, type User } from "./api";
+import { api, guessDeviceName, type User } from "./api";
 import type { Realtime } from "./realtime";
-import type { E2E } from "./e2e";
+import type { BackupSourceEvent, E2E } from "./e2e";
+
+// M2 S5 Vertrag Abschnitt 3.4 Schritt 0 ("Das Passwort ist nötig … Darum geschieht dieser Ablauf entweder
+// direkt bei der nächsten Anmeldung"): Login.tsx/Register.tsx legen das Passwort hier kurz ab (NUR im
+// Arbeitsspeicher dieses Tabs, NIE in IndexedDB/localStorage), BEVOR `onDone` (App.tsx setzt den
+// Anmeldestatus, was `useE2EDevice` unten erst lostreten lässt) — direkt nach erfolgreicher Anmeldung/
+// Registrierung ist das Passwort kurz da, genau der im Vertrag vorgesehene Moment. `takePendingBackupPassword`
+// liest UND LÖSCHT in einem Schritt (nie zweimal verwendbar, kein Wiederanwenden bei einem erneuten Mount).
+let pendingBackupPassword: string | null = null;
+/** Nur von `Login.tsx`/`Register.tsx` aufgerufen, direkt vor `onDone`. */
+export function setPendingBackupPassword(password: string): void {
+  pendingBackupPassword = password;
+}
+function takePendingBackupPassword(): string | null {
+  const p = pendingBackupPassword;
+  pendingBackupPassword = null;
+  return p;
+}
 
 declare global {
   interface Window {
@@ -80,6 +97,24 @@ export function joinWelcomes(e2e: E2E, why: string, notify = true): Promise<numb
 function loadE2EModule(): Promise<E2EModule> {
   if (!loadingModule) loadingModule = import("./e2e");
   return loadingModule;
+}
+
+/** M2 S5 Vertrag Abschnitt 3.4 Schritt 3 ("holt das Gerät je MLS-Raum die Ereignisse vom Server … Seite
+ * für Seite"): lädt ALLE Ereignisse eines Raums aufsteigend (ältestes zuerst, wie `setupBackup`/
+ * `migrateRoomFromCache` es erwartet), über `eventsBefore` von den jüngsten rückwärts, höchstens 2000
+ * Ereignisse (praktische Grenze — ein Raum mit mehr Verlauf lässt die ältesten unmigriert, kein Fehler;
+ * `setupBackup` läuft ohnehin bei jeder Anmeldung erneut, bis `hasBackupKey()` wahr ist, s. dort). */
+async function fetchRoomEventsForMigration(roomId: string): Promise<BackupSourceEvent[]> {
+  const pages: BackupSourceEvent[][] = [];
+  let before = 0;
+  for (let i = 0; i < 20; i++) {
+    const page = await api.eventsBefore(roomId, before, 100);
+    if (page.events.length === 0) break;
+    pages.unshift(page.events);
+    before = page.events[0]!.seq;
+    if (page.events.length < 100) break; // keine weitere Seite davor
+  }
+  return pages.flat();
 }
 
 /** Rückgabe von `useE2EDevice` (M2 S6 Vertrag Abschnitt 8: Grundlage für den Balken "nicht gekoppelt" und
@@ -161,6 +196,26 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2EDeviceS
         setReady(e2e);
         setPaired(result.paired);
         setDeviceId(result.deviceId);
+        // M2 S5 Vertrag Abschnitt 3.4 ("Erstkontakt eines Geräts mit S5"): Nur, wenn gerade ein Passwort da
+        // ist (frische Anmeldung/Registrierung, `setPendingBackupPassword`) — ohne Passwort sichert dieses
+        // Gerät einfach noch nicht (Schritt 0: "Bis dahin sichert das Gerät nicht", kein Fehler, kein
+        // Hinweis). `setupBackup` selbst ist idempotent (No-op, falls `hasBackupKey()` schon wahr ist, z. B.
+        // nach einer Kopplung über S6) — unbedenklich bei jeder Anmeldung erneut aufgerufen.
+        const password = takePendingBackupPassword();
+        if (password) {
+          void (async () => {
+            try {
+              const { rooms } = await api.rooms();
+              const mlsRoomIds = rooms.filter((r) => r.mls_enabled).map((r) => r.room_id);
+              await e2e.setupBackup(password, mlsRoomIds, fetchRoomEventsForMigration);
+            } catch (err) {
+              // Vertrag 4c (falsches Passwort kann hier eigentlich nicht auftreten: derselbe Login-Vorgang
+              // hat das Passwort schon gegen den Server geprüft) bzw. ein Netzwerkfehler — kein Blocker für
+              // die normale Nutzung, nur Konsole (wie jede andere stille E2E-Hintergrundaufgabe hier).
+              console.warn("Einrichten der Verlaufssicherung fehlgeschlagen (App läuft normal weiter):", err);
+            }
+          })();
+        }
       } catch (e) {
         if (cancelled) return;
         // Zweitgerät eines bestehenden Kontos (Server antwortet account_key_mismatch, in src/e2e/api.ts auf

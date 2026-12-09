@@ -14,7 +14,7 @@ const home = (p: Page) => p.goto(state().baseURL + "/#/");
 const msg = (p: Page, t: string) => p.locator("article.msg:not(.sending):not(.failed)", { hasText: t });
 
 test.describe.serial("M2 Scheibe 6: mehrere Geräte je Konto im echten Browser", () => {
-  test("A2 wird per Code gekoppelt, liest und schreibt; alter Verlauf bleibt unlesbar; nach dem Entfernen liest A2 nichts Neues", async ({ browser }) => {
+  test("A2 wird per Code gekoppelt, liest und schreibt; alter Verlauf kommt aus der Sicherung; nach dem Entfernen liest A2 nichts Neues", async ({ browser }) => {
     const a1 = await person(browser, "owner", "mganna");
     const b = await person(browser, "member", "mgben");
     await waitForDevice(a1);
@@ -77,9 +77,11 @@ test.describe.serial("M2 Scheibe 6: mehrere Geräte je Konto im echten Browser",
     await expect(msg(a1, "von A2 333")).toBeVisible({ timeout: 5000 });
     await expect(msg(b, "von A2 333")).toBeVisible({ timeout: 5000 });
 
-    // 4. „vorher 111“ ist auf A2 als nicht entschlüsselbar markiert (kein Absturz, keine Lücke).
-    await expect(a2.getByText("Konnte nicht entschlüsselt werden.").first()).toBeVisible();
-    await expect(msg(a2, "vorher 111")).toHaveCount(0);
+    // 4. Seit M2 S5 (Vertrag Abschnitt 6 Punkt 2): A2 liest „vorher 111“ aus der Verlaufssicherung, obwohl
+    // MLS die alte Epoche nicht hergibt. A1 hat beim Anmelden die Sicherung eingerichtet und die Nachricht
+    // gesichert; die Kopplung hat A2 den Sicherungsschlüssel mitgegeben. Vorher stand hier der Platzhalter.
+    await expect(msg(a2, "vorher 111")).toBeVisible({ timeout: 10_000 });
+    await expect(a2.getByText("Konnte nicht entschlüsselt werden.")).toHaveCount(0);
 
     // 5. A1 entfernt A2 unter „Meine Geräte“; B schreibt „nach Widerruf 444“ → A1 liest es, A2 nicht.
     await (await openAccountMenu(a1)).getByRole("link", { name: "Geräte" }).click();

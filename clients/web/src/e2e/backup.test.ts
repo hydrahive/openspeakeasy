@@ -179,7 +179,7 @@ describe("backup.ts: API-Funktionen 5a–5g gegen fakeServer.ts", () => {
     const api = createBackupApi(fetchFn);
     await api.putRecord(roomId, eventId, "Y2lwaGVy");
     const page = await api.getRecords(roomId);
-    expect(page.records).toEqual([{ event_id: eventId, room_id: roomId, ciphertext: "Y2lwaGVy" }]);
+    expect(page.records).toEqual([{ event_id: eventId, room_id: roomId, seq: expect.any(Number), ciphertext: "Y2lwaGVy" }]);
     expect(page.hasMore).toBe(false);
   });
 

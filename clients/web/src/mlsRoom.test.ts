@@ -5,7 +5,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { createInbox, sendEncrypted, MembershipNotHealedError } from "./mlsRoom";
-import type { DecryptResult, MLSCiphertext } from "./e2e";
+import type { BackupRecordPlaintext, DecryptResult, MLSCiphertext, OpenedBackupPage } from "./e2e";
 import { EpochConflictError, MembershipPendingError } from "./e2e/api";
 import type { MemberEvent } from "./e2e/heal";
 import type { WireEvent } from "./api";
@@ -103,6 +103,12 @@ function fakeE2E(opts?: {
       // (revokedDevicesIn/revokedDevicesStillInGroup liefern dann immer []).
       groupMemberDevices: vi.fn(async (): Promise<{ userId: string; deviceId: string }[]> => []),
       fetchDeviceList: vi.fn(async (): Promise<{ devices: { deviceId: string }[] }> => ({ devices: [] })),
+      // M2 S5: Diese Tests prüfen den Sicherungs-Hook NICHT (eigener Testbereich unten,
+      // "Verlaufssicherung") — ohne lokalen Sicherungsschlüssel ist jeder Aufruf hier ein No-op/leere
+      // Seite (wie die echte Implementierung, index.ts: "kein Sicherungsschlüssel, kein Fehler").
+      hasBackupKey: vi.fn(async (): Promise<boolean> => false),
+      backupRecord: vi.fn(async (_roomId: string, _eventId: string, _record: BackupRecordPlaintext): Promise<void> => undefined),
+      readBackup: vi.fn(async (_roomId: string, _opts?: { beforeSeq?: number; limit?: number }): Promise<OpenedBackupPage> => ({ records: [], errors: [], hasMore: false, nextBeforeSeq: undefined })),
     },
   };
 }
@@ -240,10 +246,19 @@ describe("createInbox", () => {
   });
 });
 
+/** M2 S5: `sendWire` liefert jetzt das bestätigte `WireEvent` (für den Sicherungs-Hook, `backupOwnSend`) —
+ * diese Tests prüfen den Hook selbst nicht (eigener Testbereich "Verlaufssicherung" unten), brauchen aber
+ * IRGENDEIN gültiges `WireEvent` als Rückgabewert, sonst würde `sendEncrypted` beim `backupRecord`-Aufruf
+ * auf `undefined.event_id` stolpern (Fake-`backupRecord` oben ist ein No-op, prüft das Argument aber nicht
+ * weiter, trotzdem muss die Form stimmen). */
+function fakeSentEvent(partial?: Partial<WireEvent>): WireEvent {
+  return ev({ seq: 0, type: "chat.message.v1", ...partial });
+}
+
 describe("sendEncrypted", () => {
   it("ruft ensureGroup und verschlüsselt/sendet einmal, wenn sendWire sofort klappt", async () => {
     const { e2e, calls } = fakeE2E();
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
     const catchUp = vi.fn(async () => undefined);
 
     await sendEncrypted({
@@ -274,6 +289,7 @@ describe("sendEncrypted", () => {
         err.currentEpoch = 3;
         throw err;
       }
+      return fakeSentEvent();
     });
     const catchUp = vi.fn(async () => undefined);
 
@@ -296,7 +312,7 @@ describe("sendEncrypted", () => {
 
   it("target bleibt bei edit/delete Klartext der Hülle (eigenes Argument, nicht im Chiffrat)", async () => {
     const { e2e } = fakeE2E();
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
 
     await sendEncrypted({
       e2e,
@@ -319,7 +335,7 @@ describe("sendEncrypted", () => {
     // nötig wäre das nicht, aber der Test prüft die Sperre unabhängig vom WARUM).
     const { e2e } = fakeE2E({ groupMembers: new Set(["@carl:srv"]) });
     e2e.healRoom = vi.fn(async () => ({ added: [], removed: [], skipped: [] })); // heilt NICHT wirklich
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
     const memberEvents: MemberEvent[] = [{ seq: 5, username: "carl", change: "removed" }];
 
     await expect(
@@ -347,7 +363,7 @@ describe("sendEncrypted", () => {
       groupMembers.delete("@carl:srv");
       return originalHealRoom(roomId, memberEvents);
     });
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
     const memberEvents: MemberEvent[] = [{ seq: 5, username: "carl", change: "removed" }];
 
     await sendEncrypted({
@@ -373,7 +389,7 @@ describe("sendEncrypted", () => {
     e2e.groupMemberDevices = vi.fn(async () => [{ userId: "@carl:srv", deviceId: "d-alt" }]);
     e2e.fetchDeviceList = vi.fn(async () => ({ devices: [] })); // d-alt steht nicht (mehr) in der Liste
     e2e.healRoom = vi.fn(async () => ({ added: [], removed: [], skipped: [] })); // heilt NICHT wirklich
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
 
     await expect(
       sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@b:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev1", sendWire, catchUp: vi.fn(), memberEvents: [] }),
@@ -393,7 +409,7 @@ describe("sendEncrypted", () => {
       healed = true;
       return { added: ["@ben:srv/d2"], removed: [], skipped: [] };
     });
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
 
     await sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@ben:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev3", sendWire, catchUp: vi.fn(), memberEvents: [] });
 
@@ -408,7 +424,7 @@ describe("sendEncrypted", () => {
     e2e.healRoom = vi.fn(async () => {
       throw new Error("kein KeyPackage");
     });
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
 
     await sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@ben:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev4", sendWire, catchUp: vi.fn(), memberEvents: [] });
 
@@ -421,7 +437,7 @@ describe("sendEncrypted", () => {
     e2e.fetchDeviceList = vi.fn(async () => ({ devices: [{ deviceId: "d1" }] }));
     const heal = vi.fn(async () => ({ added: [], removed: [], skipped: [] }));
     e2e.healRoom = heal;
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
 
     await sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@ben:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev5", sendWire, catchUp: vi.fn(), memberEvents: [] });
 
@@ -438,7 +454,7 @@ describe("sendEncrypted", () => {
       revoked = false; // heilt wirklich: das widerrufene Blatt verschwindet
       return { added: [], removed: ["@carl:srv/d-alt"], skipped: [] };
     });
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
 
     await sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@b:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev2", sendWire, catchUp: vi.fn(), memberEvents: [] });
 
@@ -456,6 +472,7 @@ describe("sendEncrypted", () => {
     });
     const sendWire = vi.fn(async () => {
       order.push("send");
+      return fakeSentEvent();
     });
     const memberEvents: MemberEvent[] = [{ seq: 2, username: "bob", change: "added" }];
 
@@ -469,7 +486,7 @@ describe("sendEncrypted", () => {
     e2e.healRoom = vi.fn(async () => {
       throw new Error("kein KeyPackage");
     });
-    const sendWire = vi.fn(async () => undefined);
+    const sendWire = vi.fn(async () => fakeSentEvent());
     const memberEvents: MemberEvent[] = [{ seq: 2, username: "bob", change: "added" }];
 
     await sendEncrypted({ e2e, roomId: "!room:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t6", sendWire, catchUp: vi.fn(), memberEvents });
@@ -488,6 +505,7 @@ describe("sendEncrypted", () => {
         err.code = "membership_pending";
         throw err;
       }
+      return fakeSentEvent();
     });
 
     await sendEncrypted({
@@ -531,5 +549,47 @@ describe("sendEncrypted", () => {
     ).rejects.toThrow(MembershipPendingError);
 
     expect(sendWire).toHaveBeenCalledTimes(2); // genau zwei Versuche, kein dritter
+  });
+});
+
+describe("Verlaufssicherung (M2 S5, Vertrag 3.1/6)", () => {
+  const rec = (id: string, body: string) => ({ type: "openspeakeasy.backup_record.v1" as const, event_id: id, room_id: "!room", sender: "@a:srv", body, edited: false, thread_root: "", ts: 1 });
+
+  it("eine lokal nicht entschlüsselbare Nachricht wird aus der Sicherung gefüllt; dabei werden alle Seiten gelesen", async () => {
+    const { e2e } = fakeE2E({ decrypt: async () => ({ ok: false, reason: "crypto_error" }) });
+    e2e.hasBackupKey = vi.fn(async () => true);
+    const old = ev({ seq: 3, type: "chat.message.v1", enc: "mls", content: { ciphertext: "YWx0" } });
+    // Seite 1 (jüngste) enthält die gesuchte Nachricht NICHT, erst Seite 2 über nextBeforeSeq.
+    e2e.readBackup = vi.fn(async (_room: string, opts?: { beforeSeq?: number; limit?: number }): Promise<OpenedBackupPage> =>
+      opts?.beforeSeq === undefined
+        ? { records: [rec("$neuer", "neu")], errors: [], hasMore: true, nextBeforeSeq: 10 }
+        : { records: [rec(old.event_id, "vorher 111")], errors: [], hasMore: false, nextBeforeSeq: 3 },
+    );
+    const out = await createInbox(e2e, "!room").push([old]);
+    expect(out[0]!.content).toMatchObject({ body: "vorher 111", _from_backup: true });
+    expect(e2e.readBackup).toHaveBeenCalledTimes(2);
+  });
+
+  it("ohne Datensatz in der Sicherung bleibt der Platzhalter", async () => {
+    const { e2e } = fakeE2E({ decrypt: async () => ({ ok: false, reason: "crypto_error" }) });
+    e2e.hasBackupKey = vi.fn(async () => true);
+    const out = await createInbox(e2e, "!room").push([ev({ seq: 4, type: "chat.message.v1", enc: "mls", content: { ciphertext: "eA" } })]);
+    expect(out[0]!.content).toEqual({ _e2e_failed: true });
+  });
+
+  it("eine empfangene, entschlüsselte Nachricht wird gesichert (event_id, Text)", async () => {
+    const { e2e } = fakeE2E();
+    const m = ev({ seq: 6, type: "chat.message.v1", enc: "mls", content: { ciphertext: "Y3Q" } });
+    await createInbox(e2e, "!room").push([m]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(e2e.backupRecord).toHaveBeenCalledWith("!room", m.event_id, expect.objectContaining({ event_id: m.event_id, body: "ok", edited: false }));
+  });
+
+  it("die eigene gesendete Nachricht wird mit der vom Server vergebenen event_id gesichert", async () => {
+    const { e2e } = fakeE2E();
+    const sent = fakeSentEvent();
+    await sendEncrypted({ e2e, roomId: "!room", peerUserId: "@b:srv", type: "chat.message.v1", plaintext: { body: "hallo" }, txn: "t9", sendWire: vi.fn(async () => sent), catchUp: vi.fn(async () => undefined) });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(e2e.backupRecord).toHaveBeenCalledWith("!room", sent.event_id, expect.objectContaining({ body: "hallo" }));
   });
 });
