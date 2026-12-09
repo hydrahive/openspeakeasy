@@ -53,3 +53,26 @@ describe("MessageView: M2 S2 Entschlüsselungsfehler", () => {
     expect(screen.queryByText("Konnte nicht entschlüsselt werden.")).toBeNull();
   });
 });
+
+describe("MessageView: Abzeichen „Agent“ (Vertrag docs/entwicklung/agenten-s1-vertrag.md A5/A7)", () => {
+  it("zeigt das Abzeichen, wenn senderIsAgent true liefert", () => {
+    const e = ev({ seq: 1, sender: "@bot_von_till:srv", content: { body: "Hallo" } });
+    const msg = msgOf(e);
+    render(<MessageView msg={msg} me="till" senderIsAgent={() => true} change={vi.fn()} onThread={undefined} />);
+    expect(screen.getByText("Agent")).toBeTruthy();
+  });
+
+  it("zeigt kein Abzeichen ohne senderIsAgent-Prop (Rückwärtskompatibilität)", () => {
+    const e = ev({ seq: 1, content: { body: "Hallo" } });
+    const msg = msgOf(e);
+    render(<MessageView msg={msg} me="a" change={vi.fn()} onThread={undefined} />);
+    expect(screen.queryByText("Agent")).toBeNull();
+  });
+
+  it("zeigt kein Abzeichen, wenn senderIsAgent false liefert", () => {
+    const e = ev({ seq: 1, content: { body: "Hallo" } });
+    const msg = msgOf(e);
+    render(<MessageView msg={msg} me="a" senderIsAgent={() => false} change={vi.fn()} onThread={undefined} />);
+    expect(screen.queryByText("Agent")).toBeNull();
+  });
+});

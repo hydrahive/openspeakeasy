@@ -111,7 +111,8 @@ export function RoomView({
   type MainItem = (typeof view.main)[number];
   const seqOf = (it: MainItem): number => (it.kind === "system" ? it.seq : it.msg.root.seq);
   const mainWithSysNotes: MainItem[] = useMemo(() => [...view.main, ...sysNotes.map((n) => ({ kind: "system" as const, text: n.text, seq: n.seq }))].sort((a, b) => seqOf(a) - seqOf(b)), [view.main, sysNotes]);
-  const nameFor = useSenderNames(roomId);
+  const senderInfo = useSenderNames(roomId);
+  const nameFor = senderInfo.name;
   const bottom = useRef<HTMLDivElement>(null);
   const seen = useRef(new Set<number>());
   // M2 S2: rohe seq, die schon einmal der Inbox übergeben wurden (auch mls.commit.v1, das nie in `seen`
@@ -612,7 +613,7 @@ export function RoomView({
                   {it.text}
                 </p>
               ) : (
-                <MessageView key={it.msg.root.seq} msg={it.msg} me={user.username} nameFor={nameFor} change={change} onThread={() => setOpenThread(it.msg.root.event_id)} />
+                <MessageView key={it.msg.root.seq} msg={it.msg} me={user.username} nameFor={nameFor} senderIsAgent={senderInfo.isAgent} change={change} onThread={() => setOpenThread(it.msg.root.event_id)} />
               ),
             )}
             {out
@@ -645,10 +646,10 @@ export function RoomView({
                 Faden schließen
               </button>
             </header>
-            <MessageView msg={threadRoot} me={user.username} nameFor={nameFor} change={change} onThread={undefined} inThread />
+            <MessageView msg={threadRoot} me={user.username} nameFor={nameFor} senderIsAgent={senderInfo.isAgent} change={change} onThread={undefined} inThread />
             <div className="replies" role="log" aria-label="Antworten">
               {(view.threads.get(threadRoot.root.event_id) ?? []).map((m) => (
-                <MessageView key={m.root.seq} msg={m} me={user.username} nameFor={nameFor} change={change} onThread={undefined} inThread />
+                <MessageView key={m.root.seq} msg={m} me={user.username} nameFor={nameFor} senderIsAgent={senderInfo.isAgent} change={change} onThread={undefined} inThread />
               ))}
               {out
                 .filter((o) => o.thread === threadRoot.root.event_id)

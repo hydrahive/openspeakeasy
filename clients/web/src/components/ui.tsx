@@ -13,6 +13,17 @@ export function Avatar({ name, size = 32 }: { name: string; size?: number }) {
   );
 }
 
+/** Abzeichen „Agent“ (Vertrag docs/entwicklung/agenten-s1-vertrag.md A5): in Mitgliederliste,
+ * Nachrichten, Erwähnungsauswahl, Nutzerkarte. `title` (optional) ergänzt z. B. "Agent von <Mensch>"
+ * als Tooltip, ohne den sichtbaren Text zu verlängern. */
+export function AgentBadge({ title }: { title?: string }) {
+  return (
+    <span className="badge agent-badge" title={title}>
+      Agent
+    </span>
+  );
+}
+
 export function Field(props: {
   label: string;
   type?: string;

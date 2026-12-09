@@ -6,6 +6,11 @@ export interface User {
   username: string;
   display_name: string;
   role: "owner" | "member";
+  /** Agenten S1 (Vertrag A4): "human" oder "agent"; bei älteren Server-Antworten (vor Agenten S1)
+   * fehlt das Feld — Aufrufer behandeln ein fehlendes kind wie "human" (siehe isAgent-Hilfen). */
+  kind?: "human" | "agent";
+  /** Nur bei kind "agent": Benutzername des Menschen, dem der Agent gehört. */
+  owner?: string;
 }
 
 export interface SessionInfo {
@@ -36,6 +41,34 @@ export interface AdminUser {
   created_at: string;
   last_login_at?: string;
   active_sessions: number;
+}
+
+/** Agenten S1 (Vertrag A4): ein Schlüssel eines eigenen Agenten (Zeiten in ms, wie der Server sie liefert). */
+export interface AgentKey {
+  id: number;
+  label: string;
+  created_at: number;
+  last_used_at: number | null;
+  expires_at: number | null;
+}
+
+/** Ein eigener Agent mit seinen aktiven Schlüsseln (GET /api/v1/agents). */
+export interface Agent {
+  id: number;
+  username: string;
+  display_name: string;
+  created_at: number;
+  keys: AgentKey[];
+}
+
+/** Sicht der Verwaltung auf einen Agenten (GET /api/v1/admin/agents): Mensch als Benutzername. */
+export interface AdminAgent {
+  id: number;
+  username: string;
+  display_name: string;
+  owner: string;
+  disabled: boolean;
+  created_at: number;
 }
 
 export interface AdminStatus {
@@ -88,6 +121,9 @@ export interface Peer {
   id: string;
   username: string;
   display_name: string;
+  /** Agenten S1 (Vertrag A4): siehe User.kind. */
+  kind?: "human" | "agent";
+  owner?: string;
 }
 
 /** Ein Eintrag der Mitgliederliste eines Raums (schon im Server vorhanden, GET /rooms/{room}/members). */
@@ -96,6 +132,10 @@ export interface Member {
   username: string;
   display_name: string;
   owner: boolean;
+  /** Agenten S1 (Vertrag A4): kind wie bei User; `agent_owner` statt `owner` (das Feld "owner" ist
+   * hier schon die Besitzer-ROLLE, bool). */
+  kind?: "human" | "agent";
+  agent_owner?: string;
 }
 
 /** Ein Teilnehmer eines Sprachkanals (M3 S1 Vertrag Abschnitt 1/2), wie vom Server gemeldet. */
@@ -333,4 +373,24 @@ export const adminApi = {
   sessions: (username: string) => request<{ sessions: AdminSessionInfo[] }>("GET", `/api/v1/admin/users/${encodeURIComponent(username)}/sessions`),
   endSessions: (username: string) => request<void>("DELETE", `/api/v1/admin/users/${encodeURIComponent(username)}/sessions`),
   status: () => request<AdminStatus>("GET", "/api/v1/admin/status"),
+  /** Agenten S1 (Vertrag A4): alle Agenten des Servers mit ihrem Menschen, nur für Besitzer. */
+  agents: () => request<{ agents: AdminAgent[] }>("GET", "/api/v1/admin/agents"),
+  disableAgent: (id: number) => request<void>("POST", `/api/v1/admin/agents/${id}/disable`),
+  enableAgent: (id: number) => request<void>("POST", `/api/v1/admin/agents/${id}/enable`),
+};
+
+/** Eigene Agenten verwalten (Vertrag A4/A5): nur für Menschen, nur die eigenen Agenten. */
+export const agentsApi = {
+  list: () => request<{ agents: Agent[] }>("GET", "/api/v1/agents"),
+  /** Legt einen Agenten an: Konto heißt `<name>_von_<eigener Benutzername>` (name: 2–16 Zeichen
+   * a-z/0-9/-, am Anfang ein Buchstabe). Fehler `invalid_input` (Feld `name`), `name_taken`,
+   * `too_many_agents` (höchstens 10). */
+  create: (name: string, display_name: string) => request<{ agent: Agent }>("POST", "/api/v1/agents", { name, display_name }),
+  /** Löscht einen eigenen Agenten samt Schlüsseln; seine Nachrichten bleiben mit Namen stehen. */
+  remove: (id: number) => request<void>("DELETE", `/api/v1/agents/${id}`),
+  /** Legt einen Schlüssel an: `secret` (`ose_…`) steht nur in dieser Antwort, danach nie wieder.
+   * `expiresInDays` 0 (oder weggelassen) = läuft nicht ab. `409 too_many_keys` (höchstens 5 aktive). */
+  createKey: (agentId: number, label: string, expiresInDays?: number) =>
+    request<{ key: AgentKey; secret: string }>("POST", `/api/v1/agents/${agentId}/keys`, { label, expires_in_days: expiresInDays ?? 0 }),
+  revokeKey: (agentId: number, keyId: number) => request<void>("DELETE", `/api/v1/agents/${agentId}/keys/${keyId}`),
 };

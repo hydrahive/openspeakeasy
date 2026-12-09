@@ -368,6 +368,9 @@ export function Sidebar({
             <a href="#/geraete" onClick={() => setMenuOpen(false)}>
               Geräte
             </a>
+            <a href="#/agenten" onClick={() => setMenuOpen(false)}>
+              Agenten
+            </a>
             {user.role === "owner" && (
               <a href="#/einladungen" onClick={() => setMenuOpen(false)}>
                 Einladungen

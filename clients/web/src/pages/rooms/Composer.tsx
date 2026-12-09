@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type Peer } from "../../api";
-import { Button } from "../../components/ui";
+import { AgentBadge, Button } from "../../components/ui";
 import { canSend as canSendNow, formatSize, type Pending } from "../../attachments";
 import { activeToken, applyPick, type Token } from "../../mentions";
 import { IconClip, IconSend } from "../../icons/Icons";
@@ -166,7 +166,7 @@ export function Composer(props: {
                   pick(p);
                 }}
               >
-                <strong>@{p.username}</strong>
+                <strong>@{p.username}</strong> {p.kind === "agent" && <AgentBadge />}
                 <span className="sub">{p.display_name}</span>
               </li>
             ))}
