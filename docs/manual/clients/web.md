@@ -2,7 +2,7 @@
 titel: Web-Client (Desktopbrowser)
 zielgruppe: Nutzer
 stand: aktuell
-geprüft: 2026-12-08
+geprüft: 2026-12-09
 seit: M1
 vorlage: client
 ---
@@ -181,6 +181,12 @@ Im Menü der Nutzerleiste unter **Passwort**: aktuelles Passwort, neues Passwort
 
 Hast du dein Passwort vergessen, kann der Betreiber ein neues setzen ([Server betreiben](../server/betrieb.md)); dabei werden alle deine Geräte abgemeldet. Eine Funktion „Passwort per E-Mail zurücksetzen“ gibt es nicht.
 
+### Hinweise bei neuen Nachrichten
+
+Bei einer Erwähnung (`@deinname`) oder einer neuen Direktnachricht spielt der Client einen kurzen Ton. Ist der Tab im Hintergrund, erscheint zusätzlich eine Systembenachrichtigung. Sie nennt nur den Raum bzw. die Person, **nie den Text**. Ein Klick darauf öffnet den Raum. Für den gerade offenen und sichtbaren Raum gibt es keinen Hinweis. Was schon beim Anmelden ungelesen war, löst ebenfalls keinen aus.
+
+Im Menü der Nutzerleiste unter **Hinweise** stellst du ein, wann es Hinweise gibt (**Jede neue Nachricht**, **Nur Erwähnungen und Direktnachrichten** (Voreinstellung) oder **Keine Hinweise**) und ob Ton und Systembenachrichtigung kommen. Systembenachrichtigungen muss der Browser einmal erlauben: Dafür gibt es dort die Schaltfläche **Systembenachrichtigungen erlauben**. Die Einstellungen gelten nur für diesen Browser. Den Ton spielt der Browser erst ab, wenn du einmal in die Seite geklickt oder getippt hast. Während eines Anrufs bleibt er still.
+
 ### Einladungen erstellen (nur Besitzer)
 
 Im Menü der Nutzerleiste unter **Einladungen** legst du fest, **wie oft** die Einladung verwendbar ist, **wie viele Tage** sie gilt und optional eine **Notiz** (nur für dich sichtbar). Nach **Einladung erstellen** erscheint der Einladungslink **genau einmal**; kopiere ihn sofort. Der Server speichert nur einen Hash, deshalb lässt sich der Link später nicht mehr anzeigen. In der Liste siehst du den Zustand jeder Einladung (offen, verbraucht, abgelaufen, zurückgezogen). **Zurückziehen** macht eine offene Einladung unbrauchbar; schon angelegte Konten bleiben bestehen. Mitglieder (keine Besitzer) sehen diesen Menüpunkt nicht und werden beim Aufruf der Seite abgewiesen („Kein Zugriff“).
@@ -198,7 +204,7 @@ Ein Besitzer kann **sich selbst nicht sperren**, und der **letzte aktive Besitze
 
 ### Noch nicht gebaut (geplant)
 
-Töne und Systembenachrichtigungen für Neues in Räumen und Direktnachrichten (Klingelton und Freizeichen beim Anruf gibt es schon, siehe oben); Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
+Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
 
 ### Vorschau geplanter Funktionen
 
@@ -211,7 +217,7 @@ Seit dieser Version zeigt der Client einen Teil der oben genannten, noch nicht g
 
 ## Einstellungen
 
-Der Web-Client hat in dieser Version **keine Einstellungsseite**. Das **Mikrofon** wählst du in der Anrufleiste während eines Gesprächs; die Wahl merkt sich der Browser auf diesem Gerät. Lautsprecher-Auswahl, Push-to-Talk und Benachrichtigungen gibt es noch nicht.
+Im Menü der Nutzerleiste gibt es die Seite **Hinweise** (siehe [Hinweise bei neuen Nachrichten](#hinweise-bei-neuen-nachrichten)). Das **Mikrofon** wählst du in der Anrufleiste während eines Gesprächs; die Wahl merkt sich der Browser auf diesem Gerät. Lautsprecher-Auswahl und Push-to-Talk gibt es noch nicht.
 
 ## Berechtigungen und Datenschutz
 
@@ -270,7 +276,7 @@ Der Web-Client hat in dieser Version **keine Einstellungsseite**. Das **Mikrofon
 - Der Browser kann **keine globalen Tastenkürzel** (Push-to-Talk bei fokussierter IDE braucht später den Desktop-Client) und **keine Fernsteuerung** (dafür braucht der freigebende Rechner den [Fernhilfe-Helfer](fernhilfe-helfer.md)). Mobile Browser können keinen Bildschirm teilen. Diese Grenzen stammen aus der Plattformrecherche des Plans und sind noch nicht an fertiger Software geprüft, weil es die Funktionen noch nicht gibt.
 - **Keine Begrenzung der Sendehäufigkeit:** Ein Konto kann beliebig schnell Nachrichten senden. Das ist vor einem öffentlichen Betrieb zu ergänzen.
 - **Gelöschtes lässt sich nicht wiederherstellen**, und der **alte Text einer Bearbeitung bleibt abrufbar**, bis die Nachricht gelöscht wird. Fremde Nachrichten kann niemand löschen, auch kein Besitzer (bis M4).
-- Fäden sind **eine Ebene tief**; es gibt keinen Zähler für ungelesene Antworten je Faden und **keine Benachrichtigung außerhalb der Seite** (kein Ton, keine Systembenachrichtigung). Die Zahl gehört zum Raum.
+- Fäden sind **eine Ebene tief**; es gibt keinen Zähler für ungelesene Antworten je Faden. Die Zahl und der Hinweis (Ton, Systembenachrichtigung) gehören zum Raum, nicht zum Faden.
 - **Alle Konten sind für alle auffindbar:** Jedes angemeldete Konto kann die Konten des Servers suchen.
 - Die Zähler werden nicht für sehr viele Konten gemessen (siehe [Protokoll](../konzepte/protokoll.md)).
 - Die **Hervorhebung** von Code deckt nur die genannten Sprachen ab und ist bewusst einfach.

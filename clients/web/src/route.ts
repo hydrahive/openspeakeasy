@@ -9,6 +9,7 @@ export type Route =
   | { name: "devices" }
   | { name: "invites" }
   | { name: "password" }
+  | { name: "notify" }
   | { name: "admin" }
   | { name: "room"; id: string }
   | { name: "setup" };
@@ -36,6 +37,8 @@ export function parseRoute(hash: string): Route {
       return { name: "invites" };
     case "passwort":
       return { name: "password" };
+    case "hinweise":
+      return { name: "notify" };
     case "verwaltung":
       return { name: "admin" };
     case "raum": {

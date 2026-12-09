@@ -240,6 +240,9 @@ export function Sidebar({
                 Verwaltung
               </a>
             )}
+            <a href="#/hinweise" onClick={() => setMenuOpen(false)}>
+              Hinweise
+            </a>
             <a href="#/passwort" onClick={() => setMenuOpen(false)}>
               Passwort
             </a>
