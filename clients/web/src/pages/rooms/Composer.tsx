@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type Peer } from "../../api";
 import { Button } from "../../components/ui";
 import { canSend as canSendNow, formatSize, type Pending } from "../../attachments";
@@ -71,11 +71,20 @@ export function Composer(props: {
     props.onPick(p);
     setHits([]);
     setCaret(r.caret);
-    requestAnimationFrame(() => {
-      area.current?.focus();
-      area.current?.setSelectionRange(r.caret, r.caret);
-    });
+    pendingCaret.current = r.caret;
   }
+
+  // Schreibmarke nach einer Auswahl SOFORT nach dem Rendern setzen (vor dem nächsten Tastendruck). Vorher lief
+  // das über requestAnimationFrame: Wer schnell weitertippte, bekam Buchstaben vertauscht („schau mal“ →
+  // „chau mals“), weil der erste Buchstabe vor dem Setzen der Marke am Ende landete.
+  const pendingCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const at = pendingCaret.current;
+    if (at === null || !area.current) return;
+    pendingCaret.current = null;
+    area.current.focus();
+    area.current.setSelectionRange(at, at);
+  }, [props.value]);
 
   const open = token !== null && hits.length > 0;
   return (
