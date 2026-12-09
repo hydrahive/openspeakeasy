@@ -23,4 +23,5 @@ tools/check-addresses/** | docs/entwicklung/adressregel.md
 tools/docs-check/**      | docs/entwicklung/handbuch-pflege.md
 tools/check-thirdparty/** | docs/entwicklung/abhaengigkeiten.md
 tools/wiki-sync/**       | docs/entwicklung/handbuch-pflege.md
+tools/agent-echo/**      | docs/manual/anleitungen/agenten.md
 .github/workflows/wiki.yml | docs/entwicklung/handbuch-pflege.md
