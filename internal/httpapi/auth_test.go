@@ -238,6 +238,10 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"GET /api/v1/admin/agents": true, "POST /api/v1/admin/agents/{id}/disable": true, "POST /api/v1/admin/agents/{id}/enable": true,
 		"GET /api/v1/e2e/welcomes":        false,
 		"POST /api/v1/rooms/{room}/leave": false,
+		// MCP S1 (Vertrag Abschnitt 1): nur per Bearer (Agenten-Schlüssel); ein Mensch per Cookie
+		// bekommt 401 wie ohne Anmeldung — Docs() listet nur den dokumentierten POST-Endpunkt
+		// (GET/DELETE /mcp sind Transport-Fehler, nicht Teil der REST-Tabelle, siehe mcp_test.go).
+		"POST /mcp": false,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/openspeakeasy/server": true,
@@ -277,6 +281,7 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"GET /api/v1/ws": true, "GET /api/v1/users": true, "PUT /api/v1/rooms/{room}/read": true,
 		"GET /api/v1/rooms/{room}/members": true, "POST /api/v1/rooms/{room}/attachments": true, "GET /api/v1/attachments/{id}/link": true,
 		"DELETE /api/v1/attachments/{id}": true, "POST /api/v1/rooms/{room}/leave": true,
+		"POST /mcp": true, // Agent kommt bis zu internal/mcp.Handle durch (dort scheitert das leere {} als JSON-RPC)
 	}
 	_, agentSecret, _ := e.agent("chef", "t3bot")
 	for k, nurOwner := range geschuetzt {

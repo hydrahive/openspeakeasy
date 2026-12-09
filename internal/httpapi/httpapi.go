@@ -117,6 +117,8 @@ func NewServer(d Deps) *Server {
 		rateLimiterConfig{Interval: e2e.PairingLookupWindow / e2e.PairingLookupMax, Burst: e2e.PairingLookupMax},
 		// 5 voice_state je Sekunde (M3 S1, Vertrag Abschnitt 2): Burst 5, Nachfüllrate 5/s.
 		rateLimiterConfig{Interval: time.Second / 5, Burst: 5},
+		// 20 MCP-Anfragen je Sekunde und Konto (MCP S1, Vertrag Abschnitt 2): Burst 20, Nachfüllrate 20/s.
+		rateLimiterConfig{Interval: time.Second / 20, Burst: 20},
 		now,
 	)
 	return s
@@ -200,6 +202,7 @@ func (s *Server) routes() []Route {
 	all = append(all, s.routesE2E()...)
 	all = append(all, s.routesPairing()...)
 	all = append(all, s.routesAgents()...)
+	all = append(all, s.routesMCP()...)
 	return append(all, s.routesMLS()...)
 }
 
@@ -221,6 +224,12 @@ func (s *Server) Handler() http.Handler {
 	for _, r := range s.routes() {
 		mux.HandleFunc(r.Method+" "+r.Path, r.handler)
 	}
+	// GET/DELETE /mcp (MCP S1, Vertrag Abschnitt 2: "GET / DELETE → 405"): ein ServeMux-Pattern
+	// "POST /mcp" matcht andere Methoden nicht (sie fielen sonst auf den Catch-all "/" der
+	// Weboberfläche) — darum hier explizit, aber nicht in Docs()/routes(), die nur den
+	// dokumentierten POST-Endpunkt kennen.
+	mux.HandleFunc("GET /mcp", s.handleMCP)
+	mux.HandleFunc("DELETE /mcp", s.handleMCP)
 	// Unbekannte Pfade unter /api sind JSON-404, alles andere gehört der Weboberfläche.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "Diesen Endpunkt gibt es nicht.")

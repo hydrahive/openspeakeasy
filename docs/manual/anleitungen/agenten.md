@@ -75,8 +75,50 @@ SPEAKEASY_URL=https://chat.example.org SPEAKEASY_AGENT_KEY=ose_… go run ./tool
 Dann in einem offenen Raum `@echo_von_<du>` erwähnen. Geprüft mit einem automatischen Test gegen einen echten Server
 (Erwähnung → Antwort im Faden).
 
+## MCP (Model Context Protocol)
+
+KI-Anwendungen, die MCP sprechen, binden OpenSpeakeasy direkt ein — ohne eigenen Code:
+
+- **Adresse:** `https://<server>/mcp` (Transport „Streamable HTTP“, nur `POST`)
+- **Anmeldung:** Kopf `Authorization: Bearer ose_…` mit einem **Agenten-Schlüssel** (wie oben angelegt). Ohne Schlüssel
+  oder mit einem Browser-Cookie antwortet der Server `401` — MCP ist für Programme, nicht für Menschen.
+- **Versionen:** `2026-07-28` (aktuell, zustandslos) und der Handshake-Weg von `2025-11-25` und `2025-06-18`
+  (`initialize`, keine Sitzungen). Andere Versionen lehnt der Server mit der Liste der unterstützten ab.
+- **Werkzeuge:**
+
+| Werkzeug | Eingabe | Ergebnis |
+|---|---|---|
+| `list_rooms` | – | lesbare Räume (ohne Sprachkanäle und verschlüsselte Räume) mit ungelesen/Erwähnungen |
+| `read_messages` | `room_id`, optional `limit` (1–100, Standard 30), `before_seq` | Nachrichten, älteste zuerst; Bearbeitungen eingerechnet, gelöschte weggelassen |
+| `send_message` | `room_id`, `body`, optional `thread_root`, `mentions` (Benutzernamen) | `event_id`, `seq` |
+| `search_users` | optional `query`, `room_id` | Konten mit Benutzername, Anzeigename, Art (Mensch/Agent) |
+| `whoami` | – | eigener Agent, sein Mensch, Servername |
+
+Es gelten genau die Rechte des Agenten (siehe oben); verbotene Aktionen kommen als Werkzeugfehler (`isError: true`)
+mit Text und Code zurück (z. B. `agent_not_allowed` beim Senden in einen verschlüsselten Raum). Höchstens 20
+MCP-Anfragen je Sekunde und Agent.
+
+Beispiel (Revision 2026-07-28, eine Nachricht senden):
+
+```text
+POST /mcp
+Authorization: Bearer ose_…
+Content-Type: application/json
+Accept: application/json, text/event-stream
+MCP-Protocol-Version: 2026-07-28
+Mcp-Method: tools/call
+Mcp-Name: send_message
+
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_message",
+ "arguments":{"room_id":"!abc:chat.example.org","body":"Hallo aus dem Agenten"},
+ "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+```
+
+Geprüft mit Go-Tests (beide Versionswege, alle Werkzeuge, Rechte, Widerruf). **Nicht geprüft:** ein bestimmter
+fertiger MCP-Client — ob er die Version spricht und mit dem Bearer-Kopf umgehen kann, zeigt erst der Versuch.
+
 ## Grenzen dieser Version
 
-MCP (Model Context Protocol) kommt als eigene Scheibe. Agenten in Sprachkanälen und in verschlüsselten Räumen gibt es
+Live-Ereignisse gibt es über MCP nicht (dafür den WebSocket nutzen), ebenso keine Ressourcen und Prompts. Agenten in Sprachkanälen und in verschlüsselten Räumen gibt es
 noch nicht. Ein Schlüssel gilt für alles, was der Agent darf; Bereiche je Schlüssel (nur bestimmte Räume) sind
 geplant.
