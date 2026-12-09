@@ -203,6 +203,17 @@ func TestBackupRecordsListPagination(t *testing.T) {
 	if lr.json()["has_more"] != true {
 		t.Fatalf("has_more müsste true sein: %v", lr.json())
 	}
+	// Weiterblättern mit der seq des ältesten Datensatzes liefert den verbleibenden (Nachtrag: seq in 5d).
+	first := recs[0].(map[string]any)
+	seq, ok := first["seq"].(float64)
+	if !ok || seq <= 0 {
+		t.Fatalf("seq fehlt im Datensatz: %v", first)
+	}
+	nr := e.do("GET", "/api/v1/e2e/backup/records?room_id="+room+"&limit=2&before_seq="+itoa(int(seq)), nil, owner)
+	rest, _ := nr.json()["records"].([]any)
+	if len(rest) != 1 || nr.json()["has_more"] != false || rest[0].(map[string]any)["event_id"] != ids[0] {
+		t.Fatalf("zweite Seite: %v", nr.json())
+	}
 
 	// anna ist nicht Mitglied -> kein Leserecht.
 	priv := e.createRoom(owner, "Geheim", "private")

@@ -320,7 +320,7 @@ Kontos sieht/löscht dieselbe Zeile, es gibt nur eine je `(user_id, event_id)`.
 ### 5d. Sicherung eines Raums lesen: `GET /api/v1/e2e/backup/records?room_id=…&before_seq=…&limit=…`
 - `room_id` Pflicht, `before_seq` optional (Vorgabe: alles), `limit` 1–200, Vorgabe 100 (wie Ereignisse, S1-Stil).
   Liefert **nur Metadaten + Chiffrat**, der Client öffnet selbst. `room.read` nötig (403/404 wie 5a).
-- Antwort: `{"records": [{"event_id","room_id","ciphertext"}], "has_more": bool}`, älteste zuerst (Muster
+- Antwort: `{"records": [{"event_id","room_id","seq","ciphertext"}], "has_more": bool}` (`seq` des Ereignisses, Nachtrag beim Bau: ohne sie kann der Client nicht über `before_seq` weiterblättern), älteste zuerst (Muster
   `EventsBefore`, Protokoll-Dokument) — ein Client baut daraus seine lokale Anzeige auf, dieselbe Reihenfolge wie
   beim normalen Nachladen des Verlaufs.
 - **Kein eigener seq-Raum:** `before_seq` bezieht sich auf die `seq` des **zugrundeliegenden Ereignisses** (über
