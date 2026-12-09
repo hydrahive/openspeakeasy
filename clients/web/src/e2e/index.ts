@@ -451,7 +451,15 @@ class E2EImpl implements E2E {
     const out: { deviceId: DeviceId; keyPackage: Uint8Array; lastResort: boolean }[] = [];
     for (const item of res.key_packages) {
       const device = list.devices.find((d) => d.deviceId === item.device_id);
-      if (!device) throw new E2EError("unknown_device", `Gerät ${item.device_id} steht nicht in der geprüften Geräteliste.`);
+      // Kein Fehler, sondern überspringen: Ein weiteres Gerät lädt seine KeyPackages schon VOR der Kopplung hoch
+      // (Vertrag M2 S6 Abschnitt 2a), steht aber erst danach in der signierten Liste. Der Server liefert dessen
+      // Pakete trotzdem aus. Früher brach das jedes Senden in Unterhaltungen mit einem solchen Konto ab
+      // („unknown_device … steht nicht in der geprüften Geräteliste“). Sicherheit bleibt: Was nicht in der
+      // geprüften Liste steht, kommt nie in eine Gruppe — die Auth-Regel (auth.ts) würde es ohnehin ablehnen.
+      if (!device) {
+        console.warn(`KeyPackage von Gerät ${item.device_id} übersprungen: steht (noch) nicht in der geprüften Geräteliste.`);
+        continue;
+      }
       const wireBytes = fromBase64Url(item.key_package);
       const msg = decode(mlsMessageDecoder, wireBytes);
       if (!msg) throw new E2EError("key_mismatch", "KeyPackage konnte nicht gelesen werden.");

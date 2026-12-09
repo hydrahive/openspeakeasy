@@ -271,6 +271,7 @@ Im Menü der Nutzerleiste gibt es die Seite **Hinweise** (siehe [Hinweise bei ne
 | Ein Raum zeigt eine Zahl, obwohl du ihn gelesen hast | Der Raum war in einem verdeckten Tab offen | Den Tab nach vorn holen; die Zahl verschwindet |
 | „Nicht gesendet: …“ | Der Server hat die Nachricht abgelehnt (z. B. fehlende Berechtigung) oder die Verbindung riss | „Erneut senden“ oder Text kopieren |
 | „Der Server hat weniger Verlauf als du“ | Der Server wurde aus einer älteren Sicherung wiederhergestellt | Seite neu laden |
+| „Nicht gesendet … unknown_device … steht nicht in der geprüften Geräteliste“ | Fehler bis zu dieser Version: Das Gegenüber (oder du selbst) hatte ein angemeldetes, aber **nicht gekoppeltes** Gerät; dessen Schlüsselpakete brachen das Senden ab | Behoben: Ein ungekoppeltes Gerät wird jetzt übersprungen (es kann bis zur Kopplung nichts lesen). Seite neu laden, erneut senden |
 | „Konnte nicht entschlüsselt werden.“ (verschlüsselte Direktnachricht) | Meist: vor der Kopplung dieses Geräts geschrieben (dann auf älteren Geräten lesbar). Selten: unterwegs verändert | Neue Nachrichten ab der Kopplung sind lesbar; alte auf einem älteren Gerät lesen. Bleibt auch eine **neue** Nachricht unlesbar, ist das ein Fehler — bitte melden |
 
 ## Bekannte Grenzen
