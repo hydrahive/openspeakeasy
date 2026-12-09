@@ -123,14 +123,27 @@ func (w *wsConn) callMute(in wsIn) {
 // voice.connect hat, und stellt dann ein kurzlebiges Fähigkeits-Token aus (Auftrag Punkt 2). Ohne
 // Medienserver (w.s.media == nil, z. B. weil er noch nicht gestartet ist) scheitert das klar mit
 // einem eigenen Fehlercode statt eines internen Fehlers.
+//
+// Mit room_id statt call_id (M3 S1, Vertrag Abschnitt 2: "wie heute mit call_id, jetzt alternativ
+// mit room_id für Sprachkanäle") läuft derselbe Medienbeitritt für die Sitzung voice:<room_id>; die
+// Voraussetzung ist dann Mitgliedschaft im voice.Manager (voice_join zuvor) statt eines aktiven
+// Anrufs. Die beiden Zweige teilen sich den eigentlichen Medienbeitritt (joinMediaSessionAndReply),
+// damit die Wettlauf-Behandlung (onClosed/slot) nicht zweimal steht.
 func (w *wsConn) mediaJoin(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
 		return
 	}
-	if in.CallID == "" {
-		w.fail(in.ID, "invalid_input", "media_join braucht call_id.")
-		return
+	switch {
+	case in.RoomID != "":
+		w.mediaJoinVoice(in)
+	case in.CallID != "":
+		w.mediaJoinCall(in)
+	default:
+		w.fail(in.ID, "invalid_input", "media_join braucht call_id oder room_id.")
 	}
+}
+
+func (w *wsConn) mediaJoinCall(in wsIn) {
 	c, ok := w.s.calls.Current(w.actor.Username)
 	if !ok || c.ID != in.CallID {
 		w.fail(in.ID, "call_not_found", "Diesen Anruf gibt es nicht (mehr).")
@@ -148,36 +161,62 @@ func (w *wsConn) mediaJoin(in wsIn) {
 		w.fail(in.ID, "forbidden", "Dafür fehlt dir die Berechtigung.")
 		return
 	}
-	if w.s.media == nil {
-		w.fail(in.ID, "media_unavailable", "Der Medienserver ist nicht verfügbar.")
+	w.joinMediaSessionAndReply(in.ID, c.SessionID, true, func() {
+		w.s.calls.MediaGone(w.actor.Username)
+	}, func() {
+		w.s.calls.MediaBack(w.actor.Username)
+	})
+}
+
+// mediaJoinVoice ist der room_id-Zweig von media_join (M3 S1): das Konto muss laut voice.Manager
+// gerade GENAU in diesem Sprachkanal sein (vorheriges voice_join) — ohne das gäbe es kein Recht,
+// sich mit der Medien-Sitzung zu verbinden, und keine Teilnehmerliste, die es zeigt.
+func (w *wsConn) mediaJoinVoice(in wsIn) {
+	cur, ok := w.s.voice.Current(w.actor.Username)
+	if !ok || cur != in.RoomID {
+		w.fail(in.ID, "not_a_voice_room", "Du bist nicht in diesem Sprachkanal.")
 		return
 	}
+	subj := rights.Subject{UserID: w.actor.UserID, Role: w.actor.Role}
+	publish := rights.Can(subj, rights.VoiceSpeak, rights.Resource{}).Allowed
+	w.joinMediaSessionAndReply(in.ID, voiceSessionID(in.RoomID), publish, func() {}, func() {})
+}
 
-	token, exp := w.s.media.IssueToken(c.SessionID, w.actor.Username, true, true, mediaTokenTTL)
+// joinMediaSessionAndReply ist der Medienbeitritt, den mediaJoinCall und mediaJoinVoice teilen:
+// Token ausstellen, beim Medienserver beitreten, den alten Teilnehmer dieses Kontos ersetzen (ein
+// Medien-Teilnehmer je Konto, serverweit — ws_calls.go-Kommentar zu mediaParticipants), media_token
+// senden. onMediaGone/onMediaBack sind die Anruf-spezifischen Rückrufe (no-op für Sprachkanäle, die
+// haben keine Gone-Frist auf Medienebene in S1 — die Gnadenfrist dort hängt an der
+// Steuerverbindung, voice.Manager.ConnectionLost).
+func (w *wsConn) joinMediaSessionAndReply(id, sessionID string, publish bool, onMediaGone, onMediaBack func()) {
+	if w.s.media == nil {
+		w.fail(id, "media_unavailable", "Der Medienserver ist nicht verfügbar.")
+		return
+	}
+	token, exp := w.s.media.IssueToken(sessionID, w.actor.Username, publish, true, mediaTokenTTL)
 	var slot mediaParticipantSlot // schützt den Wettlauf: onClosed kann feuern, bevor Join zurückkehrt
 	part, err := w.s.media.Join(token, func(sig MediaSignal) {
 		_ = w.write(wsOut{Type: "media_signal", Kind: sig.Kind, SDP: sig.SDP, Candidate: sig.Candidate})
 	}, func() {
-		// Der Medienserver hat die Verbindung von sich aus beendet (z. B. ICE-Fehler): als
-		// Medienverlust an den Anruf-Verwalter melden, mit derselben Gone-Frist wie ein
-		// Verbindungsabbruch der Steuerverbindung. removeIfCurrent vergleicht gegen den tatsächlich
-		// gespeicherten Teilnehmer (über slot, unten gesetzt), damit ein erneutes media_join (ersetzt
-		// den Teilnehmer) nicht durch einen verspäteten alten onClosed-Rückruf kaputtgeht.
+		// Der Medienserver hat die Verbindung von sich aus beendet (z. B. ICE-Fehler). removeIfCurrent
+		// vergleicht gegen den tatsächlich gespeicherten Teilnehmer (über slot, unten gesetzt), damit
+		// ein erneutes media_join (ersetzt den Teilnehmer) nicht durch einen verspäteten alten
+		// onClosed-Rückruf kaputtgeht.
 		if w.s.mediaParts.removeIfCurrent(w.actor.Username, slot.get()) {
-			w.s.calls.MediaGone(w.actor.Username)
+			onMediaGone()
 		}
 	})
 	if err != nil {
 		w.s.log.Error("Medienbeitritt fehlgeschlagen", "fehler", err)
-		w.fail(in.ID, "media_join_failed", "Der Beitritt zum Medienserver ist fehlgeschlagen.")
+		w.fail(id, "media_join_failed", "Der Beitritt zum Medienserver ist fehlgeschlagen.")
 		return
 	}
 	slot.set(part)
 	w.s.mediaParts.replace(w.actor.Username, part)
-	w.s.calls.MediaBack(w.actor.Username)
+	onMediaBack()
 
 	exMs := exp.UnixMilli()
-	_ = w.write(wsOut{Type: "media_token", ID: in.ID, SessionID: c.SessionID, Token: token, ExpiresAt: &exMs})
+	_ = w.write(wsOut{Type: "media_token", ID: id, SessionID: sessionID, Token: token, ExpiresAt: &exMs})
 }
 
 // mediaSignalIn leitet eine Signalisierungsnachricht des Clients an den Medien-Teilnehmer weiter

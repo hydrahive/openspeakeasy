@@ -249,7 +249,7 @@ func TestListUsersSearchAndRoomFilter(t *testing.T) {
 		t.Errorf("Anzeigename: %v", names(h))
 	}
 	// Raumfilter: im privaten Raum nur Mitglieder
-	priv, _ := f.svc.CreateRoom(ctx, chef, "Geheim", rights.VisPrivate, false)
+	priv, _ := f.svc.CreateRoom(ctx, chef, "Geheim", rights.VisPrivate, "", false)
 	if err := f.svc.AddMember(ctx, chef, priv.RoomID, "bob"); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestListUsersSearchAndRoomFilter(t *testing.T) {
 		t.Errorf("unbekannter Raum: %v", err)
 	}
 	// offener Raum: alle
-	pub, _ := f.svc.CreateRoom(ctx, chef, "Offen", rights.VisCommunity, false)
+	pub, _ := f.svc.CreateRoom(ctx, chef, "Offen", rights.VisCommunity, "", false)
 	h, _ = f.svc.ListUsers(ctx, bob, "", pub.RoomID)
 	if len(h) != 3 {
 		t.Errorf("offener Raum: %v", names(h))
@@ -416,7 +416,7 @@ func TestUnreadStartsAtJoiningNotAtBeginningOfTime(t *testing.T) {
 		t.Fatalf("nach dem Beitritt: %d (erwartet 1)", got)
 	}
 	// Privater Raum: Nachrichten vor der Aufnahme zählen nicht
-	priv, err := f.svc.CreateRoom(ctx, chef, "Geheim", rights.VisPrivate, false)
+	priv, err := f.svc.CreateRoom(ctx, chef, "Geheim", rights.VisPrivate, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +504,7 @@ func TestMentionValidation(t *testing.T) {
 	f.user(accounts.RoleMember, "anna")
 	f.user(accounts.RoleMember, "bob")
 	room := f.room(chef, rights.VisCommunity)
-	priv, _ := f.svc.CreateRoom(context.Background(), chef, "Geheim", rights.VisPrivate, false)
+	priv, _ := f.svc.CreateRoom(context.Background(), chef, "Geheim", rights.VisPrivate, "", false)
 
 	many := make([]string, 0, MaxMentions+1)
 	for i := 0; i <= MaxMentions; i++ {
@@ -630,7 +630,7 @@ func TestMembersListAndDisabledAccountsAreSkipped(t *testing.T) {
 		t.Errorf("abgeschaltetes Konto in der Liste: %v", names(ms))
 	}
 	// Eingetragene eines privaten Raums, deren Konto abgeschaltet wurde, fehlen ebenso
-	priv, _ := f.svc.CreateRoom(ctx, chef, "Intern", rights.VisPrivate, false)
+	priv, _ := f.svc.CreateRoom(ctx, chef, "Intern", rights.VisPrivate, "", false)
 	f.svc.AddMember(ctx, chef, priv.RoomID, "anna")
 	ms, _ = f.svc.Members(ctx, chef, priv.RoomID)
 	if len(ms) != 2 || ms[1].Username != "anna" {

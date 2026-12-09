@@ -390,3 +390,60 @@ func TestServerRouteIsReported(t *testing.T) {
 		t.Fatalf("Username: %q", a.p.Username())
 	}
 }
+
+// hearsAll wartet, bis von jeder Kennung in want ein Paket angekommen ist, und meldet, ob dabei ein Paket mit
+// der Kennung never kam (Sprachkanal: niemand bekommt seinen eigenen Ton zurück).
+func (pe *peer) hearsAll(want []byte, never byte, d time.Duration) (ok, echo bool) {
+	missing := map[byte]bool{}
+	for _, id := range want {
+		missing[id] = true
+	}
+	deadline := time.After(d)
+	for len(missing) > 0 {
+		select {
+		case pkt := <-pe.recv:
+			if len(pkt.Payload) == 4 {
+				if pkt.Payload[0] == never {
+					echo = true
+				}
+				delete(missing, pkt.Payload[0])
+			}
+		case <-deadline:
+			return false, echo
+		}
+	}
+	return true, echo
+}
+
+// M3 S1 (Vertrag Abschnitt 6): Drei Teilnehmer eines Sprachkanals senden alle; jeder hört die zwei anderen,
+// keiner sich selbst.
+func TestServerVoiceChannelThreeSpeakers(t *testing.T) {
+	srv := newTestServer(t)
+	ids := map[string]byte{"anna": 0xA1, "boris": 0xB1, "carla": 0xC1}
+	peers := map[string]*peer{}
+	for _, u := range []string{"anna", "boris", "carla"} {
+		peers[u] = newPeer(t, srv, "voice:!kanal", u, true)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	for u, p := range peers {
+		waitConnected(t, p.pc)
+		go p.pumpUntil(ids[u], stop)
+	}
+	for u, p := range peers {
+		var want []byte
+		for o, id := range ids {
+			if o != u {
+				want = append(want, id)
+			}
+		}
+		ok, echo := p.hearsAll(want, ids[u], 20*time.Second)
+		if !ok {
+			t.Fatalf("%s hört nicht beide anderen", u)
+		}
+		if echo {
+			t.Fatalf("%s hört sich selbst", u)
+		}
+	}
+	waitStats(t, srv, 1, 3)
+}

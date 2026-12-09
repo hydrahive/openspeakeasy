@@ -83,7 +83,10 @@
           "pattern": "^[A-Za-z0-9_-]{1,64}$"
         },
         "enc": {
-          "enum": ["clear", "mls"],
+          "enum": [
+            "clear",
+            "mls"
+          ],
           "description": "Optional, Vorgabe \"clear\" (M2 S2). \"mls\" nur in einem mls_enabled-Raum, dann ist content={\"ciphertext\":\"<base64url>\"}."
         }
       },
@@ -210,13 +213,29 @@
         "call_id": {
           "type": "string",
           "minLength": 1
+        },
+        "room_id": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
         "v",
-        "type",
-        "call_id"
-      ]
+        "type"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "call_id"
+          ]
+        },
+        {
+          "required": [
+            "room_id"
+          ]
+        }
+      ],
+      "description": "1:1-Anruf mit call_id, Sprachkanal (M3 S1) mit room_id — genau eines von beiden."
     },
     {
       "properties": {
@@ -241,6 +260,65 @@
         "v",
         "type",
         "kind"
+      ]
+    },
+    {
+      "description": "Sprachkanal betreten (M3 S1). Antwort ack, danach media_token für voice:<room_id>.",
+      "properties": {
+        "type": {
+          "const": "voice_join"
+        },
+        "room_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "room_id"
+      ]
+    },
+    {
+      "description": "Sprachkanal verlassen (M3 S1).",
+      "properties": {
+        "type": {
+          "const": "voice_leave"
+        },
+        "room_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "room_id"
+      ]
+    },
+    {
+      "description": "Eigener Zustand im Sprachkanal (M3 S1), höchstens 5 je Sekunde.",
+      "properties": {
+        "type": {
+          "const": "voice_state"
+        },
+        "room_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "speaking": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "room_id",
+        "muted",
+        "speaking"
       ]
     }
   ],

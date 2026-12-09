@@ -15,6 +15,7 @@ import (
 	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/password"
 	"openspeakeasy/internal/rooms"
+	"openspeakeasy/internal/voice"
 )
 
 // fakeMedia ist die Attrappe für MediaServer (siehe calls.go): Sie merkt sich ausgestellte Token und
@@ -95,6 +96,13 @@ type callTestEnv struct {
 // einer frei wählbaren calls.Config (kleine Fristen für die Gone/Ring-Tests).
 func newCallEnv(t *testing.T, cc calls.Config) (*callTestEnv, *fakeMedia) {
 	t.Helper()
+	return newCallEnvFull(t, cc, voice.Config{})
+}
+
+// newCallEnvFull wie newCallEnv, zusätzlich mit einer frei wählbaren voice.Config (M3 S1, kleine
+// Gnadenfrist für die Gone-Tests der Sprachkanäle).
+func newCallEnvFull(t *testing.T, cc calls.Config, vc voice.Config) (*callTestEnv, *fakeMedia) {
+	t.Helper()
 	d := dbtest.New(t)
 	acc, err := accounts.New(d, accounts.Options{Params: password.Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 32, SaltLen: 16}})
 	if err != nil {
@@ -112,7 +120,7 @@ func newCallEnv(t *testing.T, cc calls.Config) (*callTestEnv, *fakeMedia) {
 	cfg := &config.Config{ServerName: "a.example.org", PublicBaseURL: base, SessionDays: 30, DataDir: "/x", Listen: ":0", LogLevel: "info"}
 	fm := &fakeMedia{}
 	e2eSvc := e2e.New(d)
-	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms, E2E: e2eSvc, Media: fm, CallsCfg: cc})
+	srv := NewServer(Deps{Config: cfg, Accounts: acc, Rooms: rms, E2E: e2eSvc, Media: fm, CallsCfg: cc, VoiceCfg: vc})
 	e := &env{t, srv.Handler(), acc, rms, srv, d, e2eSvc}
 	ws := newWSEnvFromServer(t, e)
 	return &callTestEnv{ws, d}, fm

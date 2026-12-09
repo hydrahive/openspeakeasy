@@ -31,6 +31,12 @@ const (
 	CallStart    = "call.start"    // einen Anruf bei einem anderen Konto beginnen
 	CallAnswer   = "call.answer"   // einen eingehenden Anruf annehmen
 	VoiceConnect = "voice.connect" // sich mit dem Medienserver (SFU) einer Sitzung verbinden
+
+	// VoiceSpeak entscheidet, ob das Fähigkeits-Token Publish bekommt (M3 S1, Vertrag Abschnitt 2):
+	// "in S1 für alle erlaubt; Moderation später" — eine eigene Aktion statt an VoiceConnect
+	// festzumachen, weil private Sprachkanäle (Abschnitt 7) und spätere Moderation (Stummschalten
+	// durch den Besitzer) Verbinden und Sprechen getrennt entscheiden müssen.
+	VoiceSpeak = "voice.speak"
 )
 
 // Rollen und Sichtbarkeit (entsprechen den Werten in der Datenbank).
@@ -41,8 +47,9 @@ const (
 	VisCommunity = "community"
 	VisPrivate   = "private"
 
-	KindRoom = "room"
-	KindDM   = "dm"
+	KindRoom  = "room"
+	KindDM    = "dm"
+	KindVoice = "voice"
 )
 
 // Subject ist, wer handeln möchte.
@@ -89,7 +96,7 @@ func Can(s Subject, a string, r Resource) Decision {
 			return allow()
 		}
 		return deny("owner_only")
-	case DMCreate, UserList, CallStart, CallAnswer, VoiceConnect:
+	case DMCreate, UserList, CallStart, CallAnswer, VoiceConnect, VoiceSpeak:
 		return allow()
 	case RoomManage:
 		// Die Rolle zählt zuerst: Wer nicht Besitzer ist, erfährt nicht, ob der Raum existiert.
@@ -138,5 +145,5 @@ func Can(s Subject, a string, r Resource) Decision {
 
 // Actions listet alle bekannten Aktionen (für Tests und die Handbuchseite).
 func Actions() []string {
-	return []string{RoomCreate, RoomManage, RoomRead, RoomSend, MessageEdit, MessageDelete, DMCreate, UserList, AttachmentUpload, AttachmentRead, CallStart, CallAnswer, VoiceConnect}
+	return []string{RoomCreate, RoomManage, RoomRead, RoomSend, MessageEdit, MessageDelete, DMCreate, UserList, AttachmentUpload, AttachmentRead, CallStart, CallAnswer, VoiceConnect, VoiceSpeak}
 }
