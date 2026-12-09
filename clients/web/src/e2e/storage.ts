@@ -150,6 +150,24 @@ export class DeviceStorage {
     return this.wrapKey;
   }
 
+  // ---- M2 Scheibe 5 (Vertrag docs/entwicklung/m2-s5-vertrag.md Abschnitt 2): Sicherungsschlüssel ----
+  //
+  // `backup_key` liegt wie jedes andere Geheimnis in `secrets` (Vertrag: "als Geheimnis backup_key im
+  // secrets-Store von storage.ts (DeviceStorage.putSecret('backup_key', …))") — diese drei Methoden sind
+  // nur benannte, typsichere Hüllen um `putSecret`/`getSecret`/`deleteSecret`, kein neuer Mechanismus.
+
+  /** Speichert den 32-Byte-Sicherungsschlüssel (Vertrag Abschnitt 2). Leert `backupKey` danach (wie `putSecret`). */
+  async putBackupKey(backupKey: Uint8Array): Promise<void> {
+    if (backupKey.length !== 32) throw new E2EError("storage", `Sicherungsschlüssel muss 32 Byte sein, nicht ${backupKey.length}.`);
+    await this.putSecret("backup_key", backupKey);
+  }
+
+  /** Liefert den lokal gespeicherten Sicherungsschlüssel, oder `undefined`, wenn dieses Gerät (noch)
+   * keinen hat (Vertrag 3.4: vor der Migration/Kopplung). */
+  async getBackupKey(): Promise<Uint8Array | undefined> {
+    return this.getSecret("backup_key");
+  }
+
   /** Schließt die Verbindung (nötig vor `wipe`, sonst bleibt die Löschung auf diesem Tab blockiert). */
   close(): void {
     this.db.close();

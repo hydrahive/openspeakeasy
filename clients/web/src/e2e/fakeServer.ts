@@ -7,10 +7,31 @@
 // `acks_member_seq` bei `POST …/mls/commits` (nur gültig, wenn es an der genannten `seq` wirklich ein
 // `room.member.v1` mit `change: "removed"` gibt, sonst `400 invalid_input`, `acked_member_seq` steigt nur),
 // `409 membership_pending` bei `chat.*` mit `enc="mls"`, solange die letzte Entfernung unquittiert ist.
+//
+// M2 S5 Ergänzungen (docs/entwicklung/m2-s5-vertrag.md Abschnitt 5/8): Sicherungsdatensätze
+// (`e2e_backup_records`, Endpunkte 5a–5d) und Einpackungen (`e2e_backup_wraps`, Endpunkte 5e–5g). Nur
+// Form/Ordnung wie der echte Server (Upsert über `(user_id,event_id)`, `create_only`, `password_reset_at`
+// für `wrap_stale`), keine eigene Kryptoprüfung — der Client verschlüsselt/entschlüsselt selbst
+// (backup.ts/backupKey.ts), der Fake liefert nur Rohdaten wie die echte Datenbank.
 
 import { decode, mlsMessageDecoder, wireformats } from "ts-mls";
 import { fromBase64Url } from "./base64url";
 import type { MLSCommitEvent } from "./index";
+
+interface FakeBackupRecord {
+  eventId: string;
+  roomId: string;
+  eventSeq: number;
+  ciphertext: string;
+}
+interface FakeBackupWrap {
+  salt?: string;
+  wrapped: string;
+  kdfM?: number;
+  kdfT?: number;
+  kdfP?: number;
+  updatedAt: number; // ms, Vergleich gegen passwordResetAt (Vertrag 4c: "updated_at liegt VOR dem letzten Reset")
+}
 
 interface FakeDevice {
   device_id: string;
@@ -22,13 +43,16 @@ interface FakeAccount {
   account_key: string;
   devices: Map<string, FakeDevice>;
   deviceList: { version: number; list: string; signature: string; updated_at: string } | null;
+  backupRecords: Map<string, FakeBackupRecord>; // key: event_id (Vertrag: "nur eine je (user_id, event_id)")
+  backupWraps: Map<"password" | "recovery", FakeBackupWrap>;
+  passwordResetAt: number | null; // ms (Vertrag 4c/8: users.password_reset_at)
 }
 interface FakeRoom {
   roomId: string;
   mlsEnabled: boolean;
   currentEpoch: number | null; // null = noch keine mls_groups-Zeile (Vertrag S2: "Für Epoche 0 legt der Server die Zeile an")
   ackedMemberSeq: number; // M2 S3 Abschnitt 3: mls_groups.acked_member_seq
-  events: { seq: number; type: string; content: unknown; enc: string }[];
+  events: { seq: number; type: string; content: unknown; enc: string; deleted?: boolean }[];
   welcomesByDevice: Map<string, { epoch: number; welcome: string; claimed: boolean }[]>;
   txns: Map<string, { seq: number; type: string; content: unknown; enc: string }>;
 }
@@ -52,6 +76,13 @@ export function makeFakeServer() {
   const pairings = new Map<string, FakePairing>();
   let refCounter = 0;
   let seqCounter = 0;
+  // Monoton steigender "Zeitstempel" statt Date.now() (M2 S5, Vertrag 4c: wrap_stale-Vergleich): zwei
+  // Aufrufe in derselben Millisekunde dürfen sich nicht gleichsetzen, sonst gilt "updated_at < password_reset_at"
+  // fälschlich als falsch (gefunden beim Schreiben von backup.test.ts).
+  let clockCounter = 0;
+  function tick(): number {
+    return ++clockCounter;
+  }
 
   function account(userId: string): FakeAccount {
     const a = accounts.get(userId);
@@ -99,6 +130,36 @@ export function makeFakeServer() {
     return r.events.some((e) => e.seq === seq && e.type === "room.member.v1" && (e.content as { change: string }).change === "removed");
   }
 
+  /** Sucht ein Ereignis per `(room_id, event_id)` (im Fake ist `event_id` immer `"e" + seq`, wie bei der
+   * echten Sende-Antwort oben) — für 5a/5b (Vertrag: "event_id muss zu einem Ereignis gehören, das es in
+   * diesem Raum gibt"/"409 target_deleted"). */
+  function eventById(roomId: string, eventId: string): { found: boolean; deleted: boolean; seq: number } {
+    const r = rooms.get(roomId);
+    if (!r) return { found: false, deleted: false, seq: 0 };
+    const seq = Number(eventId.replace(/^e/, ""));
+    const ev = r.events.find((e) => e.seq === seq);
+    if (!ev) return { found: false, deleted: false, seq: 0 };
+    return { found: true, deleted: ev.deleted === true, seq: ev.seq };
+  }
+
+  /** Testhilfe (M2 S5, Vertrag Abschnitt 3.3): simuliert die Löschkaskade des echten Servers — "Der
+   * Server löscht in derselben Transaktion … die Sicherungsdatensätze ALLER Konten für target in diesem
+   * Raum". Markiert das Ereignis selbst als gelöscht (für `eventById`/5a: `409 target_deleted`) UND
+   * entfernt den Backup-Datensatz jedes Kontos für diese `event_id`. */
+  function deleteEventCascade(roomId: string, eventId: string): void {
+    const r = room(roomId);
+    const seq = Number(eventId.replace(/^e/, ""));
+    const ev = r.events.find((e) => e.seq === seq);
+    if (ev) ev.deleted = true;
+    for (const acc of accounts.values()) acc.backupRecords.delete(eventId);
+  }
+
+  /** Testhilfe (M2 S5, Vertrag 4a/4c): simuliert `POST /api/v1/admin/users/{username}/reset-password`,
+   * das `password_reset_at` auf `now()` setzt — macht die VORHANDENE `password`-Einpackung `wrap_stale`. */
+  function setPasswordResetAt(userId: string): void {
+    account(userId).passwordResetAt = tick();
+  }
+
   let bindCalls = 0;
   async function handle(url: string, init?: RequestInit): Promise<Response> {
     const method = init?.method ?? "GET";
@@ -110,7 +171,7 @@ export function makeFakeServer() {
       let acc = accounts.get(sessionUserId);
       if (!acc) {
         if (!body.account_key) return json(400, { error: { code: "invalid_input", message: "account_key fehlt" } });
-        acc = { account_key: body.account_key, devices: new Map(), deviceList: null };
+        acc = { account_key: body.account_key, devices: new Map(), deviceList: null, backupRecords: new Map(), backupWraps: new Map(), passwordResetAt: null };
         accounts.set(sessionUserId, acc);
       }
       if (acc.devices.has(body.device_id)) return json(409, { error: { code: "device_exists", message: "schon da" } });
@@ -330,10 +391,98 @@ export function makeFakeServer() {
       return json(201, { event: { event_id: "e" + ev.seq, room_id: roomId, seq: ev.seq, type: ev.type, content: ev.content, enc: ev.enc }, duplicate: false });
     }
 
+    // ---- M2 Scheibe 5 (Vertrag docs/entwicklung/m2-s5-vertrag.md Abschnitt 5): Sicherungsdatensätze/-wraps ----
+
+    if (method === "POST" && url === "/api/v1/e2e/backup/records") {
+      const acc = account(sessionUserId);
+      const r = eventById(body.room_id as string, body.event_id as string);
+      if (!r.found) return json(404, { error: { code: "not_found", message: "Ereignis unbekannt." } });
+      if (r.deleted) return json(409, { error: { code: "target_deleted", message: "Die Nachricht wurde gelöscht." } });
+      const existing = acc.backupRecords.has(body.event_id as string);
+      acc.backupRecords.set(body.event_id as string, { eventId: body.event_id as string, roomId: body.room_id as string, eventSeq: r.seq, ciphertext: body.ciphertext as string });
+      return json(existing ? 200 : 201, {});
+    }
+
+    if (method === "POST" && url === "/api/v1/e2e/backup/records/batch") {
+      const acc = account(sessionUserId);
+      const records = body.records as { event_id: string; room_id: string; ciphertext: string }[];
+      let created = 0;
+      let replaced = 0;
+      const errors: { event_id: string; code: string }[] = [];
+      for (const rec of records) {
+        const r = eventById(rec.room_id, rec.event_id);
+        if (!r.found) {
+          errors.push({ event_id: rec.event_id, code: "not_found" });
+          continue;
+        }
+        if (r.deleted) {
+          errors.push({ event_id: rec.event_id, code: "target_deleted" });
+          continue;
+        }
+        const existing = acc.backupRecords.has(rec.event_id);
+        acc.backupRecords.set(rec.event_id, { eventId: rec.event_id, roomId: rec.room_id, eventSeq: r.seq, ciphertext: rec.ciphertext });
+        if (existing) replaced++;
+        else created++;
+      }
+      return json(200, { created, replaced, errors });
+    }
+
+    const deleteRecord = url.match(/^\/api\/v1\/e2e\/backup\/records\/([^/]+)$/);
+    if (method === "DELETE" && deleteRecord) {
+      const acc = account(sessionUserId);
+      acc.backupRecords.delete(decodeURIComponent(deleteRecord[1]!));
+      return json(204, null);
+    }
+
+    if (method === "GET" && url.startsWith("/api/v1/e2e/backup/records?")) {
+      const acc = account(sessionUserId);
+      const params = new URLSearchParams(url.slice(url.indexOf("?") + 1));
+      const roomIdFilter = params.get("room_id") ?? "";
+      const beforeSeq = params.get("before_seq") ? Number(params.get("before_seq")) : undefined;
+      const limit = params.get("limit") ? Number(params.get("limit")) : 100;
+      let rows = [...acc.backupRecords.values()].filter((row) => row.roomId === roomIdFilter);
+      if (beforeSeq !== undefined) rows = rows.filter((row) => row.eventSeq < beforeSeq);
+      rows.sort((a, b) => a.eventSeq - b.eventSeq); // älteste zuerst (Vertrag 5d)
+      const hasMore = rows.length > limit;
+      const page = rows.slice(0, limit);
+      return json(200, { records: page.map((row) => ({ event_id: row.eventId, room_id: row.roomId, ciphertext: row.ciphertext })), has_more: hasMore });
+    }
+
+    if (method === "GET" && url.startsWith("/api/v1/e2e/backup/wrap?kind=")) {
+      const acc = account(sessionUserId);
+      const kind = url.slice(url.indexOf("kind=") + 5) as "password" | "recovery";
+      const wrap = acc.backupWraps.get(kind);
+      if (!wrap) return json(404, { error: { code: "not_found", message: "keine Einpackung dieser Art." } });
+      const body2 = { salt: wrap.salt, wrapped: wrap.wrapped, kdf_m: wrap.kdfM, kdf_t: wrap.kdfT, kdf_p: wrap.kdfP, updated_at: new Date(1700000000000 + wrap.updatedAt).toISOString() };
+      if (kind === "password" && acc.passwordResetAt !== null && wrap.updatedAt < acc.passwordResetAt) {
+        return json(410, { ...body2, error: { code: "wrap_stale", message: "Die Einpackung ist seit einem Admin-Passwort-Reset veraltet." } });
+      }
+      return json(200, body2);
+    }
+
+    if (method === "PUT" && url === "/api/v1/e2e/backup/wrap") {
+      const acc = account(sessionUserId);
+      const kind = body.kind as "password" | "recovery";
+      if (body.create_only && (acc.backupWraps.get("password") || acc.backupWraps.get("recovery"))) {
+        return json(409, { error: { code: "wrap_exists", message: "Für dieses Konto gibt es schon eine Einpackung." } });
+      }
+      acc.backupWraps.set(kind, { salt: body.salt as string | undefined, wrapped: body.wrapped as string, kdfM: body.kdf_m as number | undefined, kdfT: body.kdf_t as number | undefined, kdfP: body.kdf_p as number | undefined, updatedAt: tick() });
+      return json(200, {});
+    }
+
+    if (method === "DELETE" && url === "/api/v1/e2e/backup/wrap?kind=recovery") {
+      const acc = account(sessionUserId);
+      acc.backupWraps.delete("recovery");
+      return json(204, null);
+    }
+
     return json(404, { error: { code: "not_found", message: "unbekannte Route im Fake: " + method + " " + url } });
   }
 
   function json(status: number, body: unknown): Response {
+    // 204 darf im Fetch-Standard keinen Body haben (auch nicht "null") — sonst wirft die echte fetch-
+    // Implementierung beim Konstruieren der Response (Fund beim Schreiben von backup.test.ts, M2 S5).
+    if (status === 204) return new Response(undefined, { status });
     return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   }
 
@@ -382,6 +531,6 @@ export function makeFakeServer() {
     (last.content as { ciphertext: string }).ciphertext = b64;
   }
 
-  return { fetchAs, commitEventsSince, eventsSince, addMemberEvent, tamperLastEvent, bindCount: () => bindCalls };
+  return { fetchAs, commitEventsSince, eventsSince, addMemberEvent, tamperLastEvent, bindCount: () => bindCalls, deleteEventCascade, setPasswordResetAt };
 }
 

@@ -160,3 +160,78 @@ export async function openAccountKeyChecked(pairingPrivateKey: Uint8Array, info:
   }
   return seed;
 }
+
+// ==== M2 Scheibe 5 (Vertrag docs/entwicklung/m2-s5-vertrag.md Abschnitt 2a): erweiterte Versiegelung ====
+//
+// Eigene, NEUE Funktionen statt `sealAccountKey`/`openAccountKey` zu ändern: Diese beiden bleiben exakt
+// wie in S6 (32-Byte-Klartext, 80 Byte Siegel) — `index.ts`s Kopplungsfluss (`finishPairing`/
+// `approvePairing`) ruft weiterhin sie auf; die Verdrahtung des Sicherungsschlüssels in diesen Fluss ist
+// Sache der Oberfläche (nachgelagerter Auftrag, Vertrag Abschnitt 12 "Oberfläche + Abnahme"). Diese
+// Funktionen hier bieten das ERWEITERTE Format an, ohne den bestehenden S6-Pfad anzufassen.
+
+/**
+ * Versiegelt Kontoschlüssel-Seed UND Sicherungsschlüssel zusammen (Vertrag 2a): Klartext =
+ * `account_key_seed (32 Byte) ‖ backup_key (32 Byte)` = 64 Byte. Ausgabe: `enc (32) ‖ Chiffrat (64+16)` =
+ * 112 Byte (statt 80 bei `sealAccountKey`) — "sealed_account_key" in Endpunkt 2d/2e heißt laut Vertrag
+ * unverändert so, ist jetzt aber 112 Byte lang.
+ */
+export async function sealAccountAndBackupKey(pairingPublicKey: Uint8Array, info: Uint8Array, accountSeed: Uint8Array, backupKey: Uint8Array): Promise<Uint8Array> {
+  if (accountSeed.length !== 32) throw new E2EError("storage", `Kontoschlüssel-Seed muss 32 Byte sein, nicht ${accountSeed.length}.`);
+  if (backupKey.length !== 32) throw new E2EError("storage", `Sicherungsschlüssel muss 32 Byte sein, nicht ${backupKey.length}.`);
+  const plaintext = new Uint8Array(64);
+  plaintext.set(accountSeed, 0);
+  plaintext.set(backupKey, 32);
+  const suite = pairingSuite();
+  const recipientPublicKey = await suite.kem.importKey("raw", toArrayBuffer(pairingPublicKey), true);
+  const { enc, ct } = await suite.seal({ recipientPublicKey, info: toArrayBuffer(info) }, toArrayBuffer(plaintext));
+  const out = new Uint8Array(enc.byteLength + ct.byteLength);
+  out.set(new Uint8Array(enc), 0);
+  out.set(new Uint8Array(ct), enc.byteLength);
+  return out;
+}
+
+/** Ergebnis von `openAccountAndBackupKey`: `backupKey` fehlt, wenn `sealed` nur 80 Byte lang war (altes
+ * Gerät ohne S5, Vertrag 2a: "Ein altes Gerät … liefert kein backup_key — das neue Gerät verfährt dann
+ * wie in Abschnitt 3.4"). KEIN Fehler in diesem Fall, siehe Funktion unten. */
+export interface OpenedAccountAndBackupKey {
+  accountSeed: Uint8Array;
+  backupKey?: Uint8Array;
+}
+
+/**
+ * Öffnet ein Siegel, das entweder 80 Byte (S6, nur Kontoschlüssel) oder 112 Byte (S5, Kontoschlüssel UND
+ * Sicherungsschlüssel, Abschnitt 2a) lang ist — "Ein altes Gerät, das nur 80 Byte versiegelt, liefert
+ * kein backup_key — das neue Gerät verfährt dann wie in Abschnitt 3.4 (erst vorhandene Einpackung holen)".
+ * Liefert `{accountSeed}` (ohne `backupKey`) bei 80 Byte, `{accountSeed, backupKey}` bei 112 Byte. Jede
+ * ANDERE Länge bleibt ein Fehler (`E2EError("storage", …)`) wie bisher — nur 80 und 112 sind gültig.
+ */
+export async function openAccountAndBackupKey(pairingPrivateKey: Uint8Array, info: Uint8Array, sealed: Uint8Array): Promise<OpenedAccountAndBackupKey> {
+  if (sealed.length !== 80 && sealed.length !== 112) {
+    throw new E2EError("storage", `Versiegelter Kontoschlüssel muss 80 oder 112 Byte sein, nicht ${sealed.length}.`);
+  }
+  const suite = pairingSuite();
+  const recipientKey = await suite.kem.importKey("raw", toArrayBuffer(pairingPrivateKey), false);
+  const enc = sealed.slice(0, 32);
+  const ct = sealed.slice(32);
+  let pt: ArrayBuffer;
+  try {
+    pt = await suite.open({ recipientKey, enc: toArrayBuffer(enc), info: toArrayBuffer(info) }, toArrayBuffer(ct));
+  } catch (e) {
+    throw new E2EError("storage", `Versiegelter Kontoschlüssel konnte nicht geöffnet werden: ${String(e)}`);
+  }
+  const bytes = new Uint8Array(pt);
+  if (bytes.length === 32) return { accountSeed: bytes }; // 80-Byte-Siegel: Rückfall (altes Gerät ohne S5)
+  return { accountSeed: bytes.slice(0, 32), backupKey: bytes.slice(32, 64) }; // 112-Byte-Siegel: beide Seeds getrennt
+}
+
+/** Wie `openAccountKeyChecked`, aber für das erweiterte Siegel (Vertrag 2a). Prüft den Kontoschlüssel
+ * genauso gegen `expectedAccountKey`; `backupKey` wird unverändert durchgereicht (fehlt bei einem
+ * 80-Byte-Siegel, siehe `openAccountAndBackupKey`). */
+export async function openAccountAndBackupKeyChecked(pairingPrivateKey: Uint8Array, info: Uint8Array, sealed: Uint8Array, expectedAccountKey: Uint8Array): Promise<OpenedAccountAndBackupKey> {
+  const opened = await openAccountAndBackupKey(pairingPrivateKey, info, sealed);
+  const derived = await publicKeyFromSeed(opened.accountSeed);
+  if (!bytesEqual(derived, expectedAccountKey)) {
+    throw new E2EError("account_key_changed", "Der versiegelte Kontoschlüssel passt nicht zum Kontoschlüssel dieses Kontos.");
+  }
+  return opened;
+}
