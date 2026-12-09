@@ -383,6 +383,52 @@ describe("sendEncrypted", () => {
     expect(e2e.healRoom).toHaveBeenCalledTimes(1);
   });
 
+  it("M2 S6 Abschnitt 5: ein neu gekoppeltes Gerät fehlt in der Gruppe → vor dem Senden aufnehmen (Desktop-App las DM nicht)", async () => {
+    const { e2e } = fakeE2E();
+    let healed = false;
+    // Ben hat d1 in der Gruppe; seine Liste kennt zusätzlich das neu gekoppelte d2 (z. B. die Desktop-App).
+    e2e.groupMemberDevices = vi.fn(async () => [{ userId: "@ben:srv", deviceId: "d1" }, ...(healed ? [{ userId: "@ben:srv", deviceId: "d2" }] : [])]);
+    e2e.fetchDeviceList = vi.fn(async () => ({ devices: [{ deviceId: "d1" }, { deviceId: "d2" }] }));
+    e2e.healRoom = vi.fn(async (): Promise<{ added: string[]; removed: string[]; skipped: string[] }> => {
+      healed = true;
+      return { added: ["@ben:srv/d2"], removed: [], skipped: [] };
+    });
+    const sendWire = vi.fn(async () => undefined);
+
+    await sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@ben:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev3", sendWire, catchUp: vi.fn(), memberEvents: [] });
+
+    expect(e2e.healRoom).toHaveBeenCalledTimes(1);
+    expect(sendWire).toHaveBeenCalledTimes(1);
+  });
+
+  it("M2 S6 Abschnitt 5: scheitert das Aufnehmen fehlender Geräte, wird trotzdem gesendet (keine Sperre)", async () => {
+    const { e2e } = fakeE2E();
+    e2e.groupMemberDevices = vi.fn(async () => [{ userId: "@ben:srv", deviceId: "d1" }]);
+    e2e.fetchDeviceList = vi.fn(async () => ({ devices: [{ deviceId: "d1" }, { deviceId: "d2" }] }));
+    e2e.healRoom = vi.fn(async () => {
+      throw new Error("kein KeyPackage");
+    });
+    const sendWire = vi.fn(async () => undefined);
+
+    await sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@ben:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev4", sendWire, catchUp: vi.fn(), memberEvents: [] });
+
+    expect(sendWire).toHaveBeenCalledTimes(1);
+  });
+
+  it("vollständige Gruppe: kein zusätzliches Heilen vor dem Senden", async () => {
+    const { e2e } = fakeE2E();
+    e2e.groupMemberDevices = vi.fn(async () => [{ userId: "@ben:srv", deviceId: "d1" }]);
+    e2e.fetchDeviceList = vi.fn(async () => ({ devices: [{ deviceId: "d1" }] }));
+    const heal = vi.fn(async () => ({ added: [], removed: [], skipped: [] }));
+    e2e.healRoom = heal;
+    const sendWire = vi.fn(async () => undefined);
+
+    await sendEncrypted({ e2e, roomId: "!room:srv", peerUserId: "@ben:srv", type: "chat.message.v1", plaintext: { body: "x" }, txn: "t-dev5", sendWire, catchUp: vi.fn(), memberEvents: [] });
+
+    expect(heal).not.toHaveBeenCalled();
+    expect(sendWire).toHaveBeenCalledTimes(1);
+  });
+
   it("M2 S6 Abschnitt 5: löst sich die Geräte-Sendesperre durch erfolgreiches Heilen, wird normal gesendet", async () => {
     const { e2e } = fakeE2E();
     let revoked = true;

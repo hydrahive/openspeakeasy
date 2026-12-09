@@ -28,6 +28,10 @@ test.describe.serial("M2 Scheibe 6: mehrere Geräte je Konto im echten Browser",
     await openDM(b, "mganna");
     await expect(msg(b, "vorher 111")).toBeVisible({ timeout: 5000 });
 
+    // B schließt die DM (Startseite), BEVOR gekoppelt wird: So verpasst B das e2e.device_list_changed im
+    // offenen Raum und muss A2 beim Senden selbst aufnehmen (Fund: Desktop-App las eine DM nicht, Chrome schon).
+    await home(b);
+
     // 2. A2 meldet sich an → Balken „nicht gekoppelt“, Code anzeigen.
     const a2 = await (await browser.newContext()).newPage();
     clearLoginThrottle();
@@ -57,7 +61,8 @@ test.describe.serial("M2 Scheibe 6: mehrere Geräte je Konto im echten Browser",
     await a2.getByRole("dialog", { name: "Gerät koppeln" }).getByRole("button", { name: "Schließen" }).click();
     await expect(banner).toHaveCount(0);
 
-    // B schreibt „nachher 222“ → A1 und A2 lesen es.
+    // B öffnet die DM erst jetzt wieder und schreibt „nachher 222“ → A1 und A2 lesen es.
+    await openDM(b, "mganna");
     await write(b, "nachher 222");
     await expect(msg(b, "nachher 222")).toBeVisible({ timeout: 5000 });
     await home(a1); // A1 steht noch auf „Meine Geräte“ (ohne Seitenleiste)
