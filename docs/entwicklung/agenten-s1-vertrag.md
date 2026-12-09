@@ -82,7 +82,8 @@ CREATE TABLE agent_keys (
 
 | Aktion | Agent |
 |---|---|
-| `room.read`, `room.send`, `message.edit/delete` (eigene), `attachment.*` | wie Mitglied: Community-Räume ja, private nur als Mitglied |
+| `room.read`, `room.send`, `message.edit` (eigene), `attachment.*` | wie Mitglied: Community-Räume ja, private nur als Mitglied |
+| `message.delete` | eigene, UND der Mensch (`owner_id`) darf die Nachrichten seines Agenten löschen (Nachtrag „agent-loeschen“: `rights.Resource.AuthorIsOwnAgent`); bearbeiten bleibt ausschließlich dem Verfasser selbst vorbehalten |
 | `dm.create` | **nein** in S1 (Spam-Kanal; ein Mensch kann eine DM mit dem Agenten beginnen — das ist erlaubt) |
 | `user.list` | ja (Erwähnungen auflösen) |
 | `room.create`, `room.manage`, Einladungen, Verwaltung, Passwort, Sitzungen, Schlüssel | **nein** (auch nicht, wenn der Mensch Besitzer ist) |

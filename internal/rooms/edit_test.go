@@ -281,6 +281,77 @@ func TestEditAndDeleteNeedWriteRightInRoom(t *testing.T) {
 	}
 }
 
+// Agenten S1-Nachtrag „agent-loeschen“: Der Mensch eines Agenten darf dessen Nachrichten löschen,
+// aber nicht bearbeiten; ein fremder Mensch (auch der Besitzer des Servers) darf das nicht.
+func TestOwnerOfAgentMayDeleteButNotEditAgentsMessage(t *testing.T) {
+	f := newFixture(t)
+	chef := f.user("owner", "chef")
+	bot := f.agentOf(chef, "bot")
+	r := f.room(chef, "community")
+	m := f.say(bot, r.RoomID, "Testnachricht des Agenten", "a1")
+
+	// Der Mensch (chef) darf die Nachricht seines Agenten NICHT bearbeiten.
+	if _, err := f.edit(chef, r.RoomID, m.EventID, "gehackt", "e1"); code(err) != "forbidden:not_author" {
+		t.Errorf("Mensch bearbeitet Nachricht seines Agenten: %v", err)
+	}
+	// Aber löschen darf er.
+	if _, err := f.del(chef, r.RoomID, m.EventID, "d1"); err != nil {
+		t.Fatalf("Mensch löscht Nachricht seines Agenten: %v", err)
+	}
+	evs := f.all(chef, r.RoomID)
+	for _, e := range evs {
+		if e.EventID == m.EventID && !e.Redacted() {
+			t.Fatalf("Nachricht müsste gelöscht (geschwärzt) sein: %+v", e)
+		}
+	}
+}
+
+// Gegenprobe: Ein fremder Mensch und der Besitzer des Servers (ohne selbst der Mensch DIESES
+// Agenten zu sein) dürfen die Agenten-Nachricht nicht löschen.
+func TestForeignHumanAndServerOwnerCannotDeleteAgentsMessage(t *testing.T) {
+	f := newFixture(t)
+	chef := f.user("owner", "chef")
+	anna := f.user("owner", "anna") // ein zweiter Besitzer des Servers, aber nicht der Mensch von bot
+	bob := f.user("member", "bob")
+	bot := f.agentOf(chef, "bot")
+	r := f.room(chef, "community")
+	m := f.say(bot, r.RoomID, "Testnachricht des Agenten", "a1")
+
+	cases := map[string]Actor{"fremder-besitzer": anna, "fremdes-mitglied": bob}
+	for name, who := range cases {
+		if _, err := f.del(who, r.RoomID, m.EventID, "d-"+name); code(err) != "forbidden:not_author" {
+			t.Errorf("%s löscht fremde Agenten-Nachricht: %v", name, err)
+		}
+	}
+	// Nach den verweigerten Versuchen ist die Nachricht noch da.
+	evs := f.all(chef, r.RoomID)
+	found := false
+	for _, e := range evs {
+		if e.EventID == m.EventID {
+			found = true
+			if e.Redacted() {
+				t.Fatalf("Nachricht dürfte nicht gelöscht sein: %+v", e)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Nachricht fehlt")
+	}
+}
+
+// Der Agent selbst darf seine eigene Nachricht weiterhin löschen (IsAuthor) — die neue Regel kommt
+// zusätzlich zur bisherigen, nicht statt ihr.
+func TestAgentMayStillDeleteOwnMessage(t *testing.T) {
+	f := newFixture(t)
+	chef := f.user("owner", "chef")
+	bot := f.agentOf(chef, "bot")
+	r := f.room(chef, "community")
+	m := f.say(bot, r.RoomID, "eigene Nachricht", "a1")
+	if _, err := f.del(bot, r.RoomID, m.EventID, "d1"); err != nil {
+		t.Fatalf("Agent löscht eigene Nachricht: %v", err)
+	}
+}
+
 // T12 für Bearbeiten und Löschen: Wiederholungsschutz auch hier; und nach dem Löschen bleibt die Wiederholung der
 // ursprünglichen Sendung eine Wiederholung (der Inhalt ist nicht mehr vergleichbar).
 func TestIdempotencyOfEditDeleteAndAfterDeletion(t *testing.T) {

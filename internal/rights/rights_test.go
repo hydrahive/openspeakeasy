@@ -324,3 +324,45 @@ func TestAgentStillSubjectToGeneralChecks(t *testing.T) {
 		t.Errorf("gesperrter Agent: %v", d)
 	}
 }
+
+// Agenten S1-Nachtrag „agent-loeschen“: Ein Mensch darf die Nachrichten seines eigenen Agenten
+// löschen (AuthorIsOwnAgent), aber nicht bearbeiten; ohne diese Markierung ändert sich nichts.
+func TestOwnerDeletesOwnAgentsMessageButNotEdit(t *testing.T) {
+	ownAgentMsg := Resource{Exists: true, Visibility: VisCommunity, IsAuthor: false, AuthorIsOwnAgent: true}
+	if d := Can(owner, MessageDelete, ownAgentMsg); !d.Allowed {
+		t.Errorf("Mensch löscht Nachricht seines Agenten: %v", d)
+	}
+	if d := Can(owner, MessageEdit, ownAgentMsg); d.Allowed || d.Reason != "not_author" {
+		t.Errorf("Mensch darf die Nachricht seines Agenten NICHT bearbeiten: %v", d)
+	}
+	// Dieselbe Markierung gilt auch für ein Mitglied (der Mensch muss nicht Besitzer sein).
+	if d := Can(member, MessageDelete, ownAgentMsg); !d.Allowed {
+		t.Errorf("Mitglied löscht Nachricht seines eigenen Agenten: %v", d)
+	}
+}
+
+// Gegenprobe: Ohne AuthorIsOwnAgent (ein fremder Mensch, oder der Besitzer des Servers, der nicht
+// der Besitzer DIESES Agenten ist) bleibt es bei "not_author" — die Markierung muss aus
+// rooms.checkTarget stammen (owner_id-Abfrage), rights.Can erfindet sie nicht selbst.
+func TestForeignHumanAndServerOwnerCannotDeleteForeignAgentsMessage(t *testing.T) {
+	foreignAgentMsg := Resource{Exists: true, Visibility: VisCommunity, IsAuthor: false, AuthorIsOwnAgent: false}
+	if d := Can(member, MessageDelete, foreignAgentMsg); d.Allowed || d.Reason != "not_author" {
+		t.Errorf("fremder Mensch löscht fremden Agenten: %v", d)
+	}
+	if d := Can(owner, MessageDelete, foreignAgentMsg); d.Allowed || d.Reason != "not_author" {
+		t.Errorf("Besitzer des Servers löscht fremden Agenten (ohne eigener Besitzer zu sein): %v", d)
+	}
+}
+
+// Ein Agent selbst darf weiterhin nur seine eigenen Nachrichten löschen (IsAuthor) — die neue
+// Regel gilt zusätzlich, nicht statt der bisherigen.
+func TestAgentStillOnlyDeletesOwnMessages(t *testing.T) {
+	own := Resource{Exists: true, Visibility: VisCommunity, IsAuthor: true}
+	if d := Can(agent, MessageDelete, own); !d.Allowed {
+		t.Errorf("Agent löscht eigene Nachricht: %v", d)
+	}
+	foreign := Resource{Exists: true, Visibility: VisCommunity, IsAuthor: false}
+	if d := Can(agent, MessageDelete, foreign); d.Allowed || d.Reason != "not_author" {
+		t.Errorf("Agent löscht fremde Nachricht: %v", d)
+	}
+}

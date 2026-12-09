@@ -110,7 +110,7 @@ Das Go-Paket `internal/events` (`Verify`, `VerifyChain`) macht genau das; seine 
 
 - **Bearbeiten** ist ein neues Ereignis. Der Client zeigt den jüngsten Text. **Der alte Text bleibt gespeichert und über die Schnittstelle lesbar**, bis die Nachricht gelöscht wird. Bearbeiten ist deshalb **kein** Weg, ein versehentlich gepostetes Geheimnis zu entfernen.
 - **Löschen entfernt den Inhalt wirklich.** Die Löschung ist selbst ein Ereignis (`chat.delete.v1`). In derselben Transaktion werden der Inhalt und das Salz der Nachricht **und aller ihrer Bearbeitungen** entfernt; `content` wird `{}`. `event_id`, `sig`, `content_hash`, `seq`, `thread_root` und `target` bleiben, die Kette bleibt prüfbar. Am laufenden Server geprüft: Nach dem Löschen steht der Text weder in einer Antwort der Schnittstelle noch in der Datenbank.
-- **Nur der Verfasser** darf bearbeiten und löschen, und nur in Räumen, in denen er schreiben darf. **Auch ein Besitzer kann fremde Nachrichten nicht löschen**; Moderation mit Protokoll kommt mit M4.
+- **Nur der Verfasser** darf bearbeiten, und nur in Räumen, in denen er schreiben darf. **Löschen** darf der Verfasser, UND wer der Mensch eines Agenten ist (`owner_id`), darf die Nachrichten **seines eigenen Agenten** löschen (Agenten S1-Nachtrag „agent-loeschen“) — bearbeiten bleibt dabei trotzdem ausschließlich dem Verfasser (dem Agenten selbst) vorbehalten. **Auch ein Besitzer kann sonst fremde Nachrichten nicht löschen**; Moderation mit Protokoll kommt mit M4.
 - Antworten: Nachricht nicht gefunden oder keine Textnachricht: 404. Fremde Nachricht: 403. Bereits gelöscht: 409 `target_deleted`.
 
 > **Grenzen des Löschens (ehrlich gesagt):** Wer die Nachricht **vor dem Löschen** gelesen hat, behält sie. **Datenbanksicherungen**, die vor dem Löschen angelegt wurden, enthalten den Text weiter; auch Schreibprotokolle der Datenbank halten ihn, bis sie rotiert werden. Was an **andere Server** geliefert wurde (ab M8), lässt sich dort nicht erzwingen zu löschen. Der **Hash** bleibt, verrät aber wegen des Salzes, das mit dem Inhalt verschwindet, nichts über den Text.
@@ -135,7 +135,8 @@ Es gibt **eine** Funktion, die über Erlaubnis entscheidet: `rights.Can(Handelnd
 | `room.read`, `room.send` in einem **privaten** Raum | nur Konten in der Mitgliederliste des Raums. **Auch ein Besitzer ist nicht automatisch Mitglied** |
 | `dm.create` (eine Direktnachricht beginnen), `user.list` (Konten suchen) | jedes angemeldete Konto |
 | `room.manage` in einer **Direktnachricht** | niemand (`dm_fixed`): Die zwei Teilnehmer stehen fest, auch für den Besitzer |
-| `message.edit`, `message.delete` | nur der Verfasser |
+| `message.edit` | nur der Verfasser |
+| `message.delete` | der Verfasser, UND der Mensch eines Agenten für die Nachrichten seines eigenen Agenten |
 
 Antworten bei fehlender Berechtigung: **403** für einen vorhandenen Raum, **404** für einen Raum, den es nicht gibt. Ausnahme: Wer die Besitzer-Rolle nicht hat, bekommt bei der Mitgliederverwaltung immer 403, damit er über die Existenz eines Raums nichts erfährt. Ein Test geht **alle** Endpunkte durch; ein neuer Endpunkt, der nicht in seiner Liste steht, lässt ihn scheitern.
 

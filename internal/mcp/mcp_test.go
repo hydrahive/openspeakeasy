@@ -10,22 +10,24 @@ import (
 
 // fakeBackend implementiert Backend für Tests.
 type fakeBackend struct {
-	rooms     []RoomInfo
-	roomsErr  error
-	messages  []MessageInfo
-	hasMore   bool
-	msgErr    error
-	sendID    string
-	sendSeq   int64
-	sendErr   error
-	users     []UserInfo
-	usersErr  error
-	who       WhoamiInfo
-	whoErr    error
-	gotRoomID string
-	gotBody   string
-	gotThread string
-	gotMents  []string
+	rooms      []RoomInfo
+	roomsErr   error
+	messages   []MessageInfo
+	hasMore    bool
+	msgErr     error
+	sendID     string
+	sendSeq    int64
+	sendErr    error
+	deleteErr  error
+	users      []UserInfo
+	usersErr   error
+	who        WhoamiInfo
+	whoErr     error
+	gotRoomID  string
+	gotBody    string
+	gotThread  string
+	gotMents   []string
+	gotEventID string
 }
 
 func (f *fakeBackend) ListRooms(ctx context.Context) ([]RoomInfo, error) { return f.rooms, f.roomsErr }
@@ -36,6 +38,10 @@ func (f *fakeBackend) ReadMessages(ctx context.Context, roomID string, limit int
 func (f *fakeBackend) SendMessage(ctx context.Context, roomID, body, threadRoot string, mentions []string) (string, int64, error) {
 	f.gotRoomID, f.gotBody, f.gotThread, f.gotMents = roomID, body, threadRoot, mentions
 	return f.sendID, f.sendSeq, f.sendErr
+}
+func (f *fakeBackend) DeleteMessage(ctx context.Context, roomID, eventID string) error {
+	f.gotRoomID, f.gotEventID = roomID, eventID
+	return f.deleteErr
 }
 func (f *fakeBackend) SearchUsers(ctx context.Context, query, roomID string) ([]UserInfo, error) {
 	return f.users, f.usersErr
@@ -286,10 +292,10 @@ func TestToolsListOrderAndSchema(t *testing.T) {
 	}
 	res := out["result"].(map[string]any)
 	tools := res["tools"].([]any)
-	if len(tools) != 5 {
-		t.Fatalf("5 Werkzeuge erwartet: %d", len(tools))
+	if len(tools) != 6 {
+		t.Fatalf("6 Werkzeuge erwartet: %d", len(tools))
 	}
-	want := []string{"list_rooms", "read_messages", "send_message", "search_users", "whoami"}
+	want := []string{"list_rooms", "read_messages", "send_message", "delete_message", "search_users", "whoami"}
 	for i, w := range want {
 		tool := tools[i].(map[string]any)
 		if tool["name"] != w {
@@ -338,7 +344,7 @@ func TestToolListRooms(t *testing.T) {
 }
 
 func TestToolReadMessages(t *testing.T) {
-	backend := &fakeBackend{messages: []MessageInfo{{Seq: 1, EventID: "$a", Sender: "@anna:s", Body: "hi"}}, hasMore: true}
+	backend := &fakeBackend{messages: []MessageInfo{{Seq: 1, EventID: "$a", Sender: "@anna:s", Body: "hi @bob:s", Mentions: []string{"bob"}}}, hasMore: true}
 	status, out := callTool(t, "read_messages", map[string]any{"room_id": "!a"}, backend)
 	if status != http.StatusOK {
 		t.Fatalf("Status: %d", status)
@@ -350,6 +356,12 @@ func TestToolReadMessages(t *testing.T) {
 	}
 	if backend.gotRoomID != "!a" {
 		t.Fatalf("room_id nicht durchgereicht: %q", backend.gotRoomID)
+	}
+	msgs := sc["messages"].([]any)
+	m0 := msgs[0].(map[string]any)
+	mentions := m0["mentions"].([]any)
+	if len(mentions) != 1 || mentions[0] != "bob" {
+		t.Fatalf("mentions fehlen im Ergebnis: %v", m0)
 	}
 }
 
@@ -418,6 +430,54 @@ func TestToolSendMessageBackendForbiddenIsErrorWithCode(t *testing.T) {
 	sc := res["structuredContent"].(map[string]any)
 	errObj := sc["error"].(map[string]any)
 	if errObj["code"] != "agent_not_allowed" {
+		t.Fatalf("Code: %v", errObj)
+	}
+}
+
+func TestToolDeleteMessage(t *testing.T) {
+	backend := &fakeBackend{}
+	status, out := callTool(t, "delete_message", map[string]any{"room_id": "!a", "event_id": "$x"}, backend)
+	if status != http.StatusOK {
+		t.Fatalf("Status: %d", status)
+	}
+	res := out["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("isError: %v", res)
+	}
+	sc := res["structuredContent"].(map[string]any)
+	if sc["event_id"] != "$x" {
+		t.Fatalf("structuredContent: %v", sc)
+	}
+	if backend.gotRoomID != "!a" || backend.gotEventID != "$x" {
+		t.Fatalf("Argumente nicht durchgereicht: %q %q", backend.gotRoomID, backend.gotEventID)
+	}
+}
+
+func TestToolDeleteMessageMissingFieldsIsError(t *testing.T) {
+	backend := &fakeBackend{}
+	status, out := callTool(t, "delete_message", map[string]any{"room_id": "!a"}, backend)
+	if status != http.StatusOK {
+		t.Fatalf("Status: %d", status)
+	}
+	res := out["result"].(map[string]any)
+	if res["isError"] != true {
+		t.Fatalf("isError erwartet: %v", res)
+	}
+}
+
+func TestToolDeleteMessageBackendForbiddenIsErrorWithCode(t *testing.T) {
+	backend := &fakeBackend{deleteErr: ToolError{"not_author", "Dafür fehlt dir die Berechtigung."}}
+	status, out := callTool(t, "delete_message", map[string]any{"room_id": "!a", "event_id": "$x"}, backend)
+	if status != http.StatusOK {
+		t.Fatalf("Status: %d", status)
+	}
+	res := out["result"].(map[string]any)
+	if res["isError"] != true {
+		t.Fatalf("isError erwartet: %v", res)
+	}
+	sc := res["structuredContent"].(map[string]any)
+	errObj := sc["error"].(map[string]any)
+	if errObj["code"] != "not_author" {
 		t.Fatalf("Code: %v", errObj)
 	}
 }

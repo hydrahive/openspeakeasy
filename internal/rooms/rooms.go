@@ -934,6 +934,17 @@ func (s *Service) checkTarget(ctx context.Context, tx pgx.Tx, a Actor, r Room, m
 	}
 	res := resource(r, member)
 	res.IsAuthor = sender == a.UserID
+	// Agenten S1-Nachtrag "agent-loeschen": Ein Mensch darf die Nachrichten seiner eigenen Agenten
+	// löschen (rights.MessageDelete prüft AuthorIsOwnAgent zusätzlich zu IsAuthor). Nur abfragen,
+	// wenn der Handelnde nicht sowieso schon Verfasser ist (keine unnötige Abfrage im Normalfall).
+	if !res.IsAuthor {
+		var ownerID *int64
+		if err := tx.QueryRow(ctx, `SELECT owner_id FROM users WHERE id = $1 AND kind = 'agent'`, sender).Scan(&ownerID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		} else if err == nil && ownerID != nil && *ownerID == a.UserID {
+			res.AuthorIsOwnAgent = true
+		}
+	}
 	if d := rights.Can(a.subject(), act, res); !d.Allowed {
 		return ErrForbidden{d.Reason}
 	}

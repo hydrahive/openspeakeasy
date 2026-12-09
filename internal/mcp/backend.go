@@ -15,6 +15,10 @@ type Backend interface {
 	ReadMessages(ctx context.Context, roomID string, limit int, beforeSeq int64) ([]MessageInfo, bool, error)
 	// SendMessage sendet eine chat.message.v1 in den Raum; mentions sind Benutzernamen.
 	SendMessage(ctx context.Context, roomID, body, threadRoot string, mentions []string) (eventID string, seq int64, err error)
+	// DeleteMessage löscht eine EIGENE Nachricht des Agenten (chat.delete.v1, Nachtrag
+	// „agent-loeschen“: der Agent hat kein Werkzeug, um fremde oder die Nachrichten seines
+	// Menschen zu löschen — rights.Can prüft das ohnehin über IsAuthor).
+	DeleteMessage(ctx context.Context, roomID, eventID string) error
 	// SearchUsers sucht Konten (wie GET /api/v1/users).
 	SearchUsers(ctx context.Context, query, roomID string) ([]UserInfo, error)
 	// Whoami liefert das eigene Konto (den Agenten).
@@ -31,15 +35,17 @@ type RoomInfo struct {
 	Mentions   int64  `json:"mentions"`
 }
 
-// MessageInfo ist eine Nachricht im Ergebnis von read_messages (Vertrag Abschnitt 3).
+// MessageInfo ist eine Nachricht im Ergebnis von read_messages (Vertrag Abschnitt 3). Mentions
+// (Nachtrag „agent-loeschen“): Benutzernamen der Erwähnten, nur gesetzt, wenn es welche gibt.
 type MessageInfo struct {
-	Seq        int64  `json:"seq"`
-	EventID    string `json:"event_id"`
-	Sender     string `json:"sender"`
-	SenderKind string `json:"sender_kind"`
-	Body       string `json:"body"`
-	ThreadRoot string `json:"thread_root,omitempty"`
-	TS         int64  `json:"ts"`
+	Seq        int64    `json:"seq"`
+	EventID    string   `json:"event_id"`
+	Sender     string   `json:"sender"`
+	SenderKind string   `json:"sender_kind"`
+	Body       string   `json:"body"`
+	ThreadRoot string   `json:"thread_root,omitempty"`
+	Mentions   []string `json:"mentions,omitempty"`
+	TS         int64    `json:"ts"`
 }
 
 // UserInfo ist ein Konto im Ergebnis von search_users (Vertrag Abschnitt 3).

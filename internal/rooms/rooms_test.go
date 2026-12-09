@@ -62,6 +62,18 @@ func (f *fixture) user(role, name string) Actor {
 	return Actor{UserID: u.ID, Username: u.Username, Role: u.Role, SessionID: se.ID}
 }
 
+// agentOf legt einen Agenten für den Menschen owner an (Agenten S1-Nachtrag „agent-loeschen“,
+// Tests für message.delete durch den Menschen des Agenten) und liefert den Handelnden samt Rolle.
+func (f *fixture) agentOf(owner Actor, name string) Actor {
+	f.t.Helper()
+	ctx := context.Background()
+	a, err := f.acc.CreateAgent(ctx, owner.UserID, name, "Bot "+name)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return Actor{UserID: a.ID, Username: a.Username, Role: a.Role, Agent: true}
+}
+
 func msg(body string) json.RawMessage {
 	b, _ := json.Marshal(map[string]string{"body": body})
 	return b

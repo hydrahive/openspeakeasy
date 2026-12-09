@@ -11,8 +11,11 @@ const (
 	RoomRead   = "room.read"   // Ereignisse eines Raums lesen
 	RoomSend   = "room.send"   // Ereignisse in einen Raum schreiben
 
-	// Nachrichten ändern. Nur der Verfasser, in M1 auch nicht der Besitzer: Moderation (fremde
-	// Nachrichten löschen, mit Protokoll) kommt mit M4 (ADR 0005).
+	// Nachrichten ändern. Bearbeiten nur der Verfasser. Löschen: der Verfasser, ODER wenn der
+	// Verfasser ein Agent ist, sein Mensch (Resource.AuthorIsOwnAgent, siehe Agenten S1-Nachtrag
+	// "agent-loeschen" — ein Mensch soll die Nachrichten seiner eigenen Agenten entfernen können,
+	// ohne auf Moderation durch den Raumbesitzer warten zu müssen). Fremde Moderation (ein Besitzer
+	// löscht Nachrichten anderer Menschen, mit Protokoll) bleibt M4 (ADR 0005), unverändert.
 	MessageEdit   = "message.edit"
 	MessageDelete = "message.delete"
 
@@ -72,6 +75,10 @@ type Resource struct {
 	IsAuthor   bool   // der Handelnde ist Verfasser der Nachricht (nur für message.*)
 	Kind       string // KindRoom (auch leer) oder KindDM
 	MLSEnabled bool   // der Raum ist für MLS eingerichtet (Agenten S1, Vertrag A3: Agenten senden dort nicht)
+	// AuthorIsOwnAgent: der Verfasser der Nachricht ist ein Agent, dessen owner_id der Handelnde ist
+	// (Agenten S1-Nachtrag "agent-loeschen"). Nur für message.delete relevant — bearbeiten darf
+	// weiterhin ausschließlich der Verfasser selbst, auch wenn er ein eigener Agent ist.
+	AuthorIsOwnAgent bool
 }
 
 // Decision ist die Antwort. Der Client bekommt sie fertig geliefert und rechnet nicht selbst.
@@ -141,10 +148,17 @@ func Can(s Subject, a string, r Resource) Decision {
 		if d := Can(s, RoomSend, r); !d.Allowed {
 			return d
 		}
-		if !r.IsAuthor {
-			return deny("not_author")
+		if r.IsAuthor {
+			return allow()
 		}
-		return allow()
+		// message.delete zusätzlich: der Verfasser ist ein Agent, dessen Mensch gerade handelt
+		// (Agenten S1-Nachtrag "agent-loeschen"). message.edit bleibt ausschließlich dem Verfasser
+		// selbst vorbehalten — ein Mensch soll Nachrichten seines Agenten entfernen, aber nicht in
+		// seinem Namen umformulieren können.
+		if a == MessageDelete && r.AuthorIsOwnAgent {
+			return allow()
+		}
+		return deny("not_author")
 	case AttachmentUpload:
 		return Can(s, RoomSend, r)
 	case AttachmentRead:

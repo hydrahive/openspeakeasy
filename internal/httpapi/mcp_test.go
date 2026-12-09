@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"net/http"
+	"sync"
 	"testing"
 
 	"openspeakeasy/internal/accounts"
@@ -142,8 +143,8 @@ func TestMCPServerDiscoverAndToolsList(t *testing.T) {
 	}
 	res = r.json()["result"].(map[string]any)
 	tools := res["tools"].([]any)
-	if len(tools) != 5 {
-		t.Fatalf("5 Werkzeuge erwartet: %v", tools)
+	if len(tools) != 6 {
+		t.Fatalf("6 Werkzeuge erwartet: %v", tools)
 	}
 }
 
@@ -249,6 +250,20 @@ func TestMCPSendMessageVisibleOverRESTWithThreadAndMention(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("die vom Agenten gesendete Nachricht fehlt im REST-Verlauf")
+	}
+
+	// 2b (Nachtrag „agent-loeschen“): Die Erwähnung muss wirklich in event_mentions landen (nicht
+	// nur im content stehen) — das entscheidet, ob chef im REST-Mentions-Zähler eine 1 sieht.
+	var mentionCount int
+	err := e.db.Pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM event_mentions em
+		JOIN rooms r ON r.id = em.room_pk JOIN users u ON u.id = em.user_id
+		WHERE r.room_id = $1 AND u.username = 'chef'`, room).Scan(&mentionCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mentionCount != 1 {
+		t.Fatalf("event_mentions für chef: %d Zeilen, 1 erwartet", mentionCount)
 	}
 }
 
@@ -392,5 +407,61 @@ func TestMCPOldHandshakeInitializeThenToolsListThenToolsCall(t *testing.T) {
 	res = r.json()["result"].(map[string]any)
 	if res["isError"] != false {
 		t.Fatalf("isError: %v", res)
+	}
+}
+
+func TestMCPRateLimitTriggersAfter20RequestsPerSecond(t *testing.T) {
+	e := newEnv(t)
+	e.account(accounts.RoleOwner, "chef")
+	_, secret, _ := e.agent("chef", "bot")
+
+	body := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": metaParams(nil)}
+	got429 := false
+	for i := 0; i < 40; i++ {
+		r := e.do("POST", "/mcp", body, nil, bearer(secret), mcpHeaders("server/discover", ""))
+		if r.Code == 429 {
+			got429 = true
+			break
+		}
+		if r.Code != 200 {
+			t.Fatalf("Anfrage %d: unerwarteter Status %d %s", i, r.Code, r.Body)
+		}
+	}
+	if !got429 {
+		t.Fatal("40 Anfragen ohne 429: das Rate-Limit greift nicht")
+	}
+}
+
+// Gegenprobe zu TestMCPRateLimitTriggersAfter20RequestsPerSecond: 40 Anfragen GLEICHZEITIG
+// (wie ein Tester, der sie per Skript ohne Wartezeit abschickt) müssen ebenfalls mindestens eine
+// 429 auslösen — der Token-Bucket ist durch ein mu geschützt (ratelimit.go), aber das prüft, dass
+// keine Race-Bedingung ihn umgeht.
+func TestMCPRateLimitTriggersUnderConcurrentRequests(t *testing.T) {
+	e := newEnv(t)
+	e.account(accounts.RoleOwner, "chef")
+	_, secret, _ := e.agent("chef", "bot")
+	body := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": metaParams(nil)}
+
+	var wg sync.WaitGroup
+	codes := make([]int, 40)
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			r := e.do("POST", "/mcp", body, nil, bearer(secret), mcpHeaders("server/discover", ""))
+			codes[i] = r.Code
+		}(i)
+	}
+	wg.Wait()
+	got429 := false
+	for _, c := range codes {
+		if c == 429 {
+			got429 = true
+		} else if c != 200 {
+			t.Fatalf("unerwarteter Status: %d", c)
+		}
+	}
+	if !got429 {
+		t.Fatal("40 gleichzeitige Anfragen ohne 429: das Rate-Limit greift nicht")
 	}
 }

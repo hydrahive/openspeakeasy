@@ -17,8 +17,9 @@ type toolDef struct {
 	InputSchema map[string]any
 }
 
-// toolOrder ist die feste Reihenfolge aus Vertrag Abschnitt 3.
-var toolOrder = []string{"list_rooms", "read_messages", "send_message", "search_users", "whoami"}
+// toolOrder ist die feste Reihenfolge aus Vertrag Abschnitt 3. delete_message (Nachtrag
+// „agent-loeschen“) steht nach send_message: thematisch die Gegenaktion zum Senden.
+var toolOrder = []string{"list_rooms", "read_messages", "send_message", "delete_message", "search_users", "whoami"}
 
 func schemaObject(props map[string]any, required ...string) map[string]any {
 	s := map[string]any{"type": "object", "properties": props}
@@ -55,11 +56,19 @@ var toolDefs = map[string]toolDef{
 			"mentions":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Benutzernamen der Erwähnten."},
 		}, "room_id", "body"),
 	},
+	"delete_message": {
+		Name: "delete_message", Title: "Nachricht löschen",
+		Description: "Löscht eine eigene Nachricht dieses Agenten (nicht fremde, auch nicht die seines Menschen).",
+		InputSchema: schemaObject(map[string]any{
+			"room_id":  map[string]any{"type": "string", "description": "Kennung des Raums."},
+			"event_id": map[string]any{"type": "string", "description": "Kennung der zu löschenden Nachricht."},
+		}, "room_id", "event_id"),
+	},
 	"search_users": {
 		Name: "search_users", Title: "Konten suchen",
-		Description: "Sucht Konten dieses Servers nach Benutzer- oder Anzeigename.",
+		Description: "Sucht Konten dieses Servers nach Benutzer- oder Anzeigename (ohne Suchtext: alle Konten, wie bei einem Menschen — user.list ist jedem angemeldeten Konto erlaubt, ADR 0006).",
 		InputSchema: schemaObject(map[string]any{
-			"query":   map[string]any{"type": "string", "description": "Suchtext (leer: die ersten Treffer)."},
+			"query":   map[string]any{"type": "string", "description": "Suchtext (leer: die ersten Treffer, also alle bis zur Grenze)."},
 			"room_id": map[string]any{"type": "string", "description": "Nur Konten, die diesen Raum lesen dürfen."},
 		}),
 	},
@@ -121,6 +130,8 @@ func handleToolsCall(ctx context.Context, id json.RawMessage, params map[string]
 		res, err = callReadMessages(ctx, backend, args)
 	case "send_message":
 		res, err = callSendMessage(ctx, backend, args)
+	case "delete_message":
+		res, err = callDeleteMessage(ctx, backend, args)
 	case "search_users":
 		res, err = callSearchUsers(ctx, backend, args)
 	case "whoami":
@@ -204,6 +215,19 @@ func callSendMessage(ctx context.Context, backend Backend, args map[string]json.
 	}
 	structured := map[string]any{"event_id": eventID, "seq": seq}
 	return toolCallResult(fmt.Sprintf("Nachricht gesendet (seq %d).", seq), structured, false), nil
+}
+
+func callDeleteMessage(ctx context.Context, backend Backend, args map[string]json.RawMessage) (map[string]any, error) {
+	roomID := stringField(args, "room_id")
+	eventID := stringField(args, "event_id")
+	if roomID == "" || eventID == "" {
+		return nil, ToolError{"invalid_input", "room_id und event_id sind Pflicht."}
+	}
+	if err := backend.DeleteMessage(ctx, roomID, eventID); err != nil {
+		return nil, err
+	}
+	structured := map[string]any{"event_id": eventID}
+	return toolCallResult("Nachricht gelöscht.", structured, false), nil
 }
 
 func callSearchUsers(ctx context.Context, backend Backend, args map[string]json.RawMessage) (map[string]any, error) {
