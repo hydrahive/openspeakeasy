@@ -26,7 +26,7 @@ const mcpMaxBodyBytes = 256 * 1024
 func (s *Server) routesMCP() []Route {
 	return []Route{{
 		Method: "POST", Path: "/mcp", Auth: "Agenten-Schlüssel (Bearer); kein Cookie", Since: "M3",
-		Summary: "MCP-Server (Model Context Protocol, Revision 2026-07-28 plus Handshake-Pfad 2025-11-25/2025-06-18) für Agenten: Werkzeuge `list_rooms`, `read_messages`, `send_message`, `search_users`, `whoami` über dieselbe REST-Schnittstelle wie ein Mensch (Rechte über rights.Can, Agent als Actor). Ein Mensch per Cookie bekommt 401 (MCP ist für Programme). `GET`/`DELETE /mcp` liefern 405.",
+		Summary: "MCP-Server (Model Context Protocol, Revision 2026-07-28 plus Handshake-Pfad 2025-11-25/2025-06-18) für Agenten: Werkzeuge `list_rooms`, `read_messages`, `send_message`, `delete_message`, `search_users`, `whoami` über dieselbe REST-Schnittstelle wie ein Mensch (Rechte über rights.Can, Agent als Actor). Ein Mensch per Cookie bekommt 401 (MCP ist für Programme). `GET`/`DELETE /mcp` liefern 405.",
 		handler: s.handleMCP,
 	}}
 }
@@ -199,10 +199,35 @@ func (b *mcpBackend) SendMessage(ctx context.Context, roomID, body, threadRoot s
 }
 
 // rateLimitedForMCPSend prüft dieselbe Drosselung wie POST /rooms/{room}/events (Vertrag Abschnitt
-// 2: "derselbe Begrenzer wie Nachrichten je Konto für schreibende Werkzeuge").
+// 2: "derselbe Begrenzer wie Nachrichten je Konto für schreibende Werkzeuge"); gilt auch für
+// delete_message (Nachtrag „agent-loeschen“: "Es gilt der Begrenzer für schreibende Werkzeuge").
 func rateLimitedForMCPSend(rl *rateLimiter, userID int64) bool {
 	ok, _ := rl.Allow(userID)
 	return !ok
+}
+
+// DeleteMessage löscht eine eigene Nachricht des Agenten (chat.delete.v1, Nachtrag
+// „agent-loeschen“). rights.Can prüft IsAuthor über denselben Weg wie POST
+// /rooms/{room}/events — der Agent kann über dieses Werkzeug NUR seine eigenen Nachrichten
+// löschen, nicht die seines Menschen oder fremde (dafür bräuchte er AuthorIsOwnAgent, das nur ein
+// Mensch bekommt).
+func (b *mcpBackend) DeleteMessage(ctx context.Context, roomID, eventID string) error {
+	if rateLimitedForMCPSend(b.srv.rates.messages, b.agentID) {
+		return mcp.ToolError{Code: "rate_limited", Msg: "Zu viele Anfragen in kurzer Zeit. Bitte warte kurz."}
+	}
+	raw, err := json.Marshal(map[string]any{"target": eventID})
+	if err != nil {
+		return err
+	}
+	txn, _, err := accounts.NewToken()
+	if err != nil {
+		return err
+	}
+	_, err = b.srv.rooms.SendEnc(ctx, b.actor, roomID, rooms.TypeDelete, events.EncClear, raw, txn)
+	if err != nil {
+		return toolErrFromRoomErr(err)
+	}
+	return nil
 }
 
 func (b *mcpBackend) SearchUsers(ctx context.Context, query, roomID string) ([]mcp.UserInfo, error) {

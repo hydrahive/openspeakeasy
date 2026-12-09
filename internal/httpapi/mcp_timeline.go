@@ -2,12 +2,37 @@ package httpapi
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"openspeakeasy/internal/events"
 	"openspeakeasy/internal/mcp"
 	"openspeakeasy/internal/rooms"
 )
+
+// mentionRE wie internal/rooms/rooms.go mentionRE: eine Benutzerkennung @name:servername.
+var mcpMentionRE = regexp.MustCompile(`^@([a-z0-9][a-z0-9._-]{2,31}):(.+)$`)
+
+// mentionsOf liest content.mentions (Liste von Kennungen "@name:servername") und liefert die
+// Benutzernamen, wie clients/web/src/timeline.ts (mentionsOf) es für die Anzeige tut (Nachtrag
+// „agent-loeschen“, Vertrag Abschnitt 3: read_messages liefert zusätzlich mentions).
+func mentionsOf(content json.RawMessage) []string {
+	var c struct {
+		Mentions []string `json:"mentions"`
+	}
+	if json.Unmarshal(content, &c) != nil {
+		return nil
+	}
+	var out []string
+	for _, id := range c.Mentions {
+		m := mcpMentionRE.FindStringSubmatch(id)
+		if m == nil {
+			continue
+		}
+		out = append(out, m[1])
+	}
+	return out
+}
 
 // timelineMessages baut aus einem zusammenhängenden Ausschnitt der Ereigniskette (aufsteigend
 // sortiert) die Nachrichten für read_messages: nur chat.message.v1, Bearbeitungen (chat.edit.v1)
@@ -34,7 +59,7 @@ func timelineMessages(evs []events.Event, serverName string) ([]mcp.MessageInfo,
 		}
 		m := &mcp.MessageInfo{
 			Seq: e.Seq, EventID: e.EventID, Sender: e.Sender, SenderKind: senderKindOf(e.Sender, serverName),
-			Body: c.Body, ThreadRoot: e.ThreadRoot, TS: e.TS,
+			Body: c.Body, ThreadRoot: e.ThreadRoot, Mentions: mentionsOf(e.Content), TS: e.TS,
 		}
 		byID[e.EventID] = m
 		rootSeq[e.EventID] = e.Seq

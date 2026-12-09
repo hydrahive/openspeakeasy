@@ -73,9 +73,10 @@ MCP-Anfragen/s je Schlüssel (`429` mit `Retry-After`).
 | Name | Eingabe | Ergebnis (`structuredContent`) |
 |---|---|---|
 | `list_rooms` | – | `{rooms: [{room_id, name, kind, visibility, unread, mentions}]}` (nur lesbare, keine Sprachkanäle, keine MLS-Räume) |
-| `read_messages` | `room_id`, optional `limit` (1–100, Standard 30), `before_seq` | `{messages: [{seq, event_id, sender, sender_kind, body, thread_root, ts}], has_more}` (älteste zuerst; nur `chat.message.v1`, Bearbeitungen eingerechnet, gelöschte weggelassen) |
+| `read_messages` | `room_id`, optional `limit` (1–100, Standard 30), `before_seq` | `{messages: [{seq, event_id, sender, sender_kind, body, thread_root, mentions, ts}], has_more}` (älteste zuerst; nur `chat.message.v1`, Bearbeitungen eingerechnet, gelöschte weggelassen); `mentions` (Benutzernamen) nur, wenn die Nachricht welche hat |
 | `send_message` | `room_id`, `body` (1–16384 Bytes), optional `thread_root`, `mentions` (Benutzernamen) | `{event_id, seq}` |
-| `search_users` | optional `query`, `room_id` | `{users: [{username, display_name, kind}]}` |
+| `delete_message` | `room_id`, `event_id` | `{event_id}`; löscht nur **eigene** Nachrichten des Agenten (`chat.delete.v1`, sonst `forbidden`/`not_found`); Begrenzer wie `send_message` |
+| `search_users` | optional `query`, `room_id` | `{users: [{username, display_name, kind}]}` Ohne `query` liefert es alle Konten bis zur Grenze – gewollt, dasselbe Recht `user.list` wie bei jedem Menschen (ADR 0006). |
 | `whoami` | – | `{username, display_name, owner, server_name}` |
 
 Jedes Ergebnis hat zusätzlich einen `text`-Inhalt (kurze lesbare Zusammenfassung bzw. das JSON), wie die Spezifikation
