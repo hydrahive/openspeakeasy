@@ -83,6 +83,16 @@ describe("derive", () => {
     expect(v.byId.get(a.event_id)!.body).toBe("bleibt");
   });
 
+  it("der Mensch löscht die Nachricht seines Agenten; bearbeiten darf er sie nicht; ein Fremder löscht sie nicht", () => {
+    const BOT = "@bot_von_anna:a.example.org";
+    const a = msg(2, BOT, "Test vom Agenten");
+    const v1 = derive([a, edit(3, A, a.event_id, "umformuliert"), del(4, B, a.event_id)]);
+    expect(v1.byId.get(a.event_id)!.body).toBe("Test vom Agenten");
+    expect(v1.byId.get(a.event_id)!.deleted).toBe(false);
+    const v2 = derive([a, del(3, A, a.event_id)]);
+    expect(v2.byId.get(a.event_id)!.deleted).toBe(true);
+  });
+
   it("geschwärzte Ereignisse (vom Server nach dem Löschen) zeigen keinen Text und lassen sich nicht auflösen", () => {
     const a = redact(msg(2, A, "Geheimnis"));
     const e1 = redact(edit(3, A, id("e2"), "auch geheim"));

@@ -76,3 +76,18 @@ describe("MessageView: Abzeichen „Agent“ (Vertrag docs/entwicklung/agenten-s
     expect(screen.queryByText("Agent")).toBeNull();
   });
 });
+
+describe("MessageView: Nachrichten des eigenen Agenten löschen (Vertrag docs/entwicklung/agenten-s1-vertrag.md, Rechte)", () => {
+  it("der Mensch sieht bei seinem Agenten „Löschen“, aber nicht „Bearbeiten“", () => {
+    const msg = msgOf(ev({ seq: 1, sender: "@bot_von_till:srv", content: { body: "Test" } }));
+    render(<MessageView msg={msg} me="till" senderIsAgent={() => true} agentOwner={() => "till"} change={vi.fn()} onThread={undefined} />);
+    expect(screen.getByRole("button", { name: "Löschen" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Bearbeiten" })).toBeNull();
+  });
+
+  it("ein anderer Mensch sieht beim fremden Agenten keinen Löschknopf", () => {
+    const msg = msgOf(ev({ seq: 1, sender: "@bot_von_till:srv", content: { body: "Test" } }));
+    render(<MessageView msg={msg} me="anna" senderIsAgent={() => true} agentOwner={() => "till"} change={vi.fn()} onThread={undefined} />);
+    expect(screen.queryByRole("button", { name: "Löschen" })).toBeNull();
+  });
+});

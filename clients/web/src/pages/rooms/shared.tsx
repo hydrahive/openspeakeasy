@@ -6,7 +6,7 @@ import { presenceLabel } from "../../presence";
 import { IconDirectMessage, IconPhone, IconRoom, IconSend, type IconProps } from "../../icons/Icons";
 import type { Realtime } from "../../realtime";
 import { initialVoiceParticipantsByRoom, withUpdatedRoom, type VoiceParticipantsByRoom } from "../../voice/participants";
-import { isAgentUsername } from "../../agents";
+import { agentOwnerFromUsername, isAgentUsername } from "../../agents";
 
 /** Für eine Konto-Kennung: Anzeigename UND ob es ein Agent ist (Vertrag A5: Abzeichen in
  * Nachrichten). Rückfall `isAgentUsername` (Muster `_von_`), falls die Mitgliederliste (noch) kein
@@ -14,6 +14,8 @@ import { isAgentUsername } from "../../agents";
 export interface SenderInfo {
   name: (sender: string) => string;
   isAgent: (sender: string) => boolean;
+  /** Benutzername des Menschen, dem der Agent gehört, sonst null (Rückfall: Muster `_von_`). */
+  agentOwner: (sender: string) => string | null;
 }
 
 /** Lädt die Mitgliederliste eines Raums (dieselbe Schnittstelle wie die Mitgliederspalte), um aus einer
@@ -22,6 +24,7 @@ export interface SenderInfo {
 export function useSenderNames(roomId: string): SenderInfo {
   const [names, setNames] = useState<Map<string, string>>(new Map());
   const [agents, setAgents] = useState<Set<string>>(new Set());
+  const [owners, setOwners] = useState<Map<string, string>>(new Map());
   useEffect(() => {
     let alive = true;
     api
@@ -30,17 +33,21 @@ export function useSenderNames(roomId: string): SenderInfo {
         if (!alive) return;
         const m = new Map<string, string>();
         const a = new Set<string>();
+        const o = new Map<string, string>();
         for (const mem of r.members) {
           m.set(mem.id, mem.display_name || mem.username);
           if (mem.kind === "agent") a.add(mem.id);
+          if (mem.kind === "agent" && mem.agent_owner) o.set(mem.id, mem.agent_owner);
         }
         setNames(m);
         setAgents(a);
+        setOwners(o);
       })
       .catch(() => {
         if (!alive) return;
         setNames(new Map());
         setAgents(new Set());
+        setOwners(new Map());
       });
     return () => {
       alive = false;
@@ -48,7 +55,8 @@ export function useSenderNames(roomId: string): SenderInfo {
   }, [roomId]);
   const name = useCallback((sender: string) => names.get(sender) ?? shortName(sender), [names]);
   const isAgent = useCallback((sender: string) => agents.has(sender) || isAgentUsername(sender), [agents]);
-  return { name, isAgent };
+  const agentOwner = useCallback((sender: string) => owners.get(sender) ?? agentOwnerFromUsername(sender), [owners]);
+  return { name, isAgent, agentOwner };
 }
 
 /** Zustand der Raumliste (Scheibe 1): lädt einmal und holt sich neu, wenn ein neuer Raum über die

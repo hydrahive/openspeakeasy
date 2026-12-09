@@ -8,6 +8,7 @@
 
 import type { WireEvent } from "./api";
 import { attachmentsOf, type AttachmentRef } from "./attachments";
+import { agentOwnerFromUsername } from "./agents";
 
 export const TYPE_MESSAGE = "chat.message.v1";
 export const TYPE_EDIT = "chat.edit.v1";
@@ -70,6 +71,21 @@ export function mentionsOf(e: WireEvent): string[] {
   return out;
 }
 
+/** Löscht hier der Mensch die Nachricht SEINES Agenten? (Vertrag docs/entwicklung/agenten-s1-vertrag.md, Rechte:
+ * `message.delete` auch für den Menschen des Agenten.) Kennungen `@name:server`; Agentennamen haben die Form
+ * `<agent>_von_<mensch>` (der Server sperrt `_von_` für Menschen), Mensch und Agent auf demselben Server. */
+function deletesOwnAgent(deleter: string, author: string): boolean {
+  const split = (id: string): [string, string] => {
+    const s = id.replace(/^@/, "");
+    const i = s.indexOf(":");
+    return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)];
+  };
+  const [dLocal, dServer] = split(deleter);
+  const [aLocal, aServer] = split(author);
+  if (!dLocal || !aLocal || dServer !== aServer) return false;
+  return agentOwnerFromUsername(aLocal) === dLocal;
+}
+
 export function derive(events: readonly WireEvent[]): View {
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
   const byId = new Map<string, Message>();
@@ -99,12 +115,14 @@ export function derive(events: readonly WireEvent[]): View {
     order.push(m);
   }
   // Danach Bearbeitungen und Löschungen in Reihenfolge der Position: Die jüngste Bearbeitung gilt.
-  // Nur der Verfasser darf ändern; der Server erzwingt das, der Client prüft es zur Sicherheit erneut.
+  // Nur der Verfasser darf ändern (Ausnahme: der Mensch löscht die Nachricht seines Agenten); der Server
+  // erzwingt das, der Client prüft es zur Sicherheit erneut.
   for (const e of sorted) {
     if (e.type !== TYPE_EDIT && e.type !== TYPE_DELETE) continue;
     if (e.content_salt === "") continue; // eine geschwärzte Änderung gehört zu einer gelöschten Nachricht
     const target = byId.get(e.target);
-    if (!target || target.root.sender !== e.sender || e.seq <= target.root.seq) continue;
+    if (!target || e.seq <= target.root.seq) continue;
+    if (target.root.sender !== e.sender && !(e.type === TYPE_DELETE && deletesOwnAgent(e.sender, target.root.sender))) continue;
     if (e.content._e2e_failed === true) {
       // Die Bearbeitung/Löschung selbst konnte nicht entschlüsselt werden: nicht blind als Löschung
       // oder neuen Text übernehmen (Vertrag Abschnitt 5: Manipulation sichtbar machen, nicht verwerfen

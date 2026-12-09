@@ -59,6 +59,9 @@ export function MessageView(props: {
   /** Agenten S1 (Vertrag A5): Abzeichen „Agent“ am Absender. Ohne diese Prop (z. B. ältere
    * Aufrufer/Tests) erscheint einfach kein Abzeichen. */
   senderIsAgent?: (sender: string) => boolean;
+  /** Mensch, dem der Agent gehört (null bei Menschen). Damit darf der Mensch die Nachrichten SEINER Agenten
+   * löschen (nicht bearbeiten); der Server prüft dasselbe (Vertrag docs/entwicklung/agenten-s1-vertrag.md). */
+  agentOwner?: (sender: string) => string | null;
   change: (type: "chat.edit.v1" | "chat.delete.v1", target: string, body?: string) => Promise<string | null>;
   onThread: (() => void) | undefined;
   inThread?: boolean;
@@ -86,7 +89,10 @@ export function MessageView(props: {
   // Antworten selbst gibt es den Knopf in der Hover-Leiste (showReplyAction), auch bei noch 0 Antworten.
   const showThreadLink = props.onThread && !props.inThread && msg.replyCount > 0;
   const showReplyAction = props.onThread && !props.inThread && !msg.deleted;
-  const showEditDelete = mine && !msg.deleted && mode === "view";
+  const ownAgent = senderIsAgent && props.agentOwner?.(root.sender) === me;
+  const showEdit = mine && !msg.deleted && mode === "view";
+  const showDelete = (mine || ownAgent) && !msg.deleted && mode === "view";
+  const showEditDelete = showEdit || showDelete;
 
   return (
     <article className={"msg" + (mine ? " mine" : "") + (msg.deleted ? " deleted" : "")} data-seq={root.seq} data-event={root.event_id}>
@@ -102,24 +108,24 @@ export function MessageView(props: {
                   <IconReply aria-hidden="true" size={15} />
                 </button>
               )}
-              {showEditDelete && (
-                <>
-                  <button
-                    type="button"
-                    className="icon-action"
-                    title="Bearbeiten"
-                    aria-label="Bearbeiten"
-                    onClick={() => {
-                      setDraft(msg.body);
-                      setMode("edit");
-                    }}
-                  >
-                    <IconEdit aria-hidden="true" size={15} />
-                  </button>
-                  <button type="button" className="icon-action" title="Löschen" aria-label="Löschen" onClick={() => setMode("confirm")}>
-                    <IconTrash aria-hidden="true" size={15} />
-                  </button>
-                </>
+              {showEdit && (
+                <button
+                  type="button"
+                  className="icon-action"
+                  title="Bearbeiten"
+                  aria-label="Bearbeiten"
+                  onClick={() => {
+                    setDraft(msg.body);
+                    setMode("edit");
+                  }}
+                >
+                  <IconEdit aria-hidden="true" size={15} />
+                </button>
+              )}
+              {showDelete && (
+                <button type="button" className="icon-action" title="Löschen" aria-label="Löschen" onClick={() => setMode("confirm")}>
+                  <IconTrash aria-hidden="true" size={15} />
+                </button>
               )}
             </span>
           )}

@@ -613,7 +613,7 @@ export function RoomView({
                   {it.text}
                 </p>
               ) : (
-                <MessageView key={it.msg.root.seq} msg={it.msg} me={user.username} nameFor={nameFor} senderIsAgent={senderInfo.isAgent} change={change} onThread={() => setOpenThread(it.msg.root.event_id)} />
+                <MessageView key={it.msg.root.seq} msg={it.msg} me={user.username} nameFor={nameFor} senderIsAgent={senderInfo.isAgent} agentOwner={senderInfo.agentOwner} change={change} onThread={() => setOpenThread(it.msg.root.event_id)} />
               ),
             )}
             {out
@@ -646,10 +646,10 @@ export function RoomView({
                 Faden schließen
               </button>
             </header>
-            <MessageView msg={threadRoot} me={user.username} nameFor={nameFor} senderIsAgent={senderInfo.isAgent} change={change} onThread={undefined} inThread />
+            <MessageView msg={threadRoot} me={user.username} nameFor={nameFor} senderIsAgent={senderInfo.isAgent} agentOwner={senderInfo.agentOwner} change={change} onThread={undefined} inThread />
             <div className="replies" role="log" aria-label="Antworten">
               {(view.threads.get(threadRoot.root.event_id) ?? []).map((m) => (
-                <MessageView key={m.root.seq} msg={m} me={user.username} nameFor={nameFor} senderIsAgent={senderInfo.isAgent} change={change} onThread={undefined} inThread />
+                <MessageView key={m.root.seq} msg={m} me={user.username} nameFor={nameFor} senderIsAgent={senderInfo.isAgent} agentOwner={senderInfo.agentOwner} change={change} onThread={undefined} inThread />
               ))}
               {out
                 .filter((o) => o.thread === threadRoot.root.event_id)
