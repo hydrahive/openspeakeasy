@@ -23,9 +23,12 @@ const DMName = "Direktnachricht"
 // MaxUserList ist die größte Zahl von Konten, die eine Suche liefert.
 const MaxUserList = 20
 
-// UserHit ist ein Konto in einer Suchantwort.
+// UserHit ist ein Konto in einer Suchantwort. Kind/Owner: Agenten S1, Vertrag A4 letzter Absatz
+// ("GET /api/v1/users ... liefern zusätzlich kind ... und bei Agenten owner").
 type UserHit struct {
 	ID, Username, DisplayName string
+	Kind                      string
+	Owner                     string
 }
 
 // likeEscape macht aus Nutzereingaben ein LIKE-Muster ohne Sonderzeichen.
@@ -54,7 +57,7 @@ func (s *Service) ListUsers(ctx context.Context, a Actor, q, roomID string) ([]U
 		room = r
 	}
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT u.username, u.display_name, u.role,
+		SELECT u.username, u.display_name, u.role, u.kind,
 		       EXISTS (SELECT 1 FROM room_members m WHERE m.user_id = u.id AND m.room_pk = $3)
 		FROM users u
 		WHERE u.disabled_at IS NULL AND u.id <> $1
@@ -66,9 +69,9 @@ func (s *Service) ListUsers(ctx context.Context, a Actor, q, roomID string) ([]U
 	defer rows.Close()
 	var out []UserHit
 	for rows.Next() {
-		var name, display, role string
+		var name, display, role, kind string
 		var member bool
-		if err := rows.Scan(&name, &display, &role, &member); err != nil {
+		if err := rows.Scan(&name, &display, &role, &kind, &member); err != nil {
 			return nil, err
 		}
 		if roomID != "" {
@@ -77,7 +80,15 @@ func (s *Service) ListUsers(ctx context.Context, a Actor, q, roomID string) ([]U
 				continue
 			}
 		}
-		out = append(out, UserHit{ID: "@" + name + ":" + s.server, Username: name, DisplayName: display})
+		hit := UserHit{ID: "@" + name + ":" + s.server, Username: name, DisplayName: display, Kind: kind}
+		// "agent" statt accounts.KindAgent: rooms importiert internal/accounts bewusst nicht (eigenes
+		// Paket, keine Abhängigkeit nötig außer dieser einen Zeichenkette aus Migration 0013).
+		if kind == "agent" {
+			if _, owner, found := strings.Cut(name, "_von_"); found {
+				hit.Owner = owner
+			}
+		}
+		out = append(out, hit)
 		if len(out) == MaxUserList {
 			break
 		}
@@ -284,10 +295,13 @@ func (s *Service) MarkRead(ctx context.Context, a Actor, roomID string, seq int6
 	return mark, nil
 }
 
-// Member ist ein Konto in der Mitgliederliste eines Raums.
+// Member ist ein Konto in der Mitgliederliste eines Raums. Kind/AgentOwner: Agenten S1, Vertrag A4
+// letzter Absatz.
 type Member struct {
 	ID, Username, DisplayName string
 	Owner                     bool
+	Kind                      string
+	AgentOwner                string
 }
 
 // MaxMembers ist die größte Zahl von Konten, die eine Mitgliederliste liefert.
@@ -303,7 +317,7 @@ func (s *Service) Members(ctx context.Context, a Actor, roomID string) ([]Member
 		return nil, err
 	}
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT u.username, u.display_name, u.role,
+		SELECT u.username, u.display_name, u.role, u.kind,
 		       EXISTS (SELECT 1 FROM room_members m WHERE m.user_id = u.id AND m.room_pk = $1)
 		FROM users u WHERE u.disabled_at IS NULL
 		ORDER BY (u.role = 'owner') DESC, lower(u.display_name), u.username`, room.pk)
@@ -313,15 +327,21 @@ func (s *Service) Members(ctx context.Context, a Actor, roomID string) ([]Member
 	defer rows.Close()
 	var out []Member
 	for rows.Next() {
-		var name, display, role string
+		var name, display, role, kind string
 		var member bool
-		if err := rows.Scan(&name, &display, &role, &member); err != nil {
+		if err := rows.Scan(&name, &display, &role, &kind, &member); err != nil {
 			return nil, err
 		}
 		if !rights.Can(rights.Subject{UserID: 1, Role: role}, rights.RoomRead, resource(room, member)).Allowed {
 			continue
 		}
-		out = append(out, Member{ID: "@" + name + ":" + s.server, Username: name, DisplayName: display, Owner: role == rights.RoleOwner})
+		mem := Member{ID: "@" + name + ":" + s.server, Username: name, DisplayName: display, Owner: role == rights.RoleOwner, Kind: kind}
+		if kind == "agent" {
+			if _, owner, found := strings.Cut(name, "_von_"); found {
+				mem.AgentOwner = owner
+			}
+		}
+		out = append(out, mem)
 		if len(out) == MaxMembers {
 			break
 		}

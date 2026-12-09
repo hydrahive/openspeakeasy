@@ -14,7 +14,7 @@ func (s *Server) routesPairing() []Route {
 		{
 			Method: "POST", Path: "/api/v1/e2e/pairing", Auth: "Sitzung mit Gerät der Sitzung", Since: "M2",
 			Summary: "Stellt eine Kopplungsanfrage (auf N, Vertrag Abschnitt 2b): `pairing_key` ist Ns X25519-Schlüssel für die Versiegelung (Abschnitt 3). Das Gerät der Sitzung darf noch in KEINER Geräteliste stehen. Antwort: `pairing_id` (für das Abholen nach 2e) und ein 6-stelliger Kopplungscode, 10 Minuten gültig, höchstens 3 offene Anfragen je Konto (ältere verfallen).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -51,7 +51,7 @@ func (s *Server) routesPairing() []Route {
 		{
 			Method: "POST", Path: "/api/v1/e2e/pairing/lookup", Auth: "Sitzung mit Gerät der Sitzung", Since: "M2",
 			Summary: "Schlägt einen Kopplungscode nach (auf A, Vertrag Abschnitt 2c): nur innerhalb des EIGENEN Kontos. Fremdes Konto oder falscher Code: `404 pairing_not_found`. Rateschutz: höchstens 5 Fehlversuche je Konto in 10 Minuten, danach `429 rate_limited`.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -83,7 +83,7 @@ func (s *Server) routesPairing() []Route {
 		{
 			Method: "POST", Path: "/api/v1/e2e/pairing/{pairing_id}/complete", Auth: "Sitzung mit registriertem Gerät", Since: "M2",
 			Summary: "Schließt eine Kopplung ab (auf A, Vertrag Abschnitt 2d): In EINER Transaktion die neue Geräteliste schreiben (muss N, das koppelnde Gerät, enthalten) und `sealed_account_key` an der Anfrage ablegen. Danach `e2e.device_list_changed` an alle Sitzungen und `e2e.pairing_completed {pairing_id}` an Ns Sitzung. Abgelaufen/schon erledigt: `409 pairing_closed`.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -140,7 +140,7 @@ func (s *Server) routesPairing() []Route {
 		{
 			Method: "GET", Path: "/api/v1/e2e/pairing/{pairing_id}", Auth: "Sitzung, Gerät der Anfrage", Since: "M2",
 			Summary: "Holt den Kontoschlüssel ab (auf N, Vertrag Abschnitt 2e): `status` ist `pending`, `completed` oder `expired`; `sealed_account_key` nur bei `completed`, danach beim ERSTEN Abruf gelöscht (einmalige Zustellung). Nur durch Ns eigene Sitzung (Gerät der Sitzung muss das Gerät der Anfrage sein).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -169,7 +169,7 @@ func (s *Server) routesPairing() []Route {
 		{
 			Method: "DELETE", Path: "/api/v1/e2e/devices/{device_id}", Auth: "Sitzung mit registriertem Gerät (muss den Kontoschlüssel haben)", Since: "M2",
 			Summary: "Entfernt (widerruft) ein Gerät des eigenen Kontos, auch das eigene (Vertrag Abschnitt 2f: Abmelden mit „Gerät vergessen“). In EINER Transaktion: `revoked_at` setzen, Sitzungsbindung lösen, offene KeyPackages löschen, neue Geräteliste (ohne das Gerät) schreiben. Danach `e2e.device_list_changed` an alle Sitzungen.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -217,7 +217,7 @@ func (s *Server) routesPairing() []Route {
 		{
 			Method: "POST", Path: "/api/v1/e2e/account/reset", Auth: "Sitzung, Passwort-Bestätigung", Since: "M2",
 			Summary: "Setzt das Konto zurück, wenn kein gekoppeltes Gerät mehr erreichbar ist (Vertrag Abschnitt 7): widerruft ALLE Geräte, löscht Kontoschlüssel und Geräteliste. Das aktuelle Gerät startet danach wie ein erstes Gerät (neuer Kontoschlüssel). Verlangt `{\"password\":\"…\"}` zur Bestätigung.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}

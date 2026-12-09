@@ -226,9 +226,12 @@ type Actor struct {
 	Username  string
 	Role      string
 	SessionID int64
+	Agent     bool // true: ein Agenten-Konto handelt (Agenten S1, Vertrag A3), nicht ein Mensch
 }
 
-func (a Actor) subject() rights.Subject { return rights.Subject{UserID: a.UserID, Role: a.Role} }
+func (a Actor) subject() rights.Subject {
+	return rights.Subject{UserID: a.UserID, Role: a.Role, Agent: a.Agent}
+}
 
 func (s *Service) senderID(a Actor) string { return "@" + a.Username + ":" + s.server }
 
@@ -507,7 +510,7 @@ func (s *Service) Get(ctx context.Context, a Actor, roomID string) (Room, error)
 }
 
 func resource(r Room, member bool) rights.Resource {
-	return rights.Resource{Exists: true, Visibility: r.Visibility, IsMember: member, Kind: r.Kind}
+	return rights.Resource{Exists: true, Visibility: r.Visibility, IsMember: member, Kind: r.Kind, MLSEnabled: r.MLSEnabled}
 }
 
 // List liefert die Räume, die der Handelnde lesen darf. Die Entscheidung trifft allein rights.Can;

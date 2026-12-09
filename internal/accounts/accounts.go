@@ -51,6 +51,17 @@ var (
 	ErrNotFound           = errors.New("nicht gefunden")
 	ErrDisabled           = errors.New("Konto ist deaktiviert")
 	ErrLastOwner          = errors.New("der letzte aktive Besitzer kann nicht gesperrt werden")
+
+	// Agenten S1 (Vertrag Abschnitt A1/A2).
+	ErrNameTaken     = errors.New("dieser Agentenname ist schon vergeben")
+	ErrTooManyAgents = errors.New("zu viele Agenten für dieses Konto")
+	ErrTooManyKeys   = errors.New("zu viele aktive Schlüssel für diesen Agenten")
+)
+
+// Grenzen für Agenten (Vertrag Abschnitt A1).
+const (
+	MaxAgentsPerOwner     = 10
+	MaxActiveKeysPerAgent = 5
 )
 
 // ErrThrottled meldet eine Sperre und wie lange sie noch dauert.
@@ -72,7 +83,15 @@ type User struct {
 	DisplayName string
 	Role        string
 	CreatedAt   time.Time
+	Kind        string // KindHuman oder KindAgent (Agenten S1, Vertrag Abschnitt A1)
+	OwnerID     int64  // nur bei Kind == KindAgent: der Mensch, der den Agenten besitzt; sonst 0
 }
+
+// Kennarten eines Kontos (Agenten S1, Vertrag Abschnitt A1).
+const (
+	KindHuman = "human"
+	KindAgent = "agent"
+)
 
 // Session ist eine angemeldete Sitzung eines Geräts.
 type Session struct {
@@ -167,13 +186,21 @@ func HashToken(token string) []byte {
 
 var usernameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,31}$`)
 
+// agentNameRE prüft nur den Agenten-Teil eines Agentennamens <agent>_von_<mensch> (Vertrag A1):
+// 2-16 Zeichen a-z/0-9/-, am Anfang ein Buchstabe, kein _ und kein . (die trennen das Schema).
+var agentNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,15}$`)
+
 // NormalizeUsername macht aus Eingaben die gespeicherte Form (klein, ohne Leerraum an den Rändern).
 func NormalizeUsername(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
-// ValidateUsername prüft einen bereits normalisierten Benutzernamen.
+// ValidateUsername prüft einen bereits normalisierten Benutzernamen. Namen mit "_von_" sind
+// Menschen vorbehalten, weil sie Agenten vorgaukeln würden (Vertrag A1, "Vortäuschen verhindern").
 func ValidateUsername(u string) error {
 	if !usernameRE.MatchString(u) {
 		return ErrInput{"username", "Der Benutzername muss 3 bis 32 Zeichen lang sein und darf nur a–z, 0–9, Punkt, Unterstrich und Bindestrich enthalten (am Anfang ein Buchstabe oder eine Ziffer)."}
+	}
+	if strings.Contains(u, "_von_") {
+		return ErrInput{"username", "Der Benutzername darf \"_von_\" nicht enthalten (dieses Schema ist für Agenten reserviert)."}
 	}
 	return nil
 }
@@ -413,6 +440,7 @@ func (s *Service) Register(ctx context.Context, inviteToken, username, displayNa
 		INSERT INTO users (username, display_name, password_hash, role) VALUES ($1, $2, $3, $4)
 		RETURNING id, username, display_name, role, created_at`, username, displayName, hash, role).
 		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt)
+	u.Kind = KindHuman
 	if err != nil {
 		if db.IsUniqueViolation(err) {
 			return User{}, "", ErrUsernameTaken
@@ -490,22 +518,25 @@ func (s *Service) Login(ctx context.Context, username, pw, device, ua, ip string
 	var hash string
 	var disabled bool
 	err = s.db.Pool.QueryRow(ctx, `
-		SELECT id, username, display_name, role, created_at, password_hash, disabled_at IS NOT NULL
-		FROM users WHERE username = $1`, username).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &hash, &disabled)
+		SELECT id, username, display_name, role, created_at, password_hash, disabled_at IS NOT NULL, kind
+		FROM users WHERE username = $1`, username).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &hash, &disabled, &u.Kind)
 	known := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		s.throttleRelease(slot)
 		return User{}, "", err
 	}
-	if !known {
-		hash = s.dummyHash // gleiche Rechenzeit wie bei bekanntem Benutzer
+	if !known || u.Kind == KindAgent {
+		// Unbekannter Benutzer oder Agent (keine benutzbare Anmeldung, fester Platzhalter-Hash in der
+		// Datenbank): dieselbe Rechenzeit wie bei einem echten Passwort-Hash, ohne dass das Format des
+		// Platzhalters geprüft werden müsste (kein Zeitorakel über "ist das ein Agent?").
+		hash = s.dummyHash
 	}
 	ok, verr := s.verify(ctx, pw, hash)
 	if verr != nil && known {
 		s.throttleRelease(slot) // Rechenfehler, kein Rateversuch
 		return User{}, "", verr
 	}
-	if !known || !ok {
+	if !known || !ok || u.Kind == KindAgent {
 		return User{}, "", ErrInvalidCredentials // der vorgemerkte Platz bleibt als Fehlversuch stehen
 	}
 	s.throttleRelease(slot)
@@ -532,13 +563,17 @@ func (s *Service) Authenticate(ctx context.Context, token string) (User, Session
 	}
 	var u User
 	var se Session
+	var ownerID *int64
 	err := s.db.Pool.QueryRow(ctx, `
-		SELECT u.id, u.username, u.display_name, u.role, u.created_at,
+		SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.kind, u.owner_id,
 		       s.id, s.user_id, s.device_name, s.user_agent, s.created_at, s.last_seen_at, s.expires_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.disabled_at IS NULL`,
-		HashToken(token)).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt,
+		HashToken(token)).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.Kind, &ownerID,
 		&se.ID, &se.UserID, &se.DeviceName, &se.UserAgent, &se.CreatedAt, &se.LastSeenAt, &se.ExpiresAt)
+	if ownerID != nil {
+		u.OwnerID = *ownerID
+	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return User{}, Session{}, ErrNotFound
@@ -762,13 +797,17 @@ type AdminUser struct {
 func (s *Service) UserByUsername(ctx context.Context, username string) (User, error) {
 	username = NormalizeUsername(username)
 	var u User
-	err := s.db.Pool.QueryRow(ctx, "SELECT id, username, display_name, role, created_at FROM users WHERE username = $1", username).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt)
+	var ownerID *int64
+	err := s.db.Pool.QueryRow(ctx, "SELECT id, username, display_name, role, created_at, kind, owner_id FROM users WHERE username = $1", username).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.Kind, &ownerID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return User{}, ErrNotFound
 		}
 		return User{}, err
+	}
+	if ownerID != nil {
+		u.OwnerID = *ownerID
 	}
 	return u, nil
 }
@@ -844,6 +883,242 @@ func (s *Service) VerifyPassword(ctx context.Context, userID int64, pw string) e
 	}
 	s.throttleRelease(slot)
 	return nil
+}
+
+// ---- Agenten (Vertrag docs/entwicklung/agenten-s1-vertrag.md, Abschnitt A1/A2) ----
+
+// Key ist ein Schlüssel eines Agenten (ohne Klartext — der steht nur in der Rückgabe von
+// CreateAgentKey, einmal, direkt nach dem Anlegen).
+type Key struct {
+	ID         int64
+	AgentID    int64
+	Label      string
+	CreatedAt  time.Time
+	LastUsedAt *time.Time
+	ExpiresAt  *time.Time
+	RevokedAt  *time.Time
+}
+
+// CreateAgent legt einen neuen Agenten für ownerID an. name ist nur der Agent-Teil des
+// Benutzernamens (2-16 Zeichen a-z/0-9/-, am Anfang ein Buchstabe, kein _ und kein .); der
+// gespeicherte, vollständige Benutzername ist "<name>_von_<besitzer>". Der Agent bekommt role =
+// 'member' und einen festen, nie passenden Passwort-Hash (leere Zeichenkette) — Login lehnt
+// kind = 'agent' ohnehin ausdrücklich ab.
+func (s *Service) CreateAgent(ctx context.Context, ownerID int64, name, displayName string) (User, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if !agentNameRE.MatchString(name) {
+		return User{}, ErrInput{"name", "Der Agentenname muss 2 bis 16 Zeichen lang sein und darf nur a–z, 0–9 und Bindestrich enthalten (am Anfang ein Buchstabe)."}
+	}
+	displayName, err := ValidateDisplayName(displayName)
+	if err != nil {
+		return User{}, err
+	}
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var ownerUsername string
+	if err := tx.QueryRow(ctx, "SELECT username FROM users WHERE id = $1 AND kind = 'human' FOR UPDATE", ownerID).Scan(&ownerUsername); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return User{}, ErrNotFound
+		}
+		return User{}, err
+	}
+	full := name + "_von_" + ownerUsername
+	if len(full) > 32 {
+		return User{}, ErrInput{"name", "Der Agentenname ist mit dem Kontonamen zusammen zu lang (höchstens 32 Zeichen insgesamt)."}
+	}
+	var count int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM users WHERE kind = 'agent' AND owner_id = $1", ownerID).Scan(&count); err != nil {
+		return User{}, err
+	}
+	if count >= MaxAgentsPerOwner {
+		return User{}, ErrTooManyAgents
+	}
+	var u User
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users (username, display_name, password_hash, role, kind, owner_id)
+		VALUES ($1, $2, '', 'member', 'agent', $3)
+		RETURNING id, username, display_name, role, created_at, kind, owner_id`,
+		full, displayName, ownerID).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.Kind, &u.OwnerID)
+	if err != nil {
+		if db.IsUniqueViolation(err) {
+			return User{}, ErrNameTaken
+		}
+		return User{}, err
+	}
+	return u, tx.Commit(ctx)
+}
+
+// ListAgents liefert die eigenen Agenten eines Menschen (kind = 'agent', owner_id = ownerID).
+func (s *Service) ListAgents(ctx context.Context, ownerID int64) ([]User, error) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT id, username, display_name, role, created_at, kind, owner_id
+		FROM users WHERE kind = 'agent' AND owner_id = $1 ORDER BY id`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []User
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.Kind, &u.OwnerID); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// DeleteAgent löscht einen Agenten (Konto und, per ON DELETE CASCADE, seine Schlüssel). Ein
+// fremder oder unbekannter Agent liefert ErrNotFound (nicht verraten, dass es ihn gibt).
+func (s *Service) DeleteAgent(ctx context.Context, ownerID, agentID int64) error {
+	tag, err := s.db.Pool.Exec(ctx, "DELETE FROM users WHERE id = $1 AND owner_id = $2 AND kind = 'agent'", agentID, ownerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// CreateAgentKey legt einen neuen Schlüssel für einen eigenen Agenten an. expiresInDays <= 0
+// bedeutet: läuft nicht ab. Der Klartext (secret) steht nur in dieser Rückgabe, gespeichert wird
+// ausschließlich sein Hash (HashToken).
+func (s *Service) CreateAgentKey(ctx context.Context, ownerID, agentID int64, label string, expiresInDays int) (Key, string, error) {
+	label = strings.TrimSpace(label)
+	n := utf8.RuneCountInString(label)
+	if n < 1 || n > 64 {
+		return Key{}, "", ErrInput{"label", "Die Bezeichnung muss 1 bis 64 Zeichen lang sein."}
+	}
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return Key{}, "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var agentID2 int64
+	err = tx.QueryRow(ctx, "SELECT id FROM users WHERE id = $1 AND owner_id = $2 AND kind = 'agent' FOR UPDATE", agentID, ownerID).Scan(&agentID2)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Key{}, "", ErrNotFound
+		}
+		return Key{}, "", err
+	}
+	var count int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM agent_keys
+		WHERE agent_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`, agentID).Scan(&count); err != nil {
+		return Key{}, "", err
+	}
+	if count >= MaxActiveKeysPerAgent {
+		return Key{}, "", ErrTooManyKeys
+	}
+	token, _, err := NewToken()
+	if err != nil {
+		return Key{}, "", err
+	}
+	secret := "ose_" + token
+	hash := HashToken(secret)
+	var days *int
+	if expiresInDays > 0 {
+		days = &expiresInDays
+	}
+	var k Key
+	err = tx.QueryRow(ctx, `
+		INSERT INTO agent_keys (agent_id, label, key_hash, expires_at)
+		VALUES ($1, $2, $3, CASE WHEN $4::int IS NOT NULL THEN now() + make_interval(days => $4) ELSE NULL END)
+		RETURNING id, agent_id, label, created_at, last_used_at, expires_at, revoked_at`,
+		agentID, label, hash, days).Scan(&k.ID, &k.AgentID, &k.Label, &k.CreatedAt, &k.LastUsedAt, &k.ExpiresAt, &k.RevokedAt)
+	if err != nil {
+		return Key{}, "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Key{}, "", err
+	}
+	return k, secret, nil
+}
+
+// RevokeAgentKey widerruft einen Schlüssel eines eigenen Agenten sofort (offene Verbindungen prüfen
+// den Schlüssel bei der nächsten Gelegenheit neu, wie eine abgemeldete Sitzung). Fremd/unbekannt/
+// schon widerrufen → ErrNotFound.
+func (s *Service) RevokeAgentKey(ctx context.Context, ownerID, agentID, keyID int64) error {
+	tag, err := s.db.Pool.Exec(ctx, `
+		UPDATE agent_keys SET revoked_at = now()
+		WHERE id = $1 AND revoked_at IS NULL
+		  AND agent_id IN (SELECT id FROM users WHERE id = $2 AND owner_id = $3 AND kind = 'agent')`,
+		keyID, agentID, ownerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// AuthenticateKey findet zu einem Agenten-Schlüssel (Klartext mit Vorsilbe "ose_") den Agenten und
+// den Schlüssel. Lehnt ab (ErrNotFound, wie ein unbekanntes Sitzungstoken): unbekannter/falscher
+// Schlüssel, widerrufen, abgelaufen, Agent gesperrt, oder sein Mensch gesperrt — all das ist
+// absichtlich nicht unterschieden (Vertrag A2: "401 unauthenticated ... nicht unterscheiden").
+// "Zuletzt benutzt" wird höchstens alle fünf Minuten aktualisiert, wie bei Sitzungen.
+func (s *Service) AuthenticateKey(ctx context.Context, secret string) (User, Key, error) {
+	if !strings.HasPrefix(secret, "ose_") || len(secret) > 128 {
+		return User{}, Key{}, ErrNotFound
+	}
+	var u User
+	var k Key
+	var ownerDisabled bool
+	err := s.db.Pool.QueryRow(ctx, `
+		SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.kind, u.owner_id,
+		       k.id, k.agent_id, k.label, k.created_at, k.last_used_at, k.expires_at, k.revoked_at,
+		       o.disabled_at IS NOT NULL
+		FROM agent_keys k
+		JOIN users u ON u.id = k.agent_id
+		JOIN users o ON o.id = u.owner_id
+		WHERE k.key_hash = $1
+		  AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
+		  AND u.disabled_at IS NULL`,
+		HashToken(secret)).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.Kind, &u.OwnerID,
+		&k.ID, &k.AgentID, &k.Label, &k.CreatedAt, &k.LastUsedAt, &k.ExpiresAt, &k.RevokedAt, &ownerDisabled)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return User{}, Key{}, ErrNotFound
+		}
+		return User{}, Key{}, err
+	}
+	if ownerDisabled {
+		return User{}, Key{}, ErrNotFound
+	}
+	_, _ = s.db.Pool.Exec(ctx, "UPDATE agent_keys SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '5 minutes')", k.ID)
+	return u, k, nil
+}
+
+// KeyAliveByID prüft erneut, ob ein Agenten-Schlüssel noch gilt — wie AuthenticateKey, aber über
+// die ID statt den Klartext (für offene WebSocket-Verbindungen, die den Klartext nicht dauerhaft im
+// Speicher halten sollen, Vertrag A2: "requireSessionAlive/sessionAlive prüfen bei Bearer den
+// Schlüssel neu statt der Sitzung"). Aktualisiert last_used_at NICHT noch einmal (das geschieht nur
+// bei der eigentlichen Anmeldung). Ein Datenbankfehler gilt als "noch gültig" (wie sessionAlive):
+// eine offene Verbindung soll nicht ohne Grund gekappt werden, nur weil ein Weckruf die Datenbank
+// gerade nicht erreicht.
+func (s *Service) KeyAliveByID(ctx context.Context, agentID, keyID int64) bool {
+	var ok bool
+	err := s.db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM agent_keys k
+			JOIN users u ON u.id = k.agent_id
+			JOIN users o ON o.id = u.owner_id
+			WHERE k.id = $1 AND k.agent_id = $2
+			  AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
+			  AND u.disabled_at IS NULL AND o.disabled_at IS NULL
+		)`, keyID, agentID).Scan(&ok)
+	if err != nil {
+		return ctx.Err() == nil
+	}
+	return ok
 }
 
 // CountUsers liefert die Zahl der Konten (für GET /api/v1/admin/status).

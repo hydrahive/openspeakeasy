@@ -251,6 +251,28 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 			t.Errorf("Route %s ist weder als geschützt noch als öffentlich eingeordnet: Test T3 muss sie kennen", k)
 		}
 	}
+	// Agenten S1 (Vertrag A3): JEDE geschützte Route ist für Agenten eingeordnet. agentGesperrt = Route lehnt
+	// einen Agenten immer mit 403 agent_not_allowed ab (unabhängig vom Raum); alle anderen geschützten Routen
+	// lassen einen Agenten bis zur normalen Rechteprüfung durch (Raum-, Rollen- und Mitgliedsrechte wie bei
+	// einem Mitglied, siehe agents_test.go). Neue Routen ohne Einordnung lassen den Test scheitern.
+	agentGesperrt := map[string]bool{
+		"POST /api/v1/logout": true, "GET /api/v1/sessions": true, "DELETE /api/v1/sessions/{id}": true,
+		"POST /api/v1/password":    true,
+		"POST /api/v1/e2e/devices": true, "GET /api/v1/e2e/users/{user_id}/devices": true, "PUT /api/v1/e2e/users/me/devices": true,
+		"POST /api/v1/e2e/devices/{device_id}/key-packages": true, "POST /api/v1/e2e/users/{user_id}/key-packages/claim": true,
+		"GET /api/v1/e2e/devices/{device_id}/session": true, "POST /api/v1/e2e/devices/{device_id}/session": true,
+		"POST /api/v1/e2e/pairing": true, "POST /api/v1/e2e/pairing/lookup": true, "POST /api/v1/e2e/pairing/{pairing_id}/complete": true,
+		"GET /api/v1/e2e/pairing/{pairing_id}": true, "DELETE /api/v1/e2e/devices/{device_id}": true, "POST /api/v1/e2e/account/reset": true,
+		"POST /api/v1/rooms/{room}/mls/commits": true, "GET /api/v1/rooms/{room}/mls/welcomes": true, "GET /api/v1/e2e/welcomes": true,
+		"PUT /api/v1/dm/{username}": true, // rights.DMCreate lehnt Agenten ab (vor jeder Raumprüfung)
+	}
+	agentDurch := map[string]bool{
+		"GET /api/v1/me": true, "GET /api/v1/rooms": true, "GET /api/v1/rooms/{room}/events": true, "POST /api/v1/rooms/{room}/events": true,
+		"GET /api/v1/ws": true, "GET /api/v1/users": true, "PUT /api/v1/rooms/{room}/read": true,
+		"GET /api/v1/rooms/{room}/members": true, "POST /api/v1/rooms/{room}/attachments": true, "GET /api/v1/attachments/{id}/link": true,
+		"DELETE /api/v1/attachments/{id}": true, "POST /api/v1/rooms/{room}/leave": true,
+	}
+	_, agentSecret, _ := e.agent("chef", "t3bot")
 	for k, nurOwner := range geschuetzt {
 		method, path, _ := strings.Cut(k, " ")
 		path = strings.ReplaceAll(path, "{id}", "1")
@@ -261,6 +283,19 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		path = strings.ReplaceAll(path, "{pairing_id}", "AAAAAAAAAAAAAAAA")
 		if r := e.do(method, path, map[string]any{}, nil); r.Code != 401 {
 			t.Errorf("%s ohne Anmeldung: %d statt 401", k, r.Code)
+		}
+		ra := e.asAgent(method, path, map[string]any{}, agentSecret)
+		switch {
+		case nurOwner || agentGesperrt[k]:
+			if ra.Code != 403 || ra.errCode() != "agent_not_allowed" {
+				t.Errorf("%s als Agent: %d %s statt 403 agent_not_allowed", k, ra.Code, ra.errCode())
+			}
+		case agentDurch[k]:
+			if ra.Code == 401 || ra.errCode() == "agent_not_allowed" {
+				t.Errorf("%s als Agent: %d %s — Route muss Agenten bis zur Rechteprüfung durchlassen", k, ra.Code, ra.errCode())
+			}
+		default:
+			t.Errorf("Route %s ist für Agenten nicht eingeordnet (agentGesperrt oder agentDurch, Vertrag A3)", k)
 		}
 		if nurOwner {
 			if r := e.do(method, path, map[string]any{}, member); r.Code != 403 {

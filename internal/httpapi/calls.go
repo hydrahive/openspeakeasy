@@ -260,5 +260,5 @@ func (e *callsEnv) Allowed(username string, action string) bool {
 	if !ok {
 		return false
 	}
-	return rights.Can(rights.Subject{UserID: a.UserID, Role: a.Role}, action, rights.Resource{}).Allowed
+	return rights.Can(rights.Subject{UserID: a.UserID, Role: a.Role, Agent: a.Agent}, action, rights.Resource{}).Allowed
 }

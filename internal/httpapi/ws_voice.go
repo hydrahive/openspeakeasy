@@ -129,7 +129,7 @@ func (w *wsConn) voiceJoin(in wsIn) {
 		w.fail(in.ID, "invalid_input", "voice_join braucht room_id.")
 		return
 	}
-	a := rooms.Actor{UserID: w.actor.UserID, Username: w.actor.Username, Role: w.actor.Role, SessionID: w.actor.SessionID}
+	a := rooms.Actor{UserID: w.actor.UserID, Username: w.actor.Username, Role: w.actor.Role, SessionID: w.actor.SessionID, Agent: w.actor.Agent}
 	room, err := w.s.rooms.Get(w.ctx, a, in.RoomID)
 	if err != nil {
 		var fb rooms.ErrForbidden
@@ -148,8 +148,12 @@ func (w *wsConn) voiceJoin(in wsIn) {
 		w.fail(in.ID, "not_a_voice_room", "Dieser Raum ist kein Sprachkanal.")
 		return
 	}
-	subj := rights.Subject{UserID: a.UserID, Role: a.Role}
+	subj := rights.Subject{UserID: a.UserID, Role: a.Role, Agent: a.Agent}
 	if d := rights.Can(subj, rights.VoiceConnect, rights.Resource{Exists: true, Visibility: room.Visibility, IsMember: room.Member, Kind: room.Kind}); !d.Allowed {
+		if d.Reason == rights.ReasonAgentNotAllowed {
+			w.fail(in.ID, rights.ReasonAgentNotAllowed, "Das darf nur ein Mensch, nicht ein Agent.")
+			return
+		}
 		w.fail(in.ID, "forbidden", "Dafür fehlt dir die Berechtigung.")
 		return
 	}

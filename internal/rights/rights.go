@@ -39,6 +39,10 @@ const (
 	VoiceSpeak = "voice.speak"
 )
 
+// Agenten S1 (Vertrag docs/entwicklung/agenten-s1-vertrag.md, Abschnitt A3): Grund, warum eine
+// Aktion für ein Agenten-Konto abgelehnt wird, unabhängig davon, ob ein Mensch sie dürfte.
+const ReasonAgentNotAllowed = "agent_not_allowed"
+
 // Rollen und Sichtbarkeit (entsprechen den Werten in der Datenbank).
 const (
 	RoleOwner  = "owner"
@@ -57,6 +61,7 @@ type Subject struct {
 	UserID   int64
 	Role     string
 	Disabled bool
+	Agent    bool // true: ein Agenten-Konto handelt (Vertrag A3), nicht ein Mensch
 }
 
 // Resource ist, worauf gehandelt wird. Für room.create bleibt sie leer.
@@ -66,6 +71,7 @@ type Resource struct {
 	IsMember   bool   // der Handelnde steht in der Mitgliederliste des Raums
 	IsAuthor   bool   // der Handelnde ist Verfasser der Nachricht (nur für message.*)
 	Kind       string // KindRoom (auch leer) oder KindDM
+	MLSEnabled bool   // der Raum ist für MLS eingerichtet (Agenten S1, Vertrag A3: Agenten senden dort nicht)
 }
 
 // Decision ist die Antwort. Der Client bekommt sie fertig geliefert und rechnet nicht selbst.
@@ -87,6 +93,17 @@ func Can(s Subject, a string, r Resource) Decision {
 	}
 	if s.Role != RoleOwner && s.Role != RoleMember {
 		return deny("unknown_role")
+	}
+	// Agenten S1 (Vertrag A3): einige Aktionen sind Agenten grundsätzlich verwehrt, auch wenn ihr
+	// Mensch Besitzer ist (ein Agent hat selbst immer role=member — RoomCreate/RoomManage würden
+	// unten ohnehin mit "owner_only" scheitern, aber der Vertrag verlangt den eigenen, stabilen
+	// Grund "agent_not_allowed" statt der Mensch-Begründung). Vor dem switch, weil er für mehrere,
+	// sonst unterschiedlich begründete Aktionen gilt.
+	if s.Agent {
+		switch a {
+		case DMCreate, CallStart, CallAnswer, VoiceConnect, VoiceSpeak, RoomCreate, RoomManage:
+			return deny(ReasonAgentNotAllowed)
+		}
 	}
 	switch a {
 	case RoomCreate:
@@ -135,6 +152,12 @@ func Can(s Subject, a string, r Resource) Decision {
 	case RoomRead, RoomSend:
 		if !r.Exists {
 			return deny("no_such_room")
+		}
+		// Ein Agent schreibt nie in einen MLS-Raum (Vertrag A3: "ein Agent sendet in einen
+		// mls_enabled-Raum → 403"); lesen ist ohnehin witzlos, weil er die Inhalte nicht entschlüsseln
+		// kann, aber nicht eigens verboten — der Vertrag nennt nur das Senden.
+		if s.Agent && a == RoomSend && r.MLSEnabled {
+			return deny(ReasonAgentNotAllowed)
 		}
 		switch r.Visibility {
 		case VisCommunity:

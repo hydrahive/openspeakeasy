@@ -119,7 +119,7 @@ func (s *Server) routesE2E() []Route {
 		{
 			Method: "POST", Path: "/api/v1/e2e/devices", Auth: "Sitzung", Since: "M2",
 			Summary: "Registriert ein Gerät (Ed25519-Signaturschlüssel) für das Konto der Sitzung und bindet die Sitzung an dieses Gerät. Beim allerersten Gerät eines Kontos kann `account_key` mitgegeben werden; ist schon einer gesetzt, muss er gleich sein (Wechsel geht in dieser Scheibe nicht). Höchstens 20 aktive Geräte je Konto (ADR 0016, Vertrag M2 S1).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -166,7 +166,7 @@ func (s *Server) routesE2E() []Route {
 		{
 			Method: "GET", Path: "/api/v1/e2e/devices/{device_id}/session", Auth: "Sitzung", Since: "M2",
 			Summary: "Liefert die aktuell gültige Challenge, um `device_id` per POST auf denselben Pfad an diese Sitzung zu binden (Nachtrag zu M2 S1: Geräte-Neu-Bindung nach erneutem Anmelden). Zustandslos (HMAC über ein Server-Geheimnis, Sitzung, Gerät und ein kurzes Zeitfenster) — nicht an ein bestimmtes Konto gebunden, verrät also für sich nichts über Eigentum.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -186,7 +186,7 @@ func (s *Server) routesE2E() []Route {
 		{
 			Method: "POST", Path: "/api/v1/e2e/devices/{device_id}/session", Auth: "Sitzung", Since: "M2",
 			Summary: "Bindet ein bestehendes, nicht widerrufenes Gerät des EIGENEN Kontos an die aktuelle Sitzung um (Nachtrag zu M2 S1: Geräte-Neu-Bindung nach erneutem Anmelden, ohne Websitedaten zu löschen). Pflicht ist ein Besitznachweis: `signature` ist Ed25519 mit dem Geräteschlüssel über `\"openspeakeasy-device-bind-v1\\x00\" ‖ device_id ‖ challenge`, wobei `challenge` von GET auf denselben Pfad stammt (aktuelles oder voriges Zeitfenster, Sitzung und Gerät müssen übereinstimmen). Ist das Gerät an eine andere Sitzung gebunden: Umhängen. Bindet die aktuelle Sitzung schon GENAU dieses Gerät: 200, nichts zu tun (idempotent). Fehler: Gerät fremd/nicht gefunden/widerrufen → 404 `device_not_found`; falsche oder zu alte Signatur/Challenge → 400 `bad_signature`; die Sitzung hat schon ein ANDERES Gerät → 409 `session_has_device`.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -223,7 +223,7 @@ func (s *Server) routesE2E() []Route {
 		{
 			Method: "GET", Path: "/api/v1/e2e/users/{user_id}/devices", Auth: "Sitzung", Since: "M2",
 			Summary: "Liest die signierte Geräteliste eines Kontos (öffentlich für jede Sitzung dieses Servers, Plan 6.2). Die Bytes (`list`) kommen wörtlich wie geschrieben zurück; der Client prüft die Signatur über genau diese Bytes (ADR 0016, Vertrag M2 S1).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -251,7 +251,7 @@ func (s *Server) routesE2E() []Route {
 		{
 			Method: "PUT", Path: "/api/v1/e2e/users/me/devices", Auth: "Sitzung mit registriertem Gerät", Since: "M2",
 			Summary: "Schreibt eine neue, vom Kontoschlüssel signierte Geräteliste (version muss genau gespeicherte + 1 sein, erste Liste: 1). Jedes Gerät in der Liste muss für dieses Konto registriert und nicht widerrufen sein. Nach Erfolg: Ereignis `e2e.device_list_changed` an alle Sitzungen des Servers (ADR 0016, Vertrag M2 S1).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -299,7 +299,7 @@ func (s *Server) routesE2E() []Route {
 		{
 			Method: "POST", Path: "/api/v1/e2e/devices/{device_id}/key-packages", Auth: "Sitzung, eigenes Gerät und Gerät der Sitzung", Since: "M2",
 			Summary: "Lädt KeyPackages für ein Gerät hoch. Der Server prüft nur Form und Bindung (keine MLS-Logik): lesbar als `MLSMessage` mit `wire_format = mls_key_package`, `cipher_suite = 0x0001`, `signature_key` gleich `device_key`; berechnet `ref` (KeyPackageRef, RFC 9420 §5.2, SHA-256). Ein neues `last_resort` ersetzt das alte. Höchstens 100 nicht abgeholte Pakete je Gerät, je Paket höchstens 4 KiB (ADR 0016, Vertrag M2 S1).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -352,7 +352,7 @@ func (s *Server) routesE2E() []Route {
 		{
 			Method: "POST", Path: "/api/v1/e2e/users/{user_id}/key-packages/claim", Auth: "Sitzung mit registriertem Gerät", Since: "M2",
 			Summary: "Holt je Gerät eines anderen Kontos ein KeyPackage ab; optional `{\"device_ids\":[…]}`, dann nur diese Geräte (unbekannte/widerrufene in `missing`). Genau einmal (Transaktion je Gerät, `FOR UPDATE SKIP LOCKED`): das älteste nicht abgeholte normale Paket, bei leerem Vorrat das `last_resort`-Paket (bleibt liegen, RFC 9420 §16.8), fehlt auch das, steht das Gerät in `missing` (kein Fehler). Meldet `e2e.key_packages_low` an ein Gerät, sobald weniger als 10 normale Pakete übrig sind. Höchstens 30 Abrufe je Minute und Sitzung (ADR 0016, Vertrag M2 S1). Das EIGENE Konto ist nur MIT `device_ids` und ohne das Gerät der Sitzung erlaubt (M2 S6 Abschnitt 2g, für die anderen eigenen Geräte einer Gruppe); sonst weiterhin `400 self_claim`.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}

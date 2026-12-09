@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"openspeakeasy/internal/accounts"
 	"openspeakeasy/internal/events"
 	"openspeakeasy/internal/rights"
 	"openspeakeasy/internal/rooms"
@@ -13,7 +14,7 @@ import (
 
 func actorFrom(r *http.Request) rooms.Actor {
 	u, se := userFrom(r), sessionFrom(r)
-	return rooms.Actor{UserID: u.ID, Username: u.Username, Role: u.Role, SessionID: se.ID}
+	return rooms.Actor{UserID: u.ID, Username: u.Username, Role: u.Role, SessionID: se.ID, Agent: u.Kind == accounts.KindAgent}
 }
 
 type roomJSON struct {
@@ -42,13 +43,27 @@ type memberJSON struct {
 	ID          string `json:"id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
-	Owner       bool   `json:"owner"`
+	Owner       bool   `json:"owner"` // ist Besitzer der Rolle (schon vor Agenten S1 vergeben)
+	// Agenten S1 (Vertrag A4, letzter Absatz: "kind" und bei Agenten "owner" mit dem Menschen).
+	// "owner" ist hier schon als bool belegt (Besitzer-Rolle) — Abweichung vom Vertragswortlaut,
+	// genanntes Feld heißt bei Mitgliedern "agent_owner" statt "owner" (Namenskollision vermeiden).
+	Kind       string `json:"kind"`
+	AgentOwner string `json:"agent_owner,omitempty"`
 }
 
 type peerJSON struct {
 	ID          string `json:"id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
+}
+
+// userHitJSON ist GET /api/v1/users (Agenten S1, Vertrag A4: kind, bei Agenten owner).
+type userHitJSON struct {
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Kind        string `json:"kind"`
+	Owner       string `json:"owner,omitempty"`
 }
 
 // roomView baut die Außensicht eines Raums. Für kind=voice (M3 S1) steht zusätzlich der aktuelle
@@ -79,6 +94,12 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 	var ec rooms.ErrEpochConflictWith
 	switch {
 	case errors.As(err, &fb):
+		// Agenten S1 (Vertrag A3): "agent_not_allowed" ist ein eigener, stabiler Grund, kein
+		// gewöhnliches "forbidden" — rights.Can liefert ihn schon als Decision.Reason durch.
+		if fb.Reason == rights.ReasonAgentNotAllowed {
+			writeErr(w, http.StatusForbidden, rights.ReasonAgentNotAllowed, "Das darf nur ein Mensch, nicht ein Agent.")
+			return
+		}
 		writeErr(w, http.StatusForbidden, "forbidden", "Dafür fehlt dir die Berechtigung.")
 	case errors.Is(err, rooms.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", "Diesen Raum gibt es nicht.")
@@ -279,7 +300,7 @@ func (s *Server) routesRooms() []Route {
 		{
 			Method: "PUT", Path: "/api/v1/rooms/{room}/members/{username}", Auth: "Sitzung, Rolle Besitzer", Since: "M1",
 			Summary: "Trägt ein Konto in die Mitgliederliste eines privaten Raums ein. Doppeltes Eintragen ist harmlos. In einem Ende-zu-Ende-Raum (M2 S3) schreibt es zusätzlich `room.member.v1` mit `change: \"added\"` in derselben Transaktion und lehnt ein 51. Mitglied mit `400 too_many_members` ab.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if err := s.rooms.AddMember(r.Context(), actorFrom(r), r.PathValue("room"), r.PathValue("username")); err != nil {
 					s.handleRoomErr(w, r, err)
 					return
@@ -290,7 +311,7 @@ func (s *Server) routesRooms() []Route {
 		{
 			Method: "DELETE", Path: "/api/v1/rooms/{room}/members/{username}", Auth: "Sitzung, Rolle Besitzer", Since: "M1",
 			Summary: "Entfernt ein Konto aus der Mitgliederliste eines privaten Raums. Wirkt sofort, auch für offene Echtzeit-Verbindungen. In einem Ende-zu-Ende-Raum (M2 S3) schreibt es zusätzlich `room.member.v1` mit `change: \"removed\"` in derselben Transaktion; bis ein passender MLS-Commit das quittiert, lehnt der Server `chat.*` mit `enc=\"mls\"` in diesem Raum mit `409 membership_pending` ab (Vertrag Abschnitt 3). Ist das entfernte Konto gerade in einem privaten Sprachkanal (Sprachkanäle S2), wird es sofort auch aus dem Gespräch geworfen (`kickFromVoice`).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				username := r.PathValue("username")
 				room := r.PathValue("room")
 				if err := s.rooms.RemoveMember(r.Context(), actorFrom(r), room, username); err != nil {
@@ -310,9 +331,9 @@ func (s *Server) routesRooms() []Route {
 					s.handleRoomErr(w, r, err)
 					return
 				}
-				out := make([]peerJSON, 0, len(hits))
+				out := make([]userHitJSON, 0, len(hits))
 				for _, h := range hits {
-					out = append(out, peerJSON{h.ID, h.Username, h.DisplayName})
+					out = append(out, userHitJSON{h.ID, h.Username, h.DisplayName, h.Kind, h.Owner})
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"users": out})
 			}),
@@ -367,7 +388,7 @@ func (s *Server) routesRooms() []Route {
 				}
 				out := make([]memberJSON, 0, len(ms))
 				for _, m := range ms {
-					out = append(out, memberJSON{m.ID, m.Username, m.DisplayName, m.Owner})
+					out = append(out, memberJSON{m.ID, m.Username, m.DisplayName, m.Owner, m.Kind, m.AgentOwner})
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"members": out})
 			}),

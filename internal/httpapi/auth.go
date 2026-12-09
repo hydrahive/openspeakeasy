@@ -27,7 +27,20 @@ type ctxKey int
 const (
 	ctxUser ctxKey = iota
 	ctxSession
+	ctxKeyID // Agenten S1: ID des Bearer-Schlüssels bei Agenten-Anmeldung, sonst 0
 )
+
+// bearerToken liest den Agenten-Schlüssel aus dem Kopf "Authorization: Bearer ose_…" (Vertrag A2).
+// Ein Kopf ohne das Präfix oder mit leerem Token gilt als „kein Bearer“ (false).
+func bearerToken(r *http.Request) (string, bool) {
+	const prefix = "Bearer "
+	h := r.Header.Get("Authorization")
+	if !strings.HasPrefix(h, prefix) {
+		return "", false
+	}
+	tok := strings.TrimSpace(h[len(prefix):])
+	return tok, tok != ""
+}
 
 func (s *Server) cookieName(r *http.Request) string {
 	if s.cfg.AllowInsecureHTTP && !s.secure(r) {
@@ -173,19 +186,49 @@ func decodeWithLimit(w http.ResponseWriter, r *http.Request, v any, limit int64)
 	return true
 }
 
-// auth schützt eine Route: nur mit gültiger Sitzung; für ändernde Anfragen zusätzlich Origin-Prüfung.
-// Ist ownerOnly gesetzt, ist die Rolle „Besitzer“ nötig.
+// auth schützt eine Route: nur mit gültiger Sitzung (Cookie) oder gültigem Agenten-Schlüssel
+// (Bearer, Agenten S1, Vertrag A2); für ändernde Cookie-Anfragen zusätzlich Origin-Prüfung — Bearer
+// braucht keine Origin-Prüfung, der Browser sendet den Kopf nie von selbst. Beides zusammen (Bearer
+// UND Cookie) ist mehrdeutig und wird abgelehnt (400 ambiguous_auth), bevor überhaupt geprüft wird,
+// ob eines der beiden gültig ist. Ist ownerOnly gesetzt, ist die Rolle „Besitzer“ nötig — ein Agent
+// erfüllt das nie (403 agent_not_allowed, auch wenn sein Mensch Besitzer ist, Vertrag A3).
 func (s *Server) auth(ownerOnly bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.transportAllowed(w, r) {
+			return
+		}
+		bearer, isBearer := bearerToken(r)
+		c, cookieErr := r.Cookie(s.cookieName(r))
+		hasCookie := cookieErr == nil
+		if isBearer && hasCookie {
+			writeErr(w, http.StatusBadRequest, "ambiguous_auth", "Eine Anfrage darf nicht gleichzeitig ein Bearer-Token und ein Sitzungs-Cookie tragen.")
+			return
+		}
+		if isBearer {
+			u, k, err := s.accounts.AuthenticateKey(r.Context(), bearer)
+			if err != nil {
+				if errors.Is(err, accounts.ErrNotFound) {
+					writeErr(w, http.StatusUnauthorized, "unauthenticated", "Bitte melde dich an.")
+					return
+				}
+				s.handleServiceErr(w, r, err)
+				return
+			}
+			if ownerOnly {
+				writeErr(w, http.StatusForbidden, "agent_not_allowed", "Das darf nur ein Mensch, nicht ein Agent.")
+				return
+			}
+			ctx := context.WithValue(r.Context(), ctxUser, u)
+			ctx = context.WithValue(ctx, ctxSession, accounts.Session{ID: 0, UserID: u.ID})
+			ctx = context.WithValue(ctx, ctxKeyID, k.ID)
+			h(w, r.WithContext(ctx))
 			return
 		}
 		if !s.sameOrigin(r) {
 			writeErr(w, http.StatusForbidden, "bad_origin", "Anfrage von einer fremden Herkunft abgelehnt.")
 			return
 		}
-		c, err := r.Cookie(s.cookieName(r))
-		if err != nil {
+		if !hasCookie {
 			writeErr(w, http.StatusUnauthorized, "unauthenticated", "Bitte melde dich an.")
 			return
 		}
@@ -209,9 +252,31 @@ func (s *Server) auth(ownerOnly bool, h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// authHuman wie auth, aber zusätzlich: Ein Agenten-Konto bekommt immer 403 agent_not_allowed, auch
+// wenn es angemeldet ist (Vertrag A3: E2E-Routen, mls-Nachrichten, Anrufe, Sprachkanäle, Einladungen
+// usw. — alles, was kein rights.Resource mit Raumbezug hat und darum nicht schon über rights.Can
+// abgelehnt wird). Für Routen, deren Ablehnung schon über rights.Can läuft (room.send in MLS-Räume,
+// dm.create, call.*, voice.*), reicht der normale auth — die doppelte Ablehnung wäre nicht falsch,
+// aber überflüssig.
+func (s *Server) authHuman(ownerOnly bool, h http.HandlerFunc) http.HandlerFunc {
+	return s.auth(ownerOnly, func(w http.ResponseWriter, r *http.Request) {
+		if userFrom(r).Kind == accounts.KindAgent {
+			writeErr(w, http.StatusForbidden, "agent_not_allowed", "Das darf nur ein Mensch, nicht ein Agent.")
+			return
+		}
+		h(w, r)
+	})
+}
+
 func userFrom(r *http.Request) accounts.User { return r.Context().Value(ctxUser).(accounts.User) }
 func sessionFrom(r *http.Request) accounts.Session {
 	return r.Context().Value(ctxSession).(accounts.Session)
+}
+
+// keyIDFrom liefert die ID des Agenten-Schlüssels bei Bearer-Anmeldung, sonst (0, false).
+func keyIDFrom(r *http.Request) (int64, bool) {
+	id, ok := r.Context().Value(ctxKeyID).(int64)
+	return id, ok
 }
 
 // public schützt Routen ohne Anmeldung, die etwas ändern, per Origin-Prüfung.
@@ -233,10 +298,29 @@ type userJSON struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	Role        string `json:"role"`
+	// Agenten S1 (Vertrag A4, letzter Absatz): Kind ist immer gesetzt ("human" oder "agent"); Owner
+	// nur bei Agenten (ihr Mensch, als Benutzername, nicht die vollständige Kennung).
+	Kind  string `json:"kind"`
+	Owner string `json:"owner,omitempty"`
+}
+
+// agentOwnerUsername liefert den Benutzernamen des Menschen aus dem Agentennamen
+// "<agent>_von_<mensch>" (Vertrag A1: dieses Schema ist eindeutig, weil "_von_" Menschen
+// verboten ist, ValidateUsername) — ohne eigenen Datenbankzugriff für jede Anzeige.
+func agentOwnerUsername(agentUsername string) string {
+	_, owner, found := strings.Cut(agentUsername, "_von_")
+	if !found {
+		return ""
+	}
+	return owner
 }
 
 func (s *Server) userView(u accounts.User) userJSON {
-	return userJSON{ID: "@" + u.Username + ":" + s.cfg.ServerName, Username: u.Username, DisplayName: u.DisplayName, Role: u.Role}
+	j := userJSON{ID: "@" + u.Username + ":" + s.cfg.ServerName, Username: u.Username, DisplayName: u.DisplayName, Role: u.Role, Kind: u.Kind}
+	if u.Kind == accounts.KindAgent {
+		j.Owner = agentOwnerUsername(u.Username)
+	}
+	return j
 }
 
 type sessionJSON struct {
@@ -336,7 +420,7 @@ func (s *Server) routesAuth() []Route {
 		{
 			Method: "POST", Path: "/api/v1/logout", Auth: "Sitzung", Since: "M1",
 			Summary: "Beendet die aktuelle Sitzung sofort und löscht das Cookie.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if err := s.accounts.RevokeSession(r.Context(), userFrom(r).ID, sessionFrom(r).ID); err != nil {
 					s.handleServiceErr(w, r, err)
 					return
@@ -355,7 +439,7 @@ func (s *Server) routesAuth() []Route {
 		{
 			Method: "GET", Path: "/api/v1/sessions", Auth: "Sitzung", Since: "M1",
 			Summary: "Listet die angemeldeten Geräte des Kontos.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				list, err := s.accounts.ListSessions(r.Context(), userFrom(r).ID)
 				if err != nil {
 					s.handleServiceErr(w, r, err)
@@ -372,7 +456,7 @@ func (s *Server) routesAuth() []Route {
 		{
 			Method: "DELETE", Path: "/api/v1/sessions/{id}", Auth: "Sitzung", Since: "M1",
 			Summary: "Meldet ein eigenes Gerät ab. Wirkt sofort. Fremde Sitzungen lassen sich nicht beenden (404).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 				if err != nil {
 					writeErr(w, http.StatusNotFound, "not_found", "Nicht gefunden.")
@@ -391,7 +475,7 @@ func (s *Server) routesAuth() []Route {
 		{
 			Method: "POST", Path: "/api/v1/password", Auth: "Sitzung", Since: "M1",
 			Summary: "Ändert das Passwort. Alle anderen Geräte werden dabei abgemeldet.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				var in struct {
 					Current string `json:"current_password"`
 					New     string `json:"new_password"`

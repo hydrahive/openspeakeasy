@@ -17,6 +17,7 @@ import (
 	"openspeakeasy/internal/calls"
 	"openspeakeasy/internal/events"
 	"openspeakeasy/internal/presence"
+	"openspeakeasy/internal/rights"
 	"openspeakeasy/internal/rooms"
 )
 
@@ -177,7 +178,8 @@ type wsConn struct {
 	s      *Server
 	c      *websocket.Conn
 	actor  rooms.Actor
-	token  string
+	token  string // Sitzungstoken (Cookie); leer bei Bearer-Anmeldung (dann zählt keyID)
+	keyID  int64  // Agenten S1: ID des Agenten-Schlüssels bei Bearer-Anmeldung, sonst 0
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -257,14 +259,18 @@ func (w *wsConn) sendCallEvent(ev calls.Event) {
 
 func (s *Server) routesWS() []Route {
 	return []Route{{
-		Method: "GET", Path: "/api/v1/ws", Auth: "Sitzung (Cookie), Herkunft muss zur öffentlichen Adresse passen", Since: "M1",
-		Summary: "Echtzeit-Kanal (WebSocket, Nachrichten als JSON mit `v: 1`): `subscribe` mit Fortsetzungsposition `since`, `unsubscribe`, `watch_unread` (Zähler anfordern), `watch_presence` (Anwesenheit anfordern), `send` mit `txn_id`, `ping`. Anrufe (Scheibe 6, nur privat 1:1): `call_start {username}`, `call_accept {call_id}`, `call_decline {call_id}`, `call_hangup {call_id}`, `call_mute {call_id, muted}`, `media_join {call_id}` (liefert `media_token` mit kurzlebigem Fähigkeits-Token), `media_signal {kind, sdp, candidate}` (WebRTC-Signalisierung nach dem Medienbeitritt). Der Server liefert `event`, `synced`, `ack`, `error`, `since_ahead`, `unsubscribed`, `pong`, `call_ring`, `call_state`, `media_token`, `media_signal` und, nach den Anforderungen, `unread` und `presence`. Anruf-Nachrichten von Konten, die am Anruf nicht beteiligt sind, beantwortet der Server mit `call_not_found`, auch wenn die Kennung existiert. Höchstens 20 Verbindungen je Konto, 64 KiB je Nachricht des Clients.",
+		Method: "GET", Path: "/api/v1/ws", Auth: "Sitzung (Cookie) oder Agenten-Schlüssel (Bearer), Herkunft muss bei Cookie-Anmeldung zur öffentlichen Adresse passen", Since: "M1",
+		Summary: "Echtzeit-Kanal (WebSocket, Nachrichten als JSON mit `v: 1`): `subscribe` mit Fortsetzungsposition `since`, `unsubscribe`, `watch_unread` (Zähler anfordern), `watch_presence` (Anwesenheit anfordern), `send` mit `txn_id`, `ping`. Anrufe (Scheibe 6, nur privat 1:1): `call_start {username}`, `call_accept {call_id}`, `call_decline {call_id}`, `call_hangup {call_id}`, `call_mute {call_id, muted}`, `media_join {call_id}` (liefert `media_token` mit kurzlebigem Fähigkeits-Token), `media_signal {kind, sdp, candidate}` (WebRTC-Signalisierung nach dem Medienbeitritt). Der Server liefert `event`, `synced`, `ack`, `error`, `since_ahead`, `unsubscribed`, `pong`, `call_ring`, `call_state`, `media_token`, `media_signal` und, nach den Anforderungen, `unread` und `presence`. Anruf-Nachrichten von Konten, die am Anruf nicht beteiligt sind, beantwortet der Server mit `call_not_found`, auch wenn die Kennung existiert. Höchstens 20 Verbindungen je Konto, 64 KiB je Nachricht des Clients. Agenten S1: `Authorization: Bearer ose_…` meldet einen Agenten an (keine Herkunftsprüfung); ein widerrufener oder abgelaufener Schlüssel schließt offene Verbindungen (sessionAlive prüft den Schlüssel neu).",
 		handler: s.auth(false, s.serveWS),
 	}}
 }
 
 func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
-	if !s.wsOriginOK(r) {
+	_, isBearer := keyIDFrom(r)
+	// wsOriginOK schützt Browser-Cookies gegen fremde Webseiten; ein Bearer-Programm trägt nie ein
+	// Browser-Cookie und braucht die Prüfung nicht (Vertrag A2: "Bearer-Anfragen brauchen keine
+	// Origin-Prüfung").
+	if !isBearer && !s.wsOriginOK(r) {
 		writeErr(w, http.StatusForbidden, "bad_origin", "Anfrage von einer fremden Herkunft abgelehnt.")
 		return
 	}
@@ -286,10 +292,14 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	defer c.CloseNow()
 	c.SetReadLimit(wsReadLimit)
 
-	ck, _ := r.Cookie(s.cookieName(r))
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	conn := &wsConn{s: s, c: c, actor: a, token: ck.Value, ctx: ctx, cancel: cancel, subs: map[string]*subscription{}, kick: make(chan struct{}, 1)}
+	conn := &wsConn{s: s, c: c, actor: a, ctx: ctx, cancel: cancel, subs: map[string]*subscription{}, kick: make(chan struct{}, 1)}
+	if keyID, ok := keyIDFrom(r); ok {
+		conn.keyID = keyID
+	} else if ck, err := r.Cookie(s.cookieName(r)); err == nil {
+		conn.token = ck.Value
+	}
 	u := userFrom(r)
 	uv := s.userView(u)
 	if err := conn.write(wsOut{Type: "ready", User: &uv}); err != nil {
@@ -441,8 +451,13 @@ func (w *wsConn) readLoop() {
 	}
 }
 
-// sessionAlive prüft, ob die Sitzung noch gilt (nicht abgemeldet, nicht abgelaufen, Konto nicht gesperrt).
+// sessionAlive prüft, ob die Sitzung noch gilt (nicht abgemeldet, nicht abgelaufen, Konto nicht
+// gesperrt) — bei Bearer-Anmeldung (Agenten S1, Vertrag A2) wird stattdessen der Schlüssel neu
+// geprüft: Ein Widerruf wirkt dann sofort auf die offene Verbindung, wie ein Abmelden bei Sitzungen.
 func (w *wsConn) sessionAlive() bool {
+	if w.keyID != 0 {
+		return w.s.accounts.KeyAliveByID(w.ctx, w.actor.UserID, w.keyID)
+	}
 	_, se, err := w.s.accounts.Authenticate(w.ctx, w.token)
 	if err != nil {
 		return !errors.Is(err, accounts.ErrNotFound) && w.ctx.Err() == nil // Datenbankfehler: Verbindung nicht ohne Grund kappen
@@ -456,6 +471,10 @@ func (w *wsConn) roomErr(id string, err error) {
 	var ec rooms.ErrEpochConflictWith
 	switch {
 	case errors.As(err, &fb):
+		if fb.Reason == rights.ReasonAgentNotAllowed {
+			w.fail(id, rights.ReasonAgentNotAllowed, "Das darf nur ein Mensch, nicht ein Agent.")
+			return
+		}
 		w.fail(id, "forbidden", "Dafür fehlt dir die Berechtigung.")
 	case errors.Is(err, rooms.ErrNotFound):
 		w.fail(id, "not_found", "Diesen Raum gibt es nicht.")
