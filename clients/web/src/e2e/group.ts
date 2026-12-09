@@ -107,7 +107,12 @@ async function cachePlaintext(store: DeviceStorage, ciphertextB64: string, plain
   await store.putSecret(await ciphertextCacheKey(ciphertextB64), new Uint8Array(plaintext));
 }
 
-async function cachedPlaintext(store: DeviceStorage, ciphertextB64: string): Promise<Uint8Array | undefined> {
+/** NUR für backup.ts (Vertrag M2 S5 Abschnitt 3.4 Schritt 3, "Nachladen am laufenden Konto"): Dieselbe
+ * Nachschau wie beim zweiten Entschlüsselungsversuch oben, aber exportiert — backup.ts kennt beim
+ * Nachladen nur den Ciphertext aus der normalen Ereigniskette (keine `event_id`-Zuordnung im
+ * Zwischenspeicher selbst, siehe Vertrag), nicht das MLS-Modul. KEIN Teil des öffentlichen
+ * `E2E`-Interface (index.ts exportiert diese Funktion nicht an den übrigen Client). */
+export async function cachedPlaintext(store: DeviceStorage, ciphertextB64: string): Promise<Uint8Array | undefined> {
   return store.getSecret(await ciphertextCacheKey(ciphertextB64));
 }
 
