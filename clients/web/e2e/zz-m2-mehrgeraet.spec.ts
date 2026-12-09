@@ -101,4 +101,34 @@ test.describe.serial("M2 Scheibe 6: mehrere Geräte je Konto im echten Browser",
     const dump = pgDump();
     for (const t of ["vorher 111", "nachher 222", "von A2 333", "nach Widerruf 444"]) expect(dump).not.toContain(t);
   });
+
+  test("Ein NICHT gekoppeltes zweites Gerät des Gegenübers blockiert das Senden nicht (Fund: unknown_device in Chrome)", async ({ browser }) => {
+    const a = await person(browser, "owner", "ugcarla");
+    const b1 = await person(browser, "member", "ugdirk");
+    await waitForDevice(a);
+    await waitForDevice(b1);
+
+    // Dirk meldet sich auf einem zweiten Gerät an und koppelt es NICHT. Das Gerät lädt trotzdem KeyPackages
+    // hoch (Vertrag S6 Abschnitt 2a), steht aber in keiner signierten Liste.
+    const b2 = await (await browser.newContext()).newPage();
+    clearLoginThrottle();
+    await b2.goto(state().baseURL + "/#/anmelden");
+    await b2.getByLabel("Benutzername").fill("ugdirk");
+    await b2.getByLabel("Passwort", { exact: true }).fill(PW);
+    await b2.getByRole("button", { name: "Anmelden" }).click();
+    await waitForDevice(b2);
+    await expect(b2.getByRole("region", { name: "Gerät nicht gekoppelt" })).toBeVisible({ timeout: 10_000 });
+
+    // Carla schreibt Dirk eine neue verschlüsselte DM: Sie geht raus und Dirks gekoppeltes Gerät liest sie.
+    await openDM(a, "ugdirk");
+    await expect(lockClosed(a)).toBeVisible();
+    await write(a, "trotz ungekoppeltem Gerät 555");
+    await expect(msg(a, "trotz ungekoppeltem Gerät 555")).toBeVisible({ timeout: 10_000 });
+    await expect(a.getByText(/Nicht gesendet/)).toHaveCount(0);
+    await openDM(b1, "ugcarla");
+    await expect(msg(b1, "trotz ungekoppeltem Gerät 555")).toBeVisible({ timeout: 10_000 });
+    // Und zurück: Dirk antwortet vom gekoppelten Gerät, Carla liest es.
+    await write(b1, "Antwort 666");
+    await expect(msg(a, "Antwort 666")).toBeVisible({ timeout: 10_000 });
+  });
 });

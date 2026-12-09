@@ -276,7 +276,7 @@ describe("createE2E: Zusammenspiel Gerät, Geräteliste, KeyPackages (gegen eine
     expect(decoded?.wireformat).toBe(wireformats.mls_key_package);
   });
 
-  it("claimKeyPackages wirft unknown_device, wenn der Server ein Gerät liefert, das NICHT in der geprüften Liste steht", async () => {
+  it("claimKeyPackages überspringt ein Gerät, das NICHT in der geprüften Liste steht (ungekoppelt oder bösartig), statt zu scheitern", async () => {
     const userA = ids("anna");
     const userB = ids("bob");
     const a = createE2E({ fetch: server.fetchAs(userA) });
@@ -290,7 +290,10 @@ describe("createE2E: Zusammenspiel Gerät, Geräteliste, KeyPackages (gegen eine
     await rogueFetch("/api/v1/e2e/devices", { method: "POST", body: JSON.stringify({ device_id: "cm9ndWUtZGV2aWNlMTI", device_key: fromBase64Url("QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVow").length ? "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVow" : "", display_name: "Rogue" }) });
     await rogueFetch(`/api/v1/e2e/devices/cm9ndWUtZGV2aWNlMTI/key-packages`, { method: "POST", body: JSON.stringify({ key_packages: ["AA=="] }) });
 
-    await expect(a.claimKeyPackages(userB)).rejects.toMatchObject({ code: "unknown_device" });
+    // Das Gerät außerhalb der Liste kommt NICHT heraus (nie in eine Gruppe); Bobs echtes Gerät schon.
+    const claimed = await a.claimKeyPackages(userB);
+    expect(claimed.map((c) => c.deviceId)).not.toContain("cm9ndWUtZGV2aWNlMTI");
+    expect(claimed.length).toBeGreaterThan(0);
   });
 
   it("wipe löscht den lokalen Speicher: eine neue E2E-Instanz für dasselbe Konto registriert ein WEITERES Gerät (M2 S6), nicht mehr abgelehnt", async () => {
