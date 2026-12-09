@@ -415,9 +415,10 @@ func checkContent(typ string, raw json.RawMessage) (parsed, error) {
 // (httpapi, wie bei POST …/mls/commits), nicht dieses Paket — rooms kennt internal/e2e nicht direkt.
 //
 // kind ist "" oder rights.KindRoom (Standard, normaler Text-Raum) oder rights.KindVoice (M3 S1,
-// Vertrag Abschnitt 1): ein Sprachkanal hat KEIN Ereignis room.created.v1-Kette für Nachrichten
-// (SendEnc lehnt mit ErrNotATextRoom ab) und ist in S1 nur mit visibility=community erlaubt (sonst
-// ErrInput, Feld "kind" — private Sprachkanäle sind vorbereitet, Abschnitt 7, aber noch nicht gebaut).
+// Vertrag Abschnitt 1, Sprachkanäle S2 Abschnitt B): ein Sprachkanal hat KEIN Ereignis
+// room.created.v1-Kette für Nachrichten (SendEnc lehnt mit ErrNotATextRoom ab) und ist seit S2 auch
+// mit visibility=private erlaubt (Mitgliederverwaltung wie bei privaten Räumen, s.u.). e2e bleibt bei
+// Sprachkanälen in jedem Fall abgelehnt (oben, vor dieser Prüfung): Ton ist ohnehin nicht E2E.
 func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility, kind string, e2e bool) (Room, error) {
 	if d := rights.Can(a.subject(), rights.RoomCreate, rights.Resource{}); !d.Allowed {
 		return Room{}, ErrForbidden{d.Reason}
@@ -435,8 +436,8 @@ func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility, kin
 	if kind != rights.KindRoom && kind != rights.KindVoice {
 		return Room{}, ErrInput{"kind", "invalid_input", "kind muss room oder voice sein."}
 	}
-	if kind == rights.KindVoice && visibility != rights.VisCommunity {
-		return Room{}, ErrInput{"kind", "invalid_input", "Sprachkanäle sind in dieser Scheibe nur mit visibility community erlaubt."}
+	if kind == rights.KindVoice && e2e {
+		return Room{}, ErrInput{"e2e", "invalid_input", "Sprachkanäle sind nicht Ende-zu-Ende verschlüsselt (der Ton läuft immer über den Medienserver)."}
 	}
 	if e2e && visibility != rights.VisPrivate {
 		return Room{}, ErrInput{"e2e", "invalid_input", "Ende-zu-Ende-Verschlüsselung geht nur bei visibility private."}

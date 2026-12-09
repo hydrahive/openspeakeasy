@@ -21,12 +21,15 @@ const mediaStatusText: Record<VoiceChannelView["media"], string> = {
   unavailable: "Medienserver nicht verfügbar.",
 };
 
-/** Zeigt einen Mikrofon-Fehler, bis der Nutzer ihn bestätigt (gleiches Muster wie CallEndedNotice). */
-export function VoiceErrorNotice(props: { micError: string | null; onDismiss: () => void }) {
-  if (!props.micError) return null;
+/** Zeigt einen Mikrofon-Fehler ODER den Rauswurf-Hinweis (Sprachkanäle S2, Vertrag Abschnitt B:
+ * „Du wurdest aus dem Kanal entfernt.“), bis der Nutzer ihn bestätigt (gleiches Muster wie
+ * CallEndedNotice). `message` statt eines eigens benannten Felds, damit App.tsx dieselbe Komponente
+ * für beide Fälle WIEDERVERWENDET statt eine zweite, fast identische zu bauen. */
+export function VoiceErrorNotice(props: { message: string | null; onDismiss: () => void }) {
+  if (!props.message) return null;
   return (
     <div className="card call-bar ended" role="alert">
-      <p>{props.micError}</p>
+      <p>{props.message}</p>
       <Button onClick={props.onDismiss}>Verstanden</Button>
     </div>
   );

@@ -173,6 +173,13 @@ func (s *Server) routesRooms() []Route {
 					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "Ende-zu-Ende-Verschlüsselung geht nur bei visibility private.", Field: "e2e"}})
 					return
 				}
+				// Sprachkanäle S2: e2e wird immer abgelehnt (Ton läuft über den Medienserver, nicht
+				// E2E) — diese Prüfung VOR RequireDeviceForSession, sonst bräuchte ein Konto ohne
+				// Gerät fälschlich erst ein Gerät, um einen abgelehnten Sprachkanal zu versuchen.
+				if in.E2E && in.Kind == rights.KindVoice {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "Sprachkanäle sind nicht Ende-zu-Ende verschlüsselt (der Ton läuft immer über den Medienserver).", Field: "e2e"}})
+					return
+				}
 				if in.E2E {
 					if s.e2eUnavailable(w) {
 						return
@@ -257,12 +264,15 @@ func (s *Server) routesRooms() []Route {
 		},
 		{
 			Method: "POST", Path: "/api/v1/rooms/{room}/leave", Auth: "Sitzung, Mitglied", Since: "M2",
-			Summary: "Verlässt einen privaten Raum (jede Rolle, auch ein Besitzer). Nur private Räume, die keine Direktnachricht sind (`400 invalid_input`: Community-Raum oder DM). In einem Ende-zu-Ende-Raum (M2 S3) schreibt es zusätzlich `room.member.v1` mit `change: \"removed\"`, wie eine Entfernung durch den Besitzer.",
+			Summary: "Verlässt einen privaten Raum (jede Rolle, auch ein Besitzer). Nur private Räume, die keine Direktnachricht sind (`400 invalid_input`: Community-Raum oder DM). In einem Ende-zu-Ende-Raum (M2 S3) schreibt es zusätzlich `room.member.v1` mit `change: \"removed\"`, wie eine Entfernung durch den Besitzer. Verlässt das Konto dabei einen privaten Sprachkanal, in dem es gerade ist (Sprachkanäle S2), wird es sofort auch aus dem Gespräch geworfen.",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
-				if err := s.rooms.Leave(r.Context(), actorFrom(r), r.PathValue("room")); err != nil {
+				actor := actorFrom(r)
+				room := r.PathValue("room")
+				if err := s.rooms.Leave(r.Context(), actor, room); err != nil {
 					s.handleRoomErr(w, r, err)
 					return
 				}
+				s.kickFromVoice(actor.Username, room)
 				w.WriteHeader(http.StatusNoContent)
 			}),
 		},
@@ -279,12 +289,15 @@ func (s *Server) routesRooms() []Route {
 		},
 		{
 			Method: "DELETE", Path: "/api/v1/rooms/{room}/members/{username}", Auth: "Sitzung, Rolle Besitzer", Since: "M1",
-			Summary: "Entfernt ein Konto aus der Mitgliederliste eines privaten Raums. Wirkt sofort, auch für offene Echtzeit-Verbindungen. In einem Ende-zu-Ende-Raum (M2 S3) schreibt es zusätzlich `room.member.v1` mit `change: \"removed\"` in derselben Transaktion; bis ein passender MLS-Commit das quittiert, lehnt der Server `chat.*` mit `enc=\"mls\"` in diesem Raum mit `409 membership_pending` ab (Vertrag Abschnitt 3).",
+			Summary: "Entfernt ein Konto aus der Mitgliederliste eines privaten Raums. Wirkt sofort, auch für offene Echtzeit-Verbindungen. In einem Ende-zu-Ende-Raum (M2 S3) schreibt es zusätzlich `room.member.v1` mit `change: \"removed\"` in derselben Transaktion; bis ein passender MLS-Commit das quittiert, lehnt der Server `chat.*` mit `enc=\"mls\"` in diesem Raum mit `409 membership_pending` ab (Vertrag Abschnitt 3). Ist das entfernte Konto gerade in einem privaten Sprachkanal (Sprachkanäle S2), wird es sofort auch aus dem Gespräch geworfen (`kickFromVoice`).",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
-				if err := s.rooms.RemoveMember(r.Context(), actorFrom(r), r.PathValue("room"), r.PathValue("username")); err != nil {
+				username := r.PathValue("username")
+				room := r.PathValue("room")
+				if err := s.rooms.RemoveMember(r.Context(), actorFrom(r), room, username); err != nil {
 					s.handleRoomErr(w, r, err)
 					return
 				}
+				s.kickFromVoice(username, room)
 				w.WriteHeader(http.StatusNoContent)
 			}),
 		},

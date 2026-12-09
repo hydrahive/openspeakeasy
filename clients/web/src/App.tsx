@@ -169,7 +169,8 @@ export function App() {
       {user && voiceChannel.view && (
         <VoiceBar view={voiceChannel.view} onLeave={voiceChannel.leave} onToggleMute={voiceChannel.toggleMute} onUpdateSettings={voiceChannel.updateSettings} devices={voiceMicDevices} level={voiceChannel.level} />
       )}
-      {user && <VoiceErrorNotice micError={voiceChannel.view?.micError ?? null} onDismiss={voiceChannel.dismissMicError} />}
+      {user && <VoiceErrorNotice message={voiceChannel.view?.micError ?? null} onDismiss={voiceChannel.dismissMicError} />}
+      {user && <VoiceErrorNotice message={voiceChannel.kickedNotice} onDismiss={voiceChannel.dismissKickedNotice} />}
       {user && <PairingBanner e2e={e2e} paired={paired} refreshPaired={refreshPaired} />}
       {!user && (
         <AuthScreen>{route.name === "invite" ? <Register token={route.token} serverName={serverName} onDone={signedIn} /> : <Login serverName={serverName} onDone={signedIn} />}</AuthScreen>

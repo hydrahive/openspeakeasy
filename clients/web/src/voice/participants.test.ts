@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amIIn, applyVoiceParticipants, findSelf, withLocalSelfState } from "./participants";
+import { amIIn, applyVoiceParticipants, findSelf, isKicked, withLocalSelfState } from "./participants";
 import type { VoiceParticipant } from "../api";
 
 describe("applyVoiceParticipants", () => {
@@ -47,6 +47,35 @@ describe("withLocalSelfState", () => {
     const list: VoiceParticipant[] = [{ username: "other", muted: false, speaking: false }];
     const out = withLocalSelfState(list, "me", { muted: true, speaking: true });
     expect(out).toBe(list);
+  });
+});
+
+describe("isKicked", () => {
+  const me = "bob";
+  const roomId = "r1";
+
+  it("erkennt Rauswurf: eigener Kanal, Liste ohne mich", () => {
+    const parts: VoiceParticipant[] = [{ username: "anna", muted: false, speaking: false }];
+    expect(isKicked(roomId, roomId, parts, me)).toBe(true);
+  });
+
+  it("kein Rauswurf, wenn ich noch in der Liste stehe", () => {
+    const parts: VoiceParticipant[] = [
+      { username: "anna", muted: false, speaking: false },
+      { username: me, muted: false, speaking: false },
+    ];
+    expect(isKicked(roomId, roomId, parts, me)).toBe(false);
+  });
+
+  it("kein Rauswurf, wenn die Nachricht einen ANDEREN Kanal betrifft", () => {
+    const parts: VoiceParticipant[] = [{ username: "anna", muted: false, speaking: false }];
+    expect(isKicked("anderer-raum", roomId, parts, me)).toBe(false);
+  });
+
+  it("kein Rauswurf bei leerer Liste, wenn ich auch leer bin und der Kanal gerade neu/leer ist (Grenzfall: eigener Kanal, Liste komplett leer, me nicht drin -> trotzdem Rauswurf laut Definition)", () => {
+    // Bewusst dokumentiert: eine leere Liste für den eigenen Kanal zählt als Rauswurf, wenn man
+    // vorher "drin" war (useVoiceChannel ruft isKicked nur auf, solange eine Session läuft).
+    expect(isKicked(roomId, roomId, [], me)).toBe(true);
   });
 });
 
