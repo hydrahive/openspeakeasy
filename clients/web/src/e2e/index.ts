@@ -32,8 +32,22 @@ import {
   removeDevices as membersRemoveDevices,
   removeMembers as membersRemoveMembers,
 } from "./members";
-import { generatePairingKeyPair, openAccountKeyChecked, pairingInfo, sealAccountKey } from "./pairing";
+import { generatePairingKeyPair, openAccountAndBackupKeyChecked, pairingInfo, sealAccountAndBackupKey, sealAccountKey } from "./pairing";
 import { DeviceStorage } from "./storage";
+import {
+  createBackupApi,
+  encryptBackupRecord,
+  ensureBackupKey,
+  migrateRoomFromCache,
+  readRoomBackupPage,
+  type BackupApi,
+  type BackupRecordPlaintext,
+  type BackupSourceEvent,
+  type OpenedBackupPage,
+} from "./backup";
+import { unwrapWithPassword, wrapWithPassword, generateSalt } from "./backupKey";
+
+export type { BackupRecordPlaintext, BackupSourceEvent, OpenedBackupPage };
 
 export type { DeviceId, DeviceInfo, VerifiedDeviceList };
 export type { DecryptResult, MLSCiphertext, MLSCommitEvent, ProcessCommitResult };
@@ -196,6 +210,41 @@ export interface E2E {
    * Weckruf bzw. alle 3 s, solange die Code-Anzeige offen ist, `finishPairing` versuchen und DANACH mit
    * `isPaired()` prüfen, ob es wirklich geklappt hat (statt den ganzen `init`-Ablauf zu wiederholen). */
   isPaired(): Promise<boolean>;
+
+  // ---- M2 Scheibe 5: Verlaufssicherung (Vertrag docs/entwicklung/m2-s5-vertrag.md) ----
+
+  /** Hat DIESES Gerät lokal einen Sicherungsschlüssel (Vertrag Abschnitt 2, `storage.ts`-Geheimnis
+   * `backup_key`)? Ohne Netzwerkzugriff — reiner Blick in den Gerätespeicher, wie `isPaired()`. Ein neu
+   * gekoppeltes Gerät (nach S5) hat ihn direkt aus der Kopplungs-Versiegelung (Abschnitt 2a); ein Gerät von
+   * vor S5 erst nach `setupBackup`. */
+  hasBackupKey(): Promise<boolean>;
+  /** Vertrag Abschnitt 3.4 ("Erstkontakt eines Geräts mit S5"): Holt bzw. legt den Sicherungsschlüssel
+   * dieses Kontos an (Schritte 1–2, `ensureBackupKey`) und lädt danach nach, was dieses Gerät schon
+   * entschlüsselt, aber noch nicht gesichert hat (Schritt 3, `migrateRoomFromCache` je `roomId`). No-op
+   * (liefert sofort `{migratedRooms: 0, uploaded: 0}`), wenn `hasBackupKey()` schon `true` ist — ruft die
+   * Oberfläche also gefahrlos mehrfach auf (z. B. bei jeder Anmeldung, bis das Passwort einmal da war,
+   * Vertrag Schritt 0). `roomIds`/`fetchRoomEvents` kommen vom Aufrufer (RoomView/App kennt die Räume und
+   * die Seiten-für-Seite-Abfrage `GET …/rooms/{room}/events`, Vertrag Schritt 3) — dieses Modul holt nie
+   * selbst Räume, nur Ereignisse EINES schon bekannten Raums. Wirft `BackupWrapStaleError`/sonstige Fehler
+   * unverändert durch (Vertrag 4c: die Oberfläche entscheidet, was sie dem Nutzer zeigt). */
+  setupBackup(password: string, roomIds: readonly string[], fetchRoomEvents: (roomId: string) => Promise<readonly BackupSourceEvent[]>): Promise<{ migratedRooms: number; uploaded: number }>;
+  /** Vertrag Abschnitt 3.1/3.3 ("Automatisch sichern"): verschlüsselt `record` und legt ihn serverseitig an
+   * (Endpunkt 5a, Upsert über `event_id`). No-op, wenn dieses Gerät (noch) keinen Sicherungsschlüssel hat
+   * (`hasBackupKey()` falsch) — kein Fehler, der Aufrufer (`mlsRoom.ts`) muss das nicht selbst prüfen. */
+  backupRecord(roomId: string, eventId: string, record: BackupRecordPlaintext): Promise<void>;
+  /** Vertrag Abschnitt 6 Punkt 2/3 ("Verlauf aus der Sicherung anzeigen"): liest und öffnet EINE Seite der
+   * Sicherung eines Raums (5d). Liefert eine leere Seite (`records: []`, `hasMore: false`), wenn dieses
+   * Gerät (noch) keinen Sicherungsschlüssel hat — kein Fehler. */
+  readBackup(roomId: string, opts?: { beforeSeq?: number; limit?: number }): Promise<OpenedBackupPage>;
+  /** Vertrag Abschnitt 4a ("Bei einer Passwortänderung"): Öffnet (falls dieses Gerät den Sicherungsschlüssel
+   * nicht schon lokal hat) die `password`-Einpackung mit `oldPassword`, packt mit `newPassword` neu ein
+   * (neues Salz) und liefert die neue Einpackung roh für `POST /api/v1/password` (`backup_wrap`-Feld) — der
+   * AUFRUFER schickt Passwortänderung und Einpackung "in derselben Anfrage" (Vertrag), diese Methode selbst
+   * schreibt nichts zum Server. `undefined`, wenn dieses Gerät weder lokal einen Sicherungsschlüssel hat
+   * NOCH die alte Einpackung mit `oldPassword` öffnen kann (z. B. `wrap_stale`/`404`, kein Sicherungsschlüssel
+   * eingerichtet) — dann ändert der Aufrufer nur das Passwort, ohne Sicherung (Vertrag: kein Blocker für die
+   * eigentliche Passwortänderung). */
+  rewrapForPasswordChange(oldPassword: string, newPassword: string): Promise<{ salt: string; wrapped: string; kdf_m: number; kdf_t: number; kdf_p: number } | undefined>;
 }
 
 /** Ergebnis von `lookupPairing` (Endpunkt 2c) — alles, was `approvePairing` ohne weiteren Netzwerkzugriff
@@ -243,7 +292,13 @@ class E2EImpl implements E2E {
   // Neuladen der Seite verwirft ihn bewusst, dann muss `startPairing` erneut gerufen werden (neuer Code).
   private pendingPairing: { pairingId: string; privateKey: Uint8Array } | null = null;
 
-  constructor(private api: E2EApi) {}
+  // M2 S5: eigene Api-Instanz für die Backup-Endpunkte (5a–5g), gegen dieselbe `fetch`-Funktion wie `api`
+  // (createE2E reicht beide aus derselben `{fetch}` auf) — eigener Baustein (backup.ts), kein Teil von
+  // E2EApi/api.ts (Vertrag Auftragsschnitt: "pairing.ts/storage.ts erweitert, backup.ts NEU").
+  constructor(
+    private api: E2EApi,
+    private backupApi: BackupApi,
+  ) {}
 
   private store(): DeviceStorage {
     if (!this.storage) throw new E2EError("storage", "init() wurde nicht aufgerufen.");
@@ -727,9 +782,15 @@ class E2EImpl implements E2E {
       await store.putMeta("accountPublicKey", raw.account_key);
       accountKeyStr = raw.account_key;
     }
-    const seed = await openAccountKeyChecked(this.pendingPairing.privateKey, info, sealed, fromBase64Url(accountKeyStr));
+    // M2 S5 Vertrag Abschnitt 2a: `sealed_account_key` ist jetzt 112 Byte (account_key_seed ‖ backup_key)
+    // bei einem Gegenüber mit S5, weiterhin 80 Byte bei einem alten Gerät (ADR-rückwärtskompatible Weiche,
+    // `openAccountAndBackupKeyChecked` erkennt das selbst an der Länge) — kein `backup_key` ist KEIN Fehler.
+    const { accountSeed, backupKey } = await openAccountAndBackupKeyChecked(this.pendingPairing.privateKey, info, sealed, fromBase64Url(accountKeyStr));
 
-    await store.putSecret("account", seed);
+    await store.putSecret("account", accountSeed);
+    // Vertrag Abschnitt 2: "Ein vorhandener Sicherungsschlüssel wird nie durch einen neuen ersetzt" — dieses
+    // Gerät ist frisch gekoppelt und hatte lokal noch keinen, also unbedingt übernehmen (falls mitgeliefert).
+    if (backupKey) await store.putBackupKey(backupKey);
     this.pendingPairing = null;
   }
 
@@ -768,7 +829,11 @@ class E2EImpl implements E2E {
 
       const pairingInfoBytes = pairingInfo(fromBase64Url(info.deviceId), this.userId);
       const seed = await this.accountSeed();
-      const sealed = await sealAccountKey(info.pairingKey, pairingInfoBytes, seed);
+      // M2 S5 Vertrag Abschnitt 2a: Hat DIESES (sendende) Gerät selbst noch keinen Sicherungsschlüssel
+      // (vor S5 gekoppelt, nie `setupBackup` gelaufen), bleibt es bei der alten 80-Byte-Form — es kann
+      // nicht versiegeln, was es nicht hat. Der Normalfall nach S5 hat ihn (aus `init`/Kopplung/setupBackup).
+      const backupKey = await store.getBackupKey();
+      const sealed = backupKey ? await sealAccountAndBackupKey(info.pairingKey, pairingInfoBytes, seed, backupKey) : await sealAccountKey(info.pairingKey, pairingInfoBytes, seed);
 
       try {
         await this.api.completePairing(info.pairingId, {
@@ -829,6 +894,72 @@ class E2EImpl implements E2E {
     return (await this.store().getSecret("account")) !== undefined;
   }
 
+  // ---- M2 Scheibe 5: Verlaufssicherung ----
+
+  async hasBackupKey(): Promise<boolean> {
+    return (await this.store().getBackupKey()) !== undefined;
+  }
+
+  async setupBackup(password: string, roomIds: readonly string[], fetchRoomEvents: (roomId: string) => Promise<readonly BackupSourceEvent[]>): Promise<{ migratedRooms: number; uploaded: number }> {
+    const store = this.store();
+    if (await store.getBackupKey()) return { migratedRooms: 0, uploaded: 0 }; // schon eingerichtet (idempotent)
+    await ensureBackupKey(store, this.backupApi, password); // wirft BackupWrapStaleError unverändert durch (4c)
+    let migratedRooms = 0;
+    let uploaded = 0;
+    for (const roomId of roomIds) {
+      const events = await fetchRoomEvents(roomId);
+      const result = await migrateRoomFromCache(store, this.backupApi, roomId, events);
+      if (result.uploaded > 0) migratedRooms++;
+      uploaded += result.uploaded;
+    }
+    return { migratedRooms, uploaded };
+  }
+
+  async backupRecord(roomId: string, eventId: string, record: BackupRecordPlaintext): Promise<void> {
+    const store = this.store();
+    const backupKey = await store.getBackupKey();
+    if (!backupKey) return; // Vertrag: kein Sicherungsschlüssel eingerichtet, kein Fehler (3.1 gilt dann nicht)
+    const ciphertext = await encryptBackupRecord(backupKey, record);
+    await this.backupApi.putRecord(roomId, eventId, ciphertext);
+  }
+
+  async readBackup(roomId: string, opts?: { beforeSeq?: number; limit?: number }): Promise<OpenedBackupPage> {
+    const backupKey = await this.store().getBackupKey();
+    if (!backupKey) return { records: [], errors: [], hasMore: false, nextBeforeSeq: undefined };
+    return readRoomBackupPage(this.backupApi, backupKey, roomId, opts);
+  }
+
+  async rewrapForPasswordChange(oldPassword: string, newPassword: string): Promise<{ salt: string; wrapped: string; kdf_m: number; kdf_t: number; kdf_p: number } | undefined> {
+    const store = this.store();
+    let backupKey = await store.getBackupKey();
+    if (!backupKey) {
+      // Vertrag Abschnitt 3.4 Schritt 1 (sinngemäß): ohne lokalen Schlüssel zuerst die vorhandene Einpackung
+      // mit dem ALTEN Passwort öffnen. Scheitert das (404/410/falsches Passwort), gibt es nichts neu
+      // einzupacken — der Aufrufer ändert dann nur das Passwort (Vertrag: kein Blocker).
+      let wrap;
+      try {
+        wrap = await this.backupApi.getWrap("password");
+      } catch {
+        return undefined;
+      }
+      if (!wrap) return undefined;
+      try {
+        backupKey = await unwrapWithPassword(oldPassword, { kind: "password", salt: wrap.salt ? fromBase64Url(wrap.salt) : undefined, wrapped: fromBase64Url(wrap.wrapped), kdfM: wrap.kdf_m, kdfT: wrap.kdf_t, kdfP: wrap.kdf_p });
+      } catch {
+        return undefined;
+      }
+    }
+    const salt = generateSalt();
+    const newWrap = await wrapWithPassword(newPassword, salt, backupKey);
+    return {
+      salt: toBase64Url(newWrap.salt!),
+      wrapped: toBase64Url(newWrap.wrapped),
+      kdf_m: newWrap.kdfM!,
+      kdf_t: newWrap.kdfT!,
+      kdf_p: newWrap.kdfP!,
+    };
+  }
+
   /** Liefert den 32-Byte-Ed25519-Seed des Kontoschlüssels (für `sealAccountKey`, Vertrag Abschnitt 3:
    * "Klartext = … 32-Byte-Ed25519-Seed … nicht die 64-Byte-Form"). Der lokal gespeicherte Schlüssel kann
    * je nach erzeugender Umgebung 32 Byte (roher Seed, z. B. `@noble/curves`-Signaturpfad) oder eine
@@ -844,11 +975,11 @@ class E2EImpl implements E2E {
 }
 
 export function createE2E(api: { fetch: typeof fetch }): E2E {
-  return new E2EImpl(createE2EApi(api.fetch));
+  return new E2EImpl(createE2EApi(api.fetch), createBackupApi(api.fetch));
 }
 
 /** NUR für group.test.ts ("veraltete Epoche"): wie `createE2E`, aber mit Zugriff auf
  * `rotateOwnLeafForTests` (kein Teil des `E2E`-Interface, siehe dort). */
 export function createE2EForTests(api: { fetch: typeof fetch }): E2E & { rotateOwnLeafForTests(roomId: string): Promise<void> } {
-  return new E2EImpl(createE2EApi(api.fetch));
+  return new E2EImpl(createE2EApi(api.fetch), createBackupApi(api.fetch));
 }

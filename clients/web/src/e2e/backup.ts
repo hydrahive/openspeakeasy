@@ -137,6 +137,8 @@ export interface ServerBackupWrap {
 export interface BackupRecordRow {
   event_id: string;
   room_id: string;
+  /** seq des zugrundeliegenden Ereignisses (5d, Nachtrag): Grundlage für das Weiterblättern über before_seq. */
+  seq: number;
   ciphertext: string; // base64url
 }
 
@@ -453,15 +455,15 @@ export interface OpenedBackupPage {
   records: BackupRecordPlaintext[];
   errors: { event_id: string; error: unknown }[];
   hasMore: boolean;
+  /** `before_seq` für die nächste (ältere) Seite: kleinste seq dieser Seite; `undefined`, wenn sie leer ist. */
+  nextBeforeSeq: number | undefined;
 }
 
 /**
  * Liest EINE Seite der Sicherung eines Raums (5d) und öffnet jeden Datensatz sofort mit `backupKey`
  * (Abschnitt 6 Punkt 3: "Es lädt die Sicherung aller Räume … und zeigt sofort auch den Verlauf von vor
- * der Kopplung"). Kein eigenes Blättern über mehrere Seiten hinweg (Vertrag 5d: "Kein eigener seq-Raum …
- * ein Client, der schon weiß, ab welcher seq er den normalen Verlauf hat, fragt dieselbe Grenze ab") —
- * der Aufrufer (künftige Oberfläche, kennt die `seq` aus dem normalen Verlauf) steuert `opts.beforeSeq`
- * selbst für weitere Seiten.
+ * der Kopplung"). Weitere (ältere) Seiten holt der Aufrufer mit
+ * `opts.beforeSeq = nextBeforeSeq`, solange `hasMore` gilt.
  */
 export async function readRoomBackupPage(api: BackupApi, backupKey: Uint8Array, roomId: string, opts?: { beforeSeq?: number; limit?: number }): Promise<OpenedBackupPage> {
   const page = await api.getRecords(roomId, opts);
@@ -474,5 +476,6 @@ export async function readRoomBackupPage(api: BackupApi, backupKey: Uint8Array, 
       errors.push({ event_id: row.event_id, error: e });
     }
   }
-  return { records, errors, hasMore: page.hasMore };
+  const seqs = page.records.map((r) => r.seq).filter((n) => typeof n === "number");
+  return { records, errors, hasMore: page.hasMore, nextBeforeSeq: seqs.length > 0 ? Math.min(...seqs) : undefined };
 }

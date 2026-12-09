@@ -207,7 +207,7 @@ export function App() {
       )}
       {user && route.name === "password" && (
         <StandalonePage title="Passwort ändern">
-          <PasswordPage />
+          <PasswordPage e2e={e2e} />
         </StandalonePage>
       )}
       {user && route.name === "notify" && (
