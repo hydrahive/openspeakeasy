@@ -81,8 +81,8 @@ Es gibt **keine Kopfleiste und keine Fußzeile** mehr. Geräte, Passwort, Abmeld
 
 Angemeldet zeigt der Client vier Bereiche nebeneinander (an Discord und TeamSpeak angelehnt, Entwurf abgenommen):
 
-- **Server-Leiste** (ganz links, schmal): zeigt den Namen deines Servers als Kürzel. Es gibt heute nur den eigenen Server; mehrere Serverkonten in einem Client sind geplant (M7) und erscheinen hier gedämpft als Vorschau, siehe [Vorschau geplanter Funktionen](#vorschau-geplanter-funktionen).
-- **Kanalliste** (links daneben): deine **Räume** und **Direktnachrichten** in zwei Kategorien, mit Zähler-Abzeichen für Ungelesenes und Erwähnungen, dem gerade offenen Raum hervorgehoben. Ein **„+“ neben der Kategorie** öffnet einen Dialog: bei „Räume“ zum Anlegen eines Raums (nur Besitzer), bei „Direktnachrichten“ zur Suche nach einer Person. Darunter stehen, falls eingeschaltet, die gedämpften Einträge der [Vorschau geplanter Funktionen](#vorschau-geplanter-funktionen). Unten steht die **Nutzerleiste** mit deinem Namen, deiner Anwesenheit und dem Zahnrad-Menü.
+- **Server-Leiste** (ganz links, schmal): zeigt den Namen deines Servers als Kürzel. Es gibt heute nur den eigenen Server; mehrere Serverkonten in einem Client sind geplant (M7).
+- **Kanalliste** (links daneben): deine **Räume**, die **Sprachkanäle** und **Direktnachrichten** in eigenen Kategorien, mit Zähler-Abzeichen für Ungelesenes und Erwähnungen, dem gerade offenen Raum hervorgehoben. Ein **„+“ neben der Kategorie** öffnet einen Dialog: bei „Räume“ zum Anlegen eines Raums (nur Besitzer), bei „Sprachkanäle“ zum Anlegen eines Sprachkanals (nur Besitzer), bei „Direktnachrichten“ zur Suche nach einer Person. Unten steht die **Nutzerleiste** mit deinem Namen, deiner Anwesenheit und dem Zahnrad-Menü.
 - **Hauptbereich** (Mitte): Verlauf und Eingabefeld des gerade offenen Raums. Ohne offenen Raum zeigt er eine schlichte Begrüßung im selben Rahmen; das Anlegen eines Raums oder einer Direktnachricht läuft über die „+“-Knöpfe der Kanalliste. Der Hinweis „Nicht Ende-zu-Ende verschlüsselt“ steht hier (und während eines Gesprächs in der Anrufleiste), nicht mehr in einer app-weiten Fußzeile.
 - **Mitgliederliste** (rechts, nur bei Räumen, nicht bei Direktnachrichten): wer den Raum lesen darf, getrennt nach **Online** und **Offline**, mit Avatar (Initialen auf farbigem Grund) und Anwesenheitspunkt. Ein **Klick (oder Enter)** auf einen Eintrag öffnet die **Nutzerkarte** daneben: Name, Kennung, Anwesenheit und **Nachricht senden** (öffnet die Direktnachricht); bist du Besitzer, zusätzlich **Anrufen** (sofern dein Server das anbietet) und ein Bereich **Verwaltung** mit denselben Aktionen wie auf der [Verwaltungsseite](#verwaltung-nur-besitzer). Über dein **eigenes** Konto zeigt die Karte stattdessen die Ziele des Zahnrad-Menüs (Geräte, Passwort, Abmelden). **Escape** oder ein Klick daneben schließt die Karte.
 
@@ -136,6 +136,18 @@ Ein Gespräch gibt es nur **zu zweit** und nur mit jemandem, der gerade online i
 Was die Zeiten angeht: Nimmt niemand innerhalb von **30 Sekunden** an, endet das Klingeln („nicht angenommen“). Reißt während des Gesprächs bei jemandem die Verbindung ab, wartet der Server **10 Sekunden** und beendet das Gespräch dann.
 
 Ruft dich jemand an, während du selbst gerade bei ihm anklingelst, gilt das als **Annehmen**: Ihr seid sofort verbunden. Du kannst immer nur **ein** Gespräch gleichzeitig führen.
+
+### Sprachkanäle
+
+Ein Sprachkanal ist ein offener Raum zum Reden, wie bei TeamSpeak oder Discord: Wer drin ist, hört alle anderen. Er steht in der Kanalliste unter **Sprachkanäle**; darunter siehst du, wer gerade drin ist (ein grüner Rand zeigt, wer spricht, ein Mikrofon-Symbol, wer stumm ist) — auch, wenn du selbst nicht drin bist.
+
+1. **Anlegen (nur Besitzer):** „+“ neben **Sprachkanäle**, Namen eingeben. Sprachkanäle sind in dieser Version immer **offen**: Jedes Konto des Servers sieht sie und kann hinein. Private Sprachkanäle kommen später.
+2. **Betreten:** Klick auf den Kanal. Der Browser fragt beim ersten Mal nach dem **Mikrofon**. Unten erscheint die **Sprachleiste** mit dem Kanalnamen und „Verbunden“. Bist du gerade in einem 1:1-Gespräch, wird es dabei beendet (immer nur ein Gespräch). Ein Klick auf einen anderen Kanal wechselt dorthin.
+3. **Sprechen:** Voreinstellung ist **Sprachaktivierung**: Dein Mikrofon sendet nur, solange du sprichst. Ist es zu empfindlich oder schneidet es dich ab, stell unter **Einstellungen** die **Schwelle** ein; der Pegelbalken daneben zeigt live, wie laut dein Mikrofon gerade ist. Alternativ **Push-to-Talk**: Du sendest nur, solange du die Taste hältst (Voreinstellung **Leertaste**, unter „Taste“ frei wählbar). Die Taste wirkt nur, solange das OpenSpeakeasy-Fenster bzw. der Tab vorn ist und nicht gerade in einem Eingabefeld getippt wird — global (z. B. im Spiel) geht das im Browser nicht.
+4. **Stummschalten** schaltet dein Mikrofon ganz ab, egal welcher Modus; die anderen sehen das Symbol. Unter **Einstellungen** wählst du auch das **Mikrofon**. Die Einstellungen merkt sich dieser Browser.
+5. **Verlassen** beendet deine Teilnahme. Schließt du den Tab oder reißt die Verbindung ab, bleibst du noch **15 Sekunden** in der Liste stehen, dann gilt das als Verlassen.
+
+Grenzen: höchstens **25** Personen je Kanal; der Ton ist wie beim Anruf **nicht Ende-zu-Ende verschlüsselt** (Hinweis an der Sprachleiste) und läuft über den Medienserver deines Servers.
 
 ### Räume anlegen und Mitglieder verwalten (nur Besitzer)
 
@@ -204,20 +216,11 @@ Ein Besitzer kann **sich selbst nicht sperren**, und der **letzte aktive Besitze
 
 ### Noch nicht gebaut (geplant)
 
-Sprachkanäle, Kamera, Gruppenanrufe (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
-
-### Vorschau geplanter Funktionen
-
-Seit dieser Version zeigt der Client einen Teil der oben genannten, noch nicht gebauten Funktionen zusätzlich **direkt in der Kanal- und Server-Leiste**, damit du dir vorstellen kannst, wohin sich die Bedienung entwickelt — genau wie in der vom Auftraggeber abgenommenen Vorschau (Discord/TeamSpeak-Stil). Das ist **keine Attrappe**: Es gibt keine Live-Daten, keine erfundenen Teilnehmer und keinen Weg, in die Funktion hineinzuklicken.
-
-- **Was erscheint:** In der Kanalliste zusätzlich zu deinen echten Räumen und Direktnachrichten die Einträge „hilfe (Forum)“ (M4), die Kategorie **Sprache** mit „Hilfe“ und „Lounge“ (M3), die Kategorie **Zusammenarbeit** mit „Bildschirm teilen“ (M4), „Gemeinsamer Editor“ (M5) und „Fernhilfe“ (M6), sowie die Kategorie **Verwaltung** mit „Moderation & Bots“ (M4). In der Server-Leiste zusätzlich eine zweite, gedämpfte Server-Kachel und eine Kachel zum Anschließen eines weiteren Servers (beide M7, mehrere Serverkonten in einem Client). Föderation („gemeinsame Räume über Servergrenzen“, früher M8) ist **gestrichen** und erscheint nicht.
-- **Darstellung:** Alle geplanten Einträge sind **gedämpft** (blasser, entsättigt) und tragen ein **Meilenstein-Schild** (z. B. „M3“). Ein Klick öffnet nichts und führt nirgendwohin; er zeigt nur einen kurzen Hinweis wie „Kommt mit Meilenstein M3 (Sprachkanäle, Push-to-Talk, Konferenz). Noch nicht gebaut.“
-- **Ausschalten:** Im Menü der Nutzerleiste (Zahnrad) schaltet **Geplante Funktionen anzeigen** die Vorschau für dich ein oder aus. Voreinstellung ist **an**; deine Wahl merkt sich dieser Browser (lokal, nicht auf dem Server).
-- **Woher die Liste kommt:** Es ist eine feste Liste im Client (Kategorie, Name, Symbol, Meilenstein, Kurztext), keine Abfrage beim Server und keine Verbindung zu echten Daten.
+Private Sprachkanäle, Kamera (M3); Bildschirmfreigabe und Markierungen (M4); gemeinsamer Editor (M5). Der Stand je Funktion steht in der Funktionsmatrix des [Entwicklungsplans](../../plan/entwicklungsplan.md).
 
 ## Einstellungen
 
-Im Menü der Nutzerleiste gibt es die Seite **Hinweise** (siehe [Hinweise bei neuen Nachrichten](#hinweise-bei-neuen-nachrichten)). Das **Mikrofon** wählst du in der Anrufleiste während eines Gesprächs; die Wahl merkt sich der Browser auf diesem Gerät. Lautsprecher-Auswahl und Push-to-Talk gibt es noch nicht.
+Im Menü der Nutzerleiste gibt es die Seite **Hinweise** (siehe [Hinweise bei neuen Nachrichten](#hinweise-bei-neuen-nachrichten)). Das **Mikrofon** wählst du in der Anrufleiste während eines Gesprächs; die Wahl merkt sich der Browser auf diesem Gerät. Für Sprachkanäle stehen Modus (Sprachaktivierung oder Push-to-Talk), Taste, Schwelle und Mikrofon unter **Einstellungen** in der Sprachleiste (siehe [Sprachkanäle](#sprachkanäle)). Eine Lautsprecher-Auswahl gibt es noch nicht.
 
 ## Berechtigungen und Datenschutz
 

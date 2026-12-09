@@ -4,6 +4,8 @@ import { errorText } from "../../components/ui";
 import { formatCount, type UnreadApi } from "../../unread";
 import { presenceLabel } from "../../presence";
 import { IconDirectMessage, IconPhone, IconRoom, IconSend, type IconProps } from "../../icons/Icons";
+import type { Realtime } from "../../realtime";
+import { initialVoiceParticipantsByRoom, withUpdatedRoom, type VoiceParticipantsByRoom } from "../../voice/participants";
 
 /** Lädt die Mitgliederliste eines Raums (dieselbe Schnittstelle wie die Mitgliederspalte), um aus einer
  * Konto-Kennung („@name:server“) den Anzeigenamen (Fallback: Benutzername) für die Nachrichtenliste
@@ -50,6 +52,21 @@ export function useRoomsState(unread: UnreadApi): { rooms: RoomInfo[] | null; er
     if (known >= 0 && live > known) void load();
   }, [known, live, load]);
   return { rooms, error, reload: load };
+}
+
+/** Teilnehmerstand ALLER sichtbaren Sprachkanäle (M3 S1 Vertrag Abschnitt 2/3), für die Seitenleiste:
+ * Ausgangsstand aus den geladenen Räumen (`voice.participants`), danach laufend über
+ * `voice_participants` aktuell gehalten — auch für Kanäle, in denen man selbst nicht drin ist. */
+export function useVoiceParticipants(rt: Realtime | null, rooms: RoomInfo[] | null): VoiceParticipantsByRoom {
+  const [map, setMap] = useState<VoiceParticipantsByRoom>({});
+  useEffect(() => {
+    if (rooms) setMap(initialVoiceParticipantsByRoom(rooms));
+  }, [rooms]);
+  useEffect(() => {
+    if (!rt) return;
+    return rt.watchVoiceParticipants((m) => setMap((cur) => withUpdatedRoom(cur, m.roomId, m.participants)));
+  }, [rt]);
+  return map;
 }
 
 /** Startet einen Anruf; zeigt den Fehler als Text, bis der Nutzer ihn bestätigt (einfachstes Muster: window.alert

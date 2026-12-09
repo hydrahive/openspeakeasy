@@ -19,7 +19,9 @@ export const VOICE_SETTINGS_KEY = "openspeakeasy.voice.settings.v1";
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   mode: "voice-activity",
   pttKey: DEFAULT_PTT_KEY,
-  threshold: 0.1,
+  // RMS 0.02 ≈ −34 dBFS: normale Sprache am Headset/Laptop-Mikrofon liegt meist darüber, Raumrauschen
+  // darunter. 0.1 (−20 dBFS) war zu hoch — leiseres Sprechen kam gar nicht durch.
+  threshold: 0.02,
   micId: null,
 };
 

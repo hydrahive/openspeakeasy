@@ -4,8 +4,9 @@ import { Avatar, Button, ErrorBox, errorText, Field, Form } from "../../componen
 import { navigate } from "../../route";
 import { countFor, type UnreadApi } from "../../unread";
 import { isOnline, type Online } from "../../presence";
-import { IconDirectMessage, IconGear, IconPlus, IconRoom } from "../../icons/Icons";
-import { CallButton, Counts, Dot, EmptyState, type StartCall, useRoomsState } from "./shared";
+import { IconDirectMessage, IconGear, IconMic, IconPlus, IconRoom, IconVoiceChannel } from "../../icons/Icons";
+import { CallButton, Counts, Dot, EmptyState, type StartCall, useRoomsState, useVoiceParticipants } from "./shared";
+import type { Realtime } from "../../realtime";
 // Reiner Typ-Import (verschwindet beim Kompilieren): Sidebar.tsx referenziert ts-mls dadurch NICHT, der
 // dynamische import() bleibt allein in e2eDevice.ts (Vertrag "Nur src/e2e/ importiert ts-mls").
 import type { E2E } from "../../e2e";
@@ -114,6 +115,47 @@ export function CreateRoomDialogContent({ onDone, e2e }: { onDone: () => void; e
   );
 }
 
+/** Formular „Sprachkanal anlegen“ im Dialog hinter dem „+“ neben der Kategorie „Sprachkanäle“ (M3 S1
+ * Vertrag Abschnitt 1): nur ein Name, immer `visibility: "community"` + `kind: "voice"` — anders als
+ * bei normalen Räumen gibt es hier keine Sichtbarkeits-Wahl (private Sprachkanäle kommen später,
+ * Vertrag Abschnitt 7). */
+function CreateVoiceChannelDialogContent({ onDone }: { onDone: () => void }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function create() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const { room } = await api.createRoom(name, "community", false, "voice");
+      setName("");
+      onDone();
+      navigate("/raum/" + encodeURIComponent(room.room_id));
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <h2>Sprachkanal anlegen</h2>
+      <Form label="Sprachkanal anlegen" onSubmit={() => void create()}>
+        <Field name="voice_name" label="Name" value={name} onChange={setName} />
+        <ErrorBox error={err} />
+        <div className="row end">
+          <Button type="submit" kind="primary" busy={busy}>
+            Sprachkanal anlegen
+          </Button>
+          <Button onClick={onDone}>Abbrechen</Button>
+        </div>
+      </Form>
+    </>
+  );
+}
+
 /** Schmale Kanalliste links (Discord/TeamSpeak-Stil der abgenommenen Vorschau, Klasse "side"): Räume und
  * Direktnachrichten in eigenen Kategorien, mit Zähler-Abzeichen; die aktuell offene Seite ist markiert.
  * „+“ neben der Kategorie öffnet den passenden Dialog (Raum anlegen bzw. Direktnachricht beginnen). Die
@@ -131,6 +173,9 @@ export function Sidebar({
   callBusy,
   e2eReady,
   e2e,
+  rt,
+  activeVoiceRoomId,
+  onJoinVoice,
 }: {
   user: User;
   unread: UnreadApi;
@@ -147,12 +192,30 @@ export function Sidebar({
   /** Dieselbe Sitzung wie `e2eReady` (`null` genau dann, wenn `e2eReady` falsch ist) — für `foundGroup`
    * nach dem Anlegen eines verschlüsselten Raums (M2 S3 Auftrag Punkt 1). */
   e2e: E2E | null;
+  /** Für `voice_participants` (M3 S1 Vertrag Abschnitt 3): die Seitenleiste zeigt Teilnehmer auch
+   * für Kanäle, in denen man selbst nicht drin ist, also unabhängig von `useVoiceChannel`. */
+  rt: Realtime | null;
+  /** room_id des Sprachkanals, dem dieser Tab gerade beigetreten ist, oder `null`. */
+  activeVoiceRoomId: string | null;
+  /** Klick auf einen Sprachkanal: beitreten (App.tsx hält den eigentlichen `useVoiceChannel`-Zustand). */
+  onJoinVoice: (roomId: string, roomName: string) => Promise<void>;
 }) {
   const { rooms } = useRoomsState(unread);
-  const roomsOnly = (rooms ?? []).filter((r) => r.kind !== "dm");
+  const voiceParticipants = useVoiceParticipants(rt, rooms);
+  const roomsOnly = (rooms ?? []).filter((r) => r.kind === "room");
+  const voiceChannels = (rooms ?? []).filter((r) => r.kind === "voice");
   const dms = (rooms ?? []).filter((r) => r.kind === "dm");
-  const [dialog, setDialog] = useState<"room" | "dm" | null>(null);
+  const [dialog, setDialog] = useState<"room" | "dm" | "voice" | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [voiceJoinError, setVoiceJoinError] = useState<string | null>(null);
+  async function joinVoice(roomId: string, roomName: string) {
+    setVoiceJoinError(null);
+    try {
+      await onJoinVoice(roomId, roomName);
+    } catch (e) {
+      setVoiceJoinError(e instanceof Error ? e.message : "Beitritt fehlgeschlagen.");
+    }
+  }
   return (
     <nav className="side" aria-label="Kanäle">
       <h2>{serverName || "Server"}</h2>
@@ -188,6 +251,54 @@ export function Sidebar({
             );
           })}
         </ul>
+        <div className="cat">
+          <span>Sprachkanäle</span>
+          {user.role === "owner" && (
+            <button type="button" className="linklike add" aria-label="Sprachkanal anlegen" title="Sprachkanal anlegen" onClick={() => setDialog("voice")}>
+              <IconPlus aria-hidden="true" size={16} />
+            </button>
+          )}
+        </div>
+        <ul className="ch-list voice-list" aria-label="Sprachkanäle">
+          {voiceChannels.map((r) => {
+            const parts = voiceParticipants[r.room_id] ?? r.voice?.participants ?? [];
+            return (
+              <li key={r.room_id} className="ch-item voice-item">
+                <button
+                  type="button"
+                  className={"ch linklike" + (activeVoiceRoomId === r.room_id ? " act" : "")}
+                  onClick={() => void joinVoice(r.room_id, r.name)}
+                  aria-pressed={activeVoiceRoomId === r.room_id}
+                  title="Sprachkanal betreten"
+                >
+                  <span className="ic">
+                    <IconVoiceChannel aria-hidden="true" />
+                  </span>
+                  <span className="label">{r.name}</span>
+                </button>
+                {parts.length > 0 && (
+                  <ul className="voice-participants" aria-label={`Teilnehmer in ${r.name}`}>
+                    {parts.map((p) => (
+                      <li key={p.username} className={"voice-participant" + (p.speaking ? " speaking" : "")}>
+                        <span className="label">{p.username}</span>
+                        {p.muted && (
+                          <span role="img" aria-label="Stumm" title="Stumm">
+                            <IconMic aria-hidden="true" size={13} />
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {voiceJoinError && (
+          <p className="hint warn" role="alert">
+            {voiceJoinError}
+          </p>
+        )}
         <div className="cat">
           <span>Direktnachrichten</span>
           <button type="button" className="linklike add" aria-label="Direktnachricht beginnen" title="Direktnachricht beginnen" onClick={() => setDialog("dm")}>
@@ -265,6 +376,11 @@ export function Sidebar({
           <div className="row end">
             <Button onClick={() => setDialog(null)}>Schließen</Button>
           </div>
+        </dialog>
+      )}
+      {dialog === "voice" && (
+        <dialog open aria-label="Sprachkanal anlegen">
+          <CreateVoiceChannelDialogContent onDone={() => setDialog(null)} />
         </dialog>
       )}
     </nav>

@@ -429,3 +429,12 @@ main.standalone.auth-screen { --auth-panel: clamp(380px, 36vw, 540px); position:
 .radio-group { border: 0; padding: 0; margin: 0 0 .75rem; display: grid; gap: .35rem; }
 .radio-group legend { font-weight: 600; margin-bottom: .35rem; }
 label.checkbox { display: block; margin: .35rem 0; }
+
+/* Sprachkanäle (M3 S1) */
+.ch-item.voice-item { flex-direction: column; align-items: stretch; }
+.ch.linklike { background: none; border: 0; font: inherit; text-align: left; width: 100%; }
+.voice-participants { list-style: none; margin: 0 0 4px 26px; padding: 0; display: grid; gap: 2px; }
+.voice-participant { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--mu); padding: 1px 6px; border-radius: 10px; border: 2px solid transparent; }
+.voice-participant.speaking { border-color: var(--ok); color: inherit; }
+.voice-settings { margin-top: .5rem; display: grid; gap: .5rem; }
+.voice-settings meter { width: 100%; }

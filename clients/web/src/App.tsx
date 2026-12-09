@@ -17,8 +17,10 @@ import { useOnline } from "./presence";
 import { CallBar, CallEndedNotice, IncomingCallBanner, useCallSession, useMicDevices } from "./components/Calls";
 import { AuthScreen } from "./components/AuthScreen";
 import { PairingBanner } from "./components/Pairing";
+import { VoiceBar, VoiceErrorNotice } from "./components/VoiceBar";
 import { Logo } from "./icons/Logo";
 import { useE2EDevice } from "./e2eDevice";
+import { useVoiceChannel } from "./voice/useVoiceChannel";
 
 type Auth = { state: "loading" } | { state: "anonymous" } | { state: "user"; user: User } | { state: "error"; message: string };
 
@@ -97,6 +99,12 @@ export function App() {
   const callSession = useCallSession(callsEnabled ? rt : null, me, iceServers);
   const micDevices = useMicDevices(callSession.media !== "idle");
 
+  // Sprachkanäle (M3 S1): eigener Hook, unabhängig von der 1:1-Anrufsitzung (ein Konto ist nie in
+  // beidem gleichzeitig — der Server beendet ein laufendes Gespräch beim Beitritt zu einem Kanal,
+  // das zeigt sich über die normale Anrufleiste/call_state, siehe useVoiceChannel.ts).
+  const voiceChannel = useVoiceChannel(rt, me, iceServers);
+  const voiceMicDevices = useMicDevices(voiceChannel.view !== null);
+
   const signedIn = (u: User) => {
     setAuth({ state: "user", user: u });
     // Nach Anmeldung oder Registrierung den Verlaufseintrag ersetzen: Er kann ein Einladungstoken enthalten,
@@ -158,6 +166,10 @@ export function App() {
       {user && callsEnabled && (
         <CallEndedNotice reason={callSession.view.endedReason} micError={callSession.micError} onDismissReason={callSession.dismissEndedReason} onDismissMicError={callSession.dismissMicError} />
       )}
+      {user && voiceChannel.view && (
+        <VoiceBar view={voiceChannel.view} onLeave={voiceChannel.leave} onToggleMute={voiceChannel.toggleMute} onUpdateSettings={voiceChannel.updateSettings} devices={voiceMicDevices} level={voiceChannel.level} />
+      )}
+      {user && <VoiceErrorNotice micError={voiceChannel.view?.micError ?? null} onDismiss={voiceChannel.dismissMicError} />}
       {user && <PairingBanner e2e={e2e} paired={paired} refreshPaired={refreshPaired} />}
       {!user && (
         <AuthScreen>{route.name === "invite" ? <Register token={route.token} serverName={serverName} onDone={signedIn} /> : <Login serverName={serverName} onDone={signedIn} />}</AuthScreen>
@@ -200,6 +212,9 @@ export function App() {
             callBusy={callSession.view.call !== null}
             e2eReady={e2e !== null}
             e2e={e2e}
+            rt={rt}
+            activeVoiceRoomId={voiceChannel.view?.roomId ?? null}
+            onJoinVoice={voiceChannel.join}
           />
           <main className="room-main">
             {(route.name === "home" || route.name === "login" || route.name === "invite") && <RoomList user={user} unread={unread} />}

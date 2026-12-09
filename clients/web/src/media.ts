@@ -73,6 +73,36 @@ export function listInputDevices(devices: Iterable<{ kind: string; deviceId: str
   return out;
 }
 
+/**
+ * Hängt einen eingehenden Audiostream an ein neues, unsichtbares `<audio autoplay>`-Element im
+ * Dokument (gemeinsame Funktion für Calls.tsx und useVoiceChannel.ts, M3 S1 Auftrag Punkt 2: "Code
+ * WIEDERVERWENDEN, nicht kopieren"). `dataAttr`/`dataValue` markieren das Element (z. B.
+ * `data-speakeasy-call="<call_id>"` oder `data-speakeasy-voice="<room_id>"`), damit der Aufrufer es
+ * beim Aufräumen gezielt per `querySelectorAll` wiederfindet und entfernt. Bei einer Autoplay-Sperre
+ * (play() scheitert) ruft `onBlocked` den Aufrufer auf, der dann z. B. einen "Ton aktivieren"-Knopf
+ * zeigt (T10).
+ */
+export function attachRemoteAudio(stream: MediaStream, dataAttr: string, dataValue: string, onBlocked?: () => void): HTMLAudioElement {
+  const el = document.createElement("audio");
+  el.autoplay = true;
+  el.srcObject = stream;
+  el.dataset[dataAttr] = dataValue;
+  document.body.appendChild(el);
+  el.addEventListener("emptied", () => el.remove());
+  // T10: `autoplay` allein reicht nicht — manche Browser (vor allem Mobilgeräte) blockieren die
+  // Wiedergabe trotzdem stillschweigend. play() explizit aufrufen und den Fehler auswerten.
+  void el.play().catch((err: unknown) => {
+    onBlocked?.();
+    const name = err instanceof Error ? err.name : "";
+    if (name !== "NotAllowedError") {
+      // Ein anderer Fehler (kein Decoder, Stream schon beendet, …) ist kein Autoplay-Problem —
+      // trotzdem onBlocked aufrufen, der Knopf hilft auch hier (ruft play() erneut auf).
+      console.warn("Audiowiedergabe fehlgeschlagen:", err);
+    }
+  });
+  return el;
+}
+
 /** Zustände, die MediaCall nach außen meldet. */
 export type MediaCallState = "connecting" | "connected" | "reconnecting" | "failed" | "closed";
 
@@ -236,6 +266,14 @@ export class MediaCall {
   setMuted(muted: boolean): void {
     const sender = this.pc.getSenders().find((s) => s.track?.kind === "audio");
     if (sender?.track) sender.track.enabled = !muted;
+  }
+
+  /** Der ausgehende Mikrofon-Track für Sprecherkennung (M3 S1: `createSpeakingDetector` braucht den
+   * `MediaStream`). `null`, solange kein Mikrofon offen ist (vor `start()` oder nach `close()`). Für
+   * Sprachkanäle steuert `useVoiceChannel` `track.enabled` über `setMuted(!enabled)` — `setMuted`
+   * heißt hier technisch nur "Track aus", die Protokoll-Semantik "stumm" bleibt Sache des Aufrufers. */
+  localMediaStream(): MediaStream | null {
+    return this.localStream;
   }
 
   /** Die aktuell gewählte Verbindungsroute (Plan E2 Schritt 3). */

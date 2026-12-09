@@ -98,12 +98,20 @@ export interface Member {
   owner: boolean;
 }
 
+/** Ein Teilnehmer eines Sprachkanals (M3 S1 Vertrag Abschnitt 1/2), wie vom Server gemeldet. */
+export interface VoiceParticipant {
+  username: string;
+  muted: boolean;
+  speaking: boolean;
+}
+
 export interface RoomInfo {
   room_id: string;
   name: string;
   visibility: "community" | "private";
-  /** "dm": Direktnachricht mit genau zwei Konten; `peer` ist dann das andere Konto. */
-  kind: "room" | "dm";
+  /** "dm": Direktnachricht mit genau zwei Konten (`peer` gesetzt); "voice": offener Sprachkanal
+   * (M3 S1), keine Ereigniskette, dafür `voice.participants`. */
+  kind: "room" | "dm" | "voice";
   peer?: Peer;
   created_at: number;
   last_seq: number;
@@ -116,6 +124,9 @@ export interface RoomInfo {
   /** M2 S2: `true`, wenn dieser Raum eine Ende-zu-Ende verschlüsselte DM ist (dauerhaft, beim Anlegen
    * festgelegt, siehe `openDM`). Nur bei `kind === "dm"` jemals `true`. */
   mls_enabled: boolean;
+  /** Nur bei `kind === "voice"`: aktueller Teilnehmerstand beim Laden; danach hält
+   * `watchVoiceParticipants` (realtime.ts) ihn über `voice_participants` aktuell. */
+  voice?: { participants: VoiceParticipant[] };
 }
 
 /** Antwort auf das Hochladen: genau diese vier Angaben gehören in `content.attachments` der Nachricht. */
@@ -278,8 +289,11 @@ export const api = {
   revokeInvite: (id: number) => request<void>("DELETE", `/api/v1/invites/${id}`),
   rooms: () => request<{ rooms: RoomInfo[] }>("GET", "/api/v1/rooms"),
   /** `e2e: true` (M2 S3, Vertrag Abschnitt 1) macht einen `private`-Raum verschlüsselt; nur zusammen mit
-   * `visibility: "private"` sinnvoll (bei `community` lehnt der Server mit `400 invalid_input` ab). */
-  createRoom: (name: string, visibility: string, e2e?: boolean) => request<{ room: RoomInfo }>("POST", "/api/v1/rooms", e2e ? { name, visibility, e2e: true } : { name, visibility }),
+   * `visibility: "private"` sinnvoll (bei `community` lehnt der Server mit `400 invalid_input` ab).
+   * `kind: "voice"` (M3 S1 Vertrag Abschnitt 1) legt einen offenen Sprachkanal an; nur zusammen mit
+   * `visibility: "community"` sinnvoll (sonst `400 invalid_input`, Feld `kind`). */
+  createRoom: (name: string, visibility: string, e2e?: boolean, kind?: "room" | "voice") =>
+    request<{ room: RoomInfo }>("POST", "/api/v1/rooms", { name, visibility, ...(e2e ? { e2e: true } : {}), ...(kind ? { kind } : {}) }),
   /** Verlässt einen privaten Raum (M2 S3 Vertrag Abschnitt 5); nicht für Community-Räume oder DMs. */
   leaveRoom: (room: string) => request<void>("POST", `/api/v1/rooms/${encodeURIComponent(room)}/leave`),
   /** Die jüngsten Ereignisse (before = 0) oder die davor. Aufsteigend sortiert. */
