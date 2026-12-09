@@ -41,6 +41,10 @@ export interface AdminUser {
   created_at: string;
   last_login_at?: string;
   active_sessions: number;
+  /** M2 S5 Vertrag Abschnitt 4d/9: ob eine Verlaufssicherung mit Wiederherstellungsschlüssel existiert —
+   * Grundlage der Warnung vor `reset-password` (`false` auch, wenn die Ende-zu-Ende-Verschlüsselung auf
+   * diesem Server gar nicht läuft). */
+  has_recovery_key: boolean;
 }
 
 /** Agenten S1 (Vertrag A4): ein Schlüssel eines eigenen Agenten (Zeiten in ms, wie der Server sie liefert). */

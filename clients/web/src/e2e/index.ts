@@ -40,14 +40,17 @@ import {
   ensureBackupKey,
   migrateRoomFromCache,
   readRoomBackupPage,
+  BackupWrapStaleError,
   type BackupApi,
   type BackupRecordPlaintext,
   type BackupSourceEvent,
   type OpenedBackupPage,
+  type ServerBackupWrap,
 } from "./backup";
-import { unwrapWithPassword, wrapWithPassword, generateSalt } from "./backupKey";
+import { unwrapWithPassword, unwrapWithRecoveryKey, wrapWithPassword, wrapWithRecoveryKey, generateSalt, generateRecoveryKey, formatRecoveryKey, parseRecoveryKey, type BackupWrap } from "./backupKey";
 
 export type { BackupRecordPlaintext, BackupSourceEvent, OpenedBackupPage };
+export { BackupWrapStaleError };
 
 export type { DeviceId, DeviceInfo, VerifiedDeviceList };
 export type { DecryptResult, MLSCiphertext, MLSCommitEvent, ProcessCommitResult };
@@ -245,6 +248,34 @@ export interface E2E {
    * eingerichtet) — dann ändert der Aufrufer nur das Passwort, ohne Sicherung (Vertrag: kein Blocker für die
    * eigentliche Passwortänderung). */
   rewrapForPasswordChange(oldPassword: string, newPassword: string): Promise<{ salt: string; wrapped: string; kdf_m: number; kdf_t: number; kdf_p: number } | undefined>;
+
+  /** Vertrag Abschnitt 4b ("Mit einem Wiederherstellungsschlüssel"): erzeugt einen neuen 32-Byte-
+   * Wiederherstellungsschlüssel, packt den (schon vorhandenen, über `hasBackupKey()` geprüften)
+   * Sicherungsschlüssel damit ein und schreibt die `recovery`-Einpackung (5f, ERSETZT eine vorhandene
+   * vollständig — "ersetzt die alte Einpackung vollständig, der alte Schlüssel öffnet danach nichts
+   * mehr"). Liefert den Wiederherstellungsschlüssel als lesbaren Text (`formatRecoveryKey`) — EINMAL,
+   * wie der Vertrag verlangt ("einmalige Anzeige … wird nicht erneut angezeigt"); diese Methode selbst
+   * hält ihn nicht vor, der Aufrufer (Oberfläche) muss ihn sofort zeigen. Wirft `E2EError("storage", …)`,
+   * wenn dieses Gerät (noch) keinen Sicherungsschlüssel hat (`hasBackupKey()` falsch) — ohne
+   * Sicherungsschlüssel gibt es nichts einzupacken. */
+  createRecoveryKey(): Promise<string>;
+  /** Vertrag Abschnitt 4b ("Widerrufen"): löscht die `recovery`-Einpackung (5g), idempotent. Die
+   * `password`-Einpackung bleibt unberührt (5g: "Nur recovery löschbar"). */
+  deleteRecoveryKey(): Promise<void>;
+  /** Hat dieses KONTO (nicht nur dieses Gerät) eine `recovery`-Einpackung? Für die Statusanzeige
+   * (Vertrag Abschnitt 9: "falls vorhanden: Erzeugt am … [Widerrufen]") — ein Netzwerkzugriff (5e), weil
+   * eine andere Einrichtung (ein anderes Gerät) den Wiederherstellungsschlüssel erzeugt haben könnte.
+   * Liefert zusätzlich `updatedAt`, falls vorhanden. */
+  hasRecoveryKey(): Promise<{ has: boolean; updatedAt?: string }>;
+  /** Vertrag Abschnitt 6 Punkt 3 ("Alle Geräte weg"): Für ein Gerät OHNE Kontoschlüssel/Kopplung — holt
+   * die `password`- bzw. `recovery`-Einpackung (5e), öffnet sie mit dem übergebenen Geheimnis und
+   * speichert den Sicherungsschlüssel lokal (`putBackupKey`). Danach liefert `hasBackupKey()` `true` und
+   * `readBackup` funktioniert, OHNE dass dieses Gerät an neuen Gruppennachrichten teilnehmen kann (das
+   * bleibt S6-Kopplung bzw. Abschnitt 7 vorbehalten — diese Methode fasst `account`/den Kontoschlüssel
+   * nicht an). Wirft `BackupWrapStaleError` unverändert durch (Vertrag 4c: "Kennst du dein ALTES Passwort
+   * noch?" — der Aufrufer fragt dann erneut, dieses Mal mit `{password: <altes Passwort>}`), `E2EError`
+   * bei falschem Geheimnis oder `404 not_found` (keine Einpackung dieser Art). */
+  restoreFromBackup(secret: { password: string } | { recoveryKey: string }): Promise<void>;
 }
 
 /** Ergebnis von `lookupPairing` (Endpunkt 2c) — alles, was `approvePairing` ohne weiteren Netzwerkzugriff
@@ -958,6 +989,49 @@ class E2EImpl implements E2E {
       kdf_t: newWrap.kdfT!,
       kdf_p: newWrap.kdfP!,
     };
+  }
+
+  async createRecoveryKey(): Promise<string> {
+    const backupKey = await this.store().getBackupKey();
+    if (!backupKey) throw new E2EError("storage", "Dieses Gerät hat (noch) keinen Sicherungsschlüssel.");
+    const recoveryKey = generateRecoveryKey();
+    const wrap = await wrapWithRecoveryKey(recoveryKey, backupKey);
+    // Vertrag 5f: "Ersetzt die vorhandene Einpackung dieser Art vollständig" — KEIN create_only (anders
+    // als beim allerersten password-Einpacken in ensureBackupKey, Abschnitt 3.4 Schritt 2): hier erzeugt
+    // der Nutzer BEWUSST einen neuen Wiederherstellungsschlüssel, ein vorhandener soll ersetzt werden.
+    await this.backupApi.putWrap({ kind: "recovery", wrapped: toBase64Url(wrap.wrapped), createOnly: false });
+    return formatRecoveryKey(recoveryKey);
+  }
+
+  async deleteRecoveryKey(): Promise<void> {
+    await this.backupApi.deleteRecoveryWrap();
+  }
+
+  async hasRecoveryKey(): Promise<{ has: boolean; updatedAt?: string }> {
+    let wrap: ServerBackupWrap | undefined;
+    try {
+      wrap = await this.backupApi.getWrap("recovery");
+    } catch (e) {
+      // wrap_stale (410) gilt nur für kind=password (Vertrag 5e) — bei recovery kann das nicht auftreten;
+      // ein anderer Fehler (Netzwerk) heißt hier vorsichtshalber "nicht vorhanden", kein Absturz der Statusanzeige.
+      if (e instanceof BackupWrapStaleError) throw e;
+      return { has: false };
+    }
+    return wrap ? { has: true, updatedAt: wrap.updated_at } : { has: false };
+  }
+
+  async restoreFromBackup(secret: { password: string } | { recoveryKey: string }): Promise<void> {
+    const kind: "password" | "recovery" = "recoveryKey" in secret ? "recovery" : "password";
+    const wrap = await this.backupApi.getWrap(kind); // wirft BackupWrapStaleError unverändert durch (4c), undefined bei 404
+    if (!wrap) throw new E2EError("storage", `Keine ${kind === "password" ? "Passwort-" : "Wiederherstellungs-"}Einpackung für dieses Konto vorhanden.`);
+    const backupWrap: BackupWrap = { kind, salt: wrap.salt ? fromBase64Url(wrap.salt) : undefined, wrapped: fromBase64Url(wrap.wrapped), kdfM: wrap.kdf_m, kdfT: wrap.kdf_t, kdfP: wrap.kdf_p };
+    // Vertrag 4c ("Kennst du dein ALTES Passwort noch?"): Dieselbe Methode mit `{password: <altes Passwort>}`
+    // erneut aufgerufen öffnet genauso die (weiterhin vorhandene) alte Einpackung — kein dritter Zweig nötig.
+    const backupKey = "recoveryKey" in secret ? await unwrapWithRecoveryKey(parseRecoveryKey(secret.recoveryKey), backupWrap) : await unwrapWithPassword(secret.password, backupWrap);
+    // Vertrag: "Ein vorhandener Sicherungsschlüssel wird nie durch einen neuen ersetzt" (Abschnitt 2) —
+    // dasselbe gilt sinngemäß hier: hat dieses Gerät schon einen (z. B. zweiter Aufruf), einfach überschreiben
+    // ist unbedenklich, weil es derselbe Kontoschlüssel ist (eine Einpackung öffnet immer denselben Wert).
+    await this.store().putBackupKey(backupKey);
   }
 
   /** Liefert den 32-Byte-Ed25519-Seed des Kontoschlüssels (für `sealAccountKey`, Vertrag Abschnitt 3:

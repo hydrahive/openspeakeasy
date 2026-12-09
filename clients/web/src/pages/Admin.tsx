@@ -198,7 +198,7 @@ function UserTable({ users, onChanged }: { users: AdminUser[]; onChanged: () => 
 function UserRow({ u, onChanged }: { u: AdminUser; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<"disable" | "sessions" | null>(null);
+  const [confirm, setConfirm] = useState<"disable" | "sessions" | "reset" | null>(null);
   const [newPassword, setNewPassword] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -217,6 +217,7 @@ function UserRow({ u, onChanged }: { u: AdminUser; onChanged: () => Promise<void
   }
 
   async function resetPw() {
+    setConfirm(null);
     setBusy(true);
     setError(null);
     setNewPassword(null);
@@ -273,9 +274,18 @@ function UserRow({ u, onChanged }: { u: AdminUser; onChanged: () => Promise<void
               Anmeldesperre aufheben
             </Button>
           )}
-          <Button busy={busy} onClick={() => void resetPw()}>
-            Passwort zurücksetzen
-          </Button>
+          {confirm === "reset" ? (
+            <>
+              <Button kind="danger" busy={busy} onClick={() => void resetPw()}>
+                Wirklich zurücksetzen
+              </Button>
+              <Button onClick={() => setConfirm(null)}>Abbrechen</Button>
+            </>
+          ) : (
+            <Button busy={busy} onClick={() => setConfirm("reset")}>
+              Passwort zurücksetzen
+            </Button>
+          )}
           {confirm === "sessions" ? (
             <>
               <Button kind="danger" busy={busy} onClick={() => void run(() => adminApi.endSessions(u.username))}>
@@ -288,6 +298,19 @@ function UserRow({ u, onChanged }: { u: AdminUser; onChanged: () => Promise<void
           )}
         </td>
       </tr>
+      {confirm === "reset" && (
+        <tr>
+          <td colSpan={6}>
+            {/* M2 S5 Vertrag 4d/9: Warnung VOR der Bestätigung, kein Verbot. Als Zeile statt window.confirm,
+                damit sie im Desktop-Client und im Browsertest sichtbar ist. */}
+            <p className={u.has_recovery_key ? "hint" : "error-box"} role={u.has_recovery_key ? undefined : "alert"}>
+              {u.has_recovery_key
+                ? "Alle Geräte dieses Kontos werden abgemeldet. Der verschlüsselte Verlauf bleibt über den Wiederherstellungsschlüssel der Person lesbar."
+                : "Dieses Konto hat keinen Wiederherstellungsschlüssel. Setzt du das Passwort zurück, kann der verschlüsselte Verlauf verloren gehen, falls sich kein bereits gekoppeltes Gerät dieses Kontos mehr anmeldet."}
+            </p>
+          </td>
+        </tr>
+      )}
       {(error || newPassword) && (
         <tr>
           <td colSpan={6}>
