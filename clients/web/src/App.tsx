@@ -7,6 +7,7 @@ import { Devices } from "./pages/Devices";
 import { Invites } from "./pages/Invites";
 import { Login } from "./pages/Login";
 import { PasswordPage } from "./pages/Password";
+import { BackupPage } from "./pages/Backup";
 import { NotifyPage } from "./pages/Notify";
 import { Register } from "./pages/Register";
 import { Setup } from "./pages/Setup";
@@ -208,6 +209,11 @@ export function App() {
       {user && route.name === "password" && (
         <StandalonePage title="Passwort ändern">
           <PasswordPage e2e={e2e} />
+        </StandalonePage>
+      )}
+      {user && route.name === "backup" && (
+        <StandalonePage title="Sicherung">
+          <BackupPage e2e={e2e} />
         </StandalonePage>
       )}
       {user && route.name === "notify" && (

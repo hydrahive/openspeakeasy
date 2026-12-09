@@ -190,7 +190,9 @@ Damit du deinen verschlüsselten Verlauf nicht verlierst, legt jedes deiner Ger�
 - **Passwort ändern:** Die Sicherung zieht automatisch mit.
 - **Löschen:** Löschst du eine Nachricht, löscht der Server sie auch aus der Sicherung, bei allen.
 - **Ehrliche Grenze:** Die Sicherung schützt dich, wenn die Datenbank des Servers gestohlen oder versehentlich veröffentlicht wird. Sie schützt dich **nicht** vor einem Betreiber, der absichtlich Schadcode ausliefert oder dein Passwort beim Anmelden mitschneidet; das kann er bei einem Web-Client ohnehin. Näheres im [Vertrag M2 S5](../../entwicklung/m2-s5-vertrag.md), Abschnitt 10.
-- **Noch nicht in der Oberfläche:** Wiederherstellungsschlüssel und „Verlauf wiederherstellen“ auf einem ganz neuen Gerät ohne Kopplung folgen als Nächstes.
+- **Wiederherstellungsschlüssel (empfohlen):** Unter **Kontomenü → Sicherung** erzeugst du einen Schlüssel, der die Sicherung auch **ohne** dein Passwort öffnet. Er wird **nur einmal** angezeigt; bewahre ihn im Passwort-Manager oder ausgedruckt auf, nicht auf diesem Server. Du kannst ihn dort jederzeit widerrufen oder neu erzeugen; der alte gilt dann nicht mehr.
+- **Ganz neues Gerät, kein altes mehr da:** Nach dem Anmelden öffnet dein Passwort die Sicherung automatisch, der alte Verlauf ist wieder lesbar. Klappt das nicht (zum Beispiel nach einem Passwort-Reset durch die Verwaltung), bietet der Balken „nicht gekoppelt“ **Verlauf wiederherstellen** an: mit dem Wiederherstellungsschlüssel oder deinem **alten** Passwort. **Neue** verschlüsselte Nachrichten liest das Gerät erst, wenn du es koppelst oder die Verschlüsselung neu einrichtest.
+- **Wann der Verlauf wirklich weg ist:** nur wenn **alle** deine Geräte weg sind, die Verwaltung dein Passwort zurückgesetzt hat, du **keinen** Wiederherstellungsschlüssel hast und dein altes Passwort nicht mehr weißt. Die Verwaltung warnt vor dem Zurücksetzen, wenn ein Konto keinen Wiederherstellungsschlüssel hat.
 
 ### Geräte ansehen und abmelden
 

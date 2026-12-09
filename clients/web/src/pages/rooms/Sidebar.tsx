@@ -387,6 +387,9 @@ export function Sidebar({
             <a href="#/passwort" onClick={() => setMenuOpen(false)}>
               Passwort
             </a>
+            <a href="#/sicherung" onClick={() => setMenuOpen(false)}>
+              Sicherung
+            </a>
             <button type="button" className="linklike" onClick={onSignOut}>
               Abmelden
             </button>

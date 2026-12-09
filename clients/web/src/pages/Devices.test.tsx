@@ -99,7 +99,14 @@ describe("Devices: Abschnitt „Verschlüsselte Geräte“ (M2 S6 Vertrag Abschn
 
     const u = userEvent.setup();
     await u.click(await screen.findByRole("button", { name: "Verschlüsselung zurücksetzen" }));
-    await expect(screen.findByText(/Alle verschlüsselten Verläufe werden auf allen Geräten unlesbar\./)).resolves.toBeTruthy();
+    // M2 S5 Vertrag Abschnitt 7: account/reset erhält jetzt die Sicherung, der Warntext ändert sich
+    // entsprechend. Der Text ist über mehrere <strong>-Hervorhebungen verteilt (kein einzelner Textknoten),
+    // darum über den Inhalt des ganzen <p> prüfen statt über einen Teilstring (Muster: exact: false + eigener
+    // Matcher auf textContent, TestingLibrary-übliche Lösung für über Tags verteilten Text).
+    await vi.waitFor(() => {
+      const warn = document.querySelector("p.warn");
+      expect(warn?.textContent).toContain("Dein bisheriger Verlauf bleibt über dein Passwort oder deinen Wiederherstellungsschlüssel lesbar.");
+    });
     await u.type(screen.getByLabelText("Passwort zur Bestätigung"), "geheim123");
     await u.click(screen.getByRole("button", { name: "Zurücksetzen" }));
     await vi.waitFor(() => expect(resetAccount).toHaveBeenCalledWith("geheim123", expect.any(String)));

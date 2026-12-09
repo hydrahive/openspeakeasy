@@ -251,7 +251,9 @@ function ResetAccountDialog({ e2e, onClose, onDone }: { e2e: E2E; onClose: () =>
     <dialog open aria-label="Verschlüsselung zurücksetzen">
       <h2>Verschlüsselung zurücksetzen</h2>
       <p className="warn">
-        <strong>Achtung:</strong> Alle verschlüsselten Verläufe werden auf allen Geräten unlesbar. Dieser Schritt lässt sich nicht rückgängig machen.
+        {/* M2 S5 Vertrag Abschnitt 7: account/reset erhält jetzt die Sicherung — der alte Warntext
+            ("Alle verschlüsselten Verläufe werden auf allen Geräten unlesbar") stimmt nicht mehr. */}
+        <strong>Achtung:</strong> Alle Geräte verlieren den Zugriff auf <strong>neue</strong> verschlüsselte Nachrichten, bis sie neu gekoppelt werden. Dein <strong>bisheriger</strong> Verlauf bleibt über dein Passwort oder deinen Wiederherstellungsschlüssel lesbar. Dieser Schritt lässt sich nicht rückgängig machen.
       </p>
       <Form label="Verschlüsselung zurücksetzen" onSubmit={() => void doReset()}>
         <Field name="password" type="password" label="Passwort zur Bestätigung" value={password} onChange={setPassword} revealable />

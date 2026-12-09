@@ -89,6 +89,9 @@ export function UserCard({
           <a href="#/passwort" onClick={onClose}>
             Passwort
           </a>
+          <a href="#/sicherung" onClick={onClose}>
+            Sicherung
+          </a>
           <button type="button" className="linklike" onClick={onSignOut}>
             Abmelden
           </button>
