@@ -34,8 +34,23 @@ func (w *wsConn) callErr(id string, err error) {
 	}
 }
 
+// agentCallsBlocked prüft zentral, ob ein Agent diese Anruf-/Sprachkanal-Aktion nicht darf (Vertrag
+// A3: "call.start/answer, voice.connect/speak — nein in S1"). calls.Manager kennt Agenten nicht
+// (sein Env.Allowed bekommt nur den zuletzt bekannten Actor und liefert ein einfaches ErrForbidden
+// ohne Grund) — darum hier VOR dem eigentlichen Aufruf, mit dem stabilen Grund agent_not_allowed.
+func (w *wsConn) agentCallsBlocked(id string) bool {
+	if !w.actor.Agent {
+		return false
+	}
+	w.fail(id, rights.ReasonAgentNotAllowed, "Das darf nur ein Mensch, nicht ein Agent.")
+	return true
+}
+
 func (w *wsConn) callStart(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
+		return
+	}
+	if w.agentCallsBlocked(in.ID) {
 		return
 	}
 	// Drosselung je Konto (Prüfbericht M1): bremst wiederholtes Anklingeln (Dauerklingeln eines
@@ -61,6 +76,9 @@ func (w *wsConn) callAccept(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
 		return
 	}
+	if w.agentCallsBlocked(in.ID) {
+		return
+	}
 	if in.CallID == "" {
 		w.fail(in.ID, "invalid_input", "call_accept braucht call_id.")
 		return
@@ -78,6 +96,9 @@ func (w *wsConn) callDecline(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
 		return
 	}
+	if w.agentCallsBlocked(in.ID) {
+		return
+	}
 	if in.CallID == "" {
 		w.fail(in.ID, "invalid_input", "call_decline braucht call_id.")
 		return
@@ -93,6 +114,9 @@ func (w *wsConn) callHangup(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
 		return
 	}
+	if w.agentCallsBlocked(in.ID) {
+		return
+	}
 	if in.CallID == "" {
 		w.fail(in.ID, "invalid_input", "call_hangup braucht call_id.")
 		return
@@ -106,6 +130,9 @@ func (w *wsConn) callHangup(in wsIn) {
 
 func (w *wsConn) callMute(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
+		return
+	}
+	if w.agentCallsBlocked(in.ID) {
 		return
 	}
 	if in.CallID == "" || in.Muted == nil {
@@ -131,6 +158,9 @@ func (w *wsConn) callMute(in wsIn) {
 // damit die Wettlauf-Behandlung (onClosed/slot) nicht zweimal steht.
 func (w *wsConn) mediaJoin(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
+		return
+	}
+	if w.agentCallsBlocked(in.ID) {
 		return
 	}
 	switch {
@@ -177,7 +207,7 @@ func (w *wsConn) mediaJoinVoice(in wsIn) {
 		w.fail(in.ID, "not_a_voice_room", "Du bist nicht in diesem Sprachkanal.")
 		return
 	}
-	subj := rights.Subject{UserID: w.actor.UserID, Role: w.actor.Role}
+	subj := rights.Subject{UserID: w.actor.UserID, Role: w.actor.Role, Agent: w.actor.Agent}
 	publish := rights.Can(subj, rights.VoiceSpeak, rights.Resource{}).Allowed
 	w.joinMediaSessionAndReply(in.ID, voiceSessionID(in.RoomID), publish, func() {}, func() {})
 }

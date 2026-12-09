@@ -5,6 +5,11 @@ import "testing"
 var (
 	owner  = Subject{UserID: 1, Role: RoleOwner}
 	member = Subject{UserID: 2, Role: RoleMember}
+	// agent ist ein Agenten-Konto (Agenten S1, Vertrag A3). Ein Agent hat immer role=member, auch
+	// wenn sein Mensch Besitzer ist (siehe accounts.CreateAgent) — role=owner, Agent=true testet nur,
+	// dass die Sperre wirklich an Agent und nicht an der Rolle hängt.
+	agent      = Subject{UserID: 3, Role: RoleMember, Agent: true}
+	agentOwner = Subject{UserID: 4, Role: RoleOwner, Agent: true}
 )
 
 func TestCommunityRoomIsOpenToEveryAccount(t *testing.T) {
@@ -220,5 +225,102 @@ func TestDirectMessageParticipantsAreFixedAndPrivate(t *testing.T) {
 	// Ein gewöhnlicher privater Raum bleibt für den Besitzer verwaltbar
 	if d := Can(owner, RoomManage, Resource{Exists: true, Visibility: VisPrivate, Kind: KindRoom}); !d.Allowed {
 		t.Errorf("Besitzer verwaltet privaten Raum: %v", d)
+	}
+}
+
+// Agenten S1 (Vertrag docs/entwicklung/agenten-s1-vertrag.md, Abschnitt A3): je ein Test für jede
+// Zeile der Rechte-Tabelle.
+
+// room.read, room.send, message.edit/delete (eigene), attachment.* — wie Mitglied: Community ja,
+// private nur als Mitglied.
+func TestAgentRoomReadSendLikeAMember(t *testing.T) {
+	community := Resource{Exists: true, Visibility: VisCommunity}
+	for _, a := range []string{RoomRead, RoomSend, AttachmentUpload, AttachmentRead} {
+		if d := Can(agent, a, community); !d.Allowed {
+			t.Errorf("Agent/%s in Community-Raum: %v", a, d)
+		}
+	}
+	private := Resource{Exists: true, Visibility: VisPrivate}
+	for _, a := range []string{RoomRead, RoomSend} {
+		if d := Can(agent, a, private); d.Allowed || d.Reason != "not_member" {
+			t.Errorf("Agent/%s in privatem Raum ohne Mitgliedschaft: %v", a, d)
+		}
+	}
+	private.IsMember = true
+	for _, a := range []string{RoomRead, RoomSend} {
+		if d := Can(agent, a, private); !d.Allowed {
+			t.Errorf("Agent/%s in privatem Raum als Mitglied: %v", a, d)
+		}
+	}
+	// message.edit/delete: wie ein Mitglied, nur der eigene Verfasser.
+	own := Resource{Exists: true, Visibility: VisCommunity, IsAuthor: true}
+	for _, a := range []string{MessageEdit, MessageDelete} {
+		if d := Can(agent, a, own); !d.Allowed {
+			t.Errorf("Agent/%s eigene Nachricht: %v", a, d)
+		}
+		foreign := Resource{Exists: true, Visibility: VisCommunity}
+		if d := Can(agent, a, foreign); d.Allowed || d.Reason != "not_author" {
+			t.Errorf("Agent/%s fremde Nachricht: %v", a, d)
+		}
+	}
+}
+
+// dm.create: nein in S1 (Spam-Kanal).
+func TestAgentCannotCreateDM(t *testing.T) {
+	if d := Can(agent, DMCreate, Resource{}); d.Allowed || d.Reason != ReasonAgentNotAllowed {
+		t.Errorf("Agent/dm.create: %v", d)
+	}
+}
+
+// user.list: ja (Erwähnungen auflösen).
+func TestAgentCanListUsers(t *testing.T) {
+	if d := Can(agent, UserList, Resource{}); !d.Allowed {
+		t.Errorf("Agent/user.list: %v", d)
+	}
+}
+
+// room.create, room.manage: nein, auch nicht, wenn der Mensch Besitzer ist.
+func TestAgentCannotCreateOrManageRoomsEvenAsOwner(t *testing.T) {
+	for _, s := range []Subject{agent, agentOwner} {
+		if d := Can(s, RoomCreate, Resource{}); d.Allowed || d.Reason != ReasonAgentNotAllowed {
+			t.Errorf("Agent(Role=%s)/room.create: %v", s.Role, d)
+		}
+		manage := Resource{Exists: true, Visibility: VisCommunity}
+		if d := Can(s, RoomManage, manage); d.Allowed || d.Reason != ReasonAgentNotAllowed {
+			t.Errorf("Agent(Role=%s)/room.manage: %v", s.Role, d)
+		}
+	}
+}
+
+// call.start/answer, voice.connect/speak: nein in S1.
+func TestAgentCannotCallOrUseVoice(t *testing.T) {
+	for _, a := range []string{CallStart, CallAnswer, VoiceConnect, VoiceSpeak} {
+		if d := Can(agent, a, Resource{}); d.Allowed || d.Reason != ReasonAgentNotAllowed {
+			t.Errorf("Agent/%s: %v", a, d)
+		}
+	}
+}
+
+// E2E-Routen/mls-Nachrichten: nein (agent_not_allowed); ein Agent sendet in einen mls_enabled-Raum → 403.
+// (E2E-Routen selbst haben keine rights.Resource — die Ablehnung dafür prüft httpapi/auth_test.go
+// über einen zentralen Check; hier nur die room.send-Seite mit MLSEnabled.)
+func TestAgentCannotSendIntoMLSEnabledRoom(t *testing.T) {
+	mlsDM := Resource{Exists: true, Visibility: VisPrivate, Kind: KindDM, IsMember: true, MLSEnabled: true}
+	if d := Can(agent, RoomSend, mlsDM); d.Allowed || d.Reason != ReasonAgentNotAllowed {
+		t.Errorf("Agent/room.send in MLS-Raum: %v", d)
+	}
+	// Ein gewöhnlicher (nicht-MLS) privater Raum als Mitglied bleibt erlaubt.
+	plain := Resource{Exists: true, Visibility: VisPrivate, IsMember: true, MLSEnabled: false}
+	if d := Can(agent, RoomSend, plain); !d.Allowed {
+		t.Errorf("Agent/room.send in normalem Raum: %v", d)
+	}
+}
+
+// Die allgemeinen Prüfungen (anonym, gesperrt, unbekannte Rolle) gelten für Agenten wie für
+// Menschen, unabhängig von der Agenten-Sperre.
+func TestAgentStillSubjectToGeneralChecks(t *testing.T) {
+	disabledAgent := Subject{UserID: 5, Role: RoleMember, Agent: true, Disabled: true}
+	if d := Can(disabledAgent, RoomRead, Resource{Exists: true, Visibility: VisCommunity}); d.Allowed || d.Reason != "account_disabled" {
+		t.Errorf("gesperrter Agent: %v", d)
 	}
 }

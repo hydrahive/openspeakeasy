@@ -22,7 +22,7 @@ func (s *Server) routesMLS() []Route {
 		{
 			Method: "POST", Path: "/api/v1/rooms/{room}/mls/commits", Auth: "Mitglied des Raums, Sitzung mit registriertem Gerät", Since: "M2",
 			Summary: "Nimmt einen MLS-Commit für die Gruppe (= diesen Raum) an, wenn `epoch` genau der gespeicherten Epoche entspricht (atomar, `UPDATE … WHERE current_epoch = epoch`); sonst `409 epoch_conflict` mit der jetzt gültigen `current_epoch`. Für die erste Epoche (0) legt der Server die Gruppe selbst an. Der angenommene Commit wird als Ereignis `mls.commit.v1` (`enc=\"mls\"`) in der normalen Ereigniskette des Raums gespeichert (gleiche `since`-Fortsetzung wie jede Nachricht); jedes mitgeschickte Welcome wird geräteweise für die spätere Abholung vorgehalten. Der Server prüft nur Form (`MLSMessage` mit `wire_format` passend zu Commit bzw. Welcome, `group_id` gleich dieser Raum), keine MLS-Logik (ADR 0016, Vertrag M2 S2).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -101,7 +101,7 @@ func (s *Server) routesMLS() []Route {
 		{
 			Method: "GET", Path: "/api/v1/rooms/{room}/mls/welcomes", Auth: "eigenes Gerät, Mitglied des Raums", Since: "M2",
 			Summary: "Liefert alle noch nicht abgeholten Welcomes des Geräts der Sitzung in diesem Raum und markiert sie als abgeholt (wie ein KeyPackage-Claim, kein erneutes Ausliefern). Antwort `200 {\"welcomes\":[{\"epoch\":4,\"welcome\":\"<base64url>\"}]}` (Vertrag M2 S2 Abschnitt 2).",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
@@ -121,7 +121,7 @@ func (s *Server) routesMLS() []Route {
 		{
 			Method: "GET", Path: "/api/v1/e2e/welcomes", Auth: "eigenes Gerät", Since: "M2",
 			Summary: "Liefert alle noch nicht abgeholten Welcomes des Geräts der Sitzung über ALLE Räume und markiert sie als abgeholt. Anders als `GET /api/v1/rooms/{room}/mls/welcomes` ohne Raumkennung: Ein Gerät, das offline eingeladen wurde, kennt den Raum noch nicht (Vertrag M2 S2 Abschnitt 2). Antwort `200 {\"welcomes\":[{\"room_id\":\"…\",\"epoch\":4,\"welcome\":\"<base64url>\"}]}`.",
-			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
+			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
