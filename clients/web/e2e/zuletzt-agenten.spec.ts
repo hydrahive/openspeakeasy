@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+// Heißt „zuletzt-…“: legt einen offenen Raum an und muss darum nach raeume.spec.ts laufen (alphabetisch).
 import { createRoom, log, openAccountMenu, openRoom, person } from "./helpers";
 import { state } from "./server";
 
