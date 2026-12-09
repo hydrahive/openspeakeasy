@@ -1,0 +1,27 @@
+{
+  "name": "openspeakeasy-desktop",
+  "private": true,
+  "version": "0.0.0",
+  "description": "OpenSpeakeasy Desktop: gehärtete Electron-Hülle, lädt den Web-Client vom eingegebenen Server.",
+  "license": "AGPL-3.0-or-later",
+  "author": {
+    "name": "OpenSpeakeasy-Projekt",
+    "email": "noreply@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/hydrahive/openspeakeasy",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "typecheck": "tsc -b",
+    "test": "node --test dist/main/*.test.js",
+    "build": "tsc -b",
+    "pretest": "npm run build",
+    "pack:linux": "node node_modules/electron-builder/out/cli/cli.js --linux AppImage deb --publish never",
+    "pack:win": "node node_modules/electron-builder/out/cli/cli.js --win nsis --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "electron": "45.6.2",
+    "electron-builder": "26.18.0",
+    "typescript": "5.7.3"
+  }
+}

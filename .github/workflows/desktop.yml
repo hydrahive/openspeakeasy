@@ -1,0 +1,104 @@
+name: desktop
+# Desktop-Client (Electron, Bahn A): bei Pull Requests nur Typprüfung + Tests (schnell, kein
+# Paketbau). Bei Push auf main (nur Änderungen unter clients/desktop/**) und per Hand zusätzlich
+# die unsignierten Pakete bauen und als eigenes Prerelease "desktop-nightly" veröffentlichen
+# (überschreibt den letzten Lauf, wie release-nightly.yml es für das Server-Release "nightly" tut
+# — eigenes Release, das Server-Release "nightly" bleibt unberührt).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "clients/desktop/**"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "clients/desktop/**"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: write   # nur für den Veröffentlichen-Job nötig (Release "desktop-nightly" anlegen/überschreiben)
+
+jobs:
+  # Pull Requests: nur Typprüfung + Tests, kein Paketbau (schnell, kein electron-builder-Download nötig).
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: clients/desktop/package-lock.json
+      - name: Abhängigkeiten installieren
+        run: cd clients/desktop && npm ci
+      - name: Typprüfung (main-Prozess)
+        run: cd clients/desktop && node node_modules/typescript/bin/tsc -b
+      - name: Tests (reine Entscheidungsfunktionen)
+        run: cd clients/desktop && node --test dist/main/*.test.js
+
+  # Push auf main / Hand-Auslöser: Pakete für Linux und Windows bauen, unsigniert.
+  build:
+    if: github.event_name != 'pull_request'
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            targets: "--linux AppImage deb"
+            artifact: linux
+          - os: windows-latest
+            targets: "--win nsis"
+            artifact: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: clients/desktop/package-lock.json
+      - name: Abhängigkeiten installieren
+        run: cd clients/desktop && npm ci
+      - name: Typprüfung (main-Prozess)
+        run: cd clients/desktop && node node_modules/typescript/bin/tsc -b
+      - name: Tests (reine Entscheidungsfunktionen)
+        run: cd clients/desktop && node --test dist/main/*.test.js
+      - name: Pakete bauen (unsigniert)
+        run: cd clients/desktop && node node_modules/electron-builder/out/cli/cli.js ${{ matrix.targets }} --publish never
+      - name: Pakete aufheben
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.artifact }}
+          path: |
+            clients/desktop/release/*.AppImage
+            clients/desktop/release/*.deb
+            clients/desktop/release/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: pakete
+          merge-multiple: true
+      - name: Release "desktop-nightly" veröffentlichen (überschreibt den letzten Lauf)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse --short HEAD)
+          gh release delete desktop-nightly --yes --cleanup-tag || true
+          gh release create desktop-nightly pakete/* \
+            --title "desktop-nightly ($sha)" \
+            --notes "Unsignierte Desktop-Pakete, automatisch aus main gebaut (Commit $sha). Windows zeigt beim ersten Start eine SmartScreen-Warnung (keine Signatur). Nur für die Entwicklung." \
+            --prerelease --target "$(git rev-parse HEAD)"
