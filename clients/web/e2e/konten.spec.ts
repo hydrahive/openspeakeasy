@@ -122,7 +122,7 @@ test.describe.serial("Konten und Einladungen im echten Browser", () => {
     const a = await mk();
     const b = await mk();
     await (await openAccountMenu(a.p)).getByRole("link", { name: "Geräte" }).click();
-    await expect(a.p.getByText("dieses Gerät")).toBeVisible();
+    await expect(a.p.getByText("dieses Gerät", { exact: true })).toBeVisible();
     // nur in der Geräteliste, nicht der Menü-Knopf "Abmelden" (der meldet das eigene Gerät ab)
     const buttons = a.p.locator("main").getByRole("button", { name: "Abmelden", exact: true });
     await expect(buttons.first()).toBeVisible();
