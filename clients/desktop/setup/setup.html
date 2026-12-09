@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+<title>OpenSpeakeasy – Serveradresse</title>
+<link rel="stylesheet" href="setup.css" />
+</head>
+<body>
+  <main>
+    <h1>OpenSpeakeasy</h1>
+    <p>Gib die Adresse deines Servers ein. Nur https-Adressen werden angenommen (für die
+      Entwicklung zusätzlich http mit dem lokalen Entwicklungs-Ursprung).</p>
+    <form id="form">
+      <input id="address" type="text" placeholder="https://example.org" autofocus required />
+      <button type="submit">Verbinden</button>
+    </form>
+    <p id="status" role="status"></p>
+  </main>
+  <script src="setup.js"></script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+body {
+  font-family: system-ui, sans-serif;
+  margin: 0;
+  padding: 2rem;
+  background: #1e1e2e;
+  color: #e4e4e9;
+}
+h1 {
+  font-size: 1.25rem;
+  margin-top: 0;
+}
+form {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+input {
+  flex: 1;
+  padding: 0.5rem;
+  border-radius: 4px;
+  border: 1px solid #555;
+  background: #2a2a3c;
+  color: inherit;
+}
+button {
+  padding: 0.5rem 1rem;
+  border-radius: 4px;
+  border: none;
+  background: #5c6ef8;
+  color: white;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+#status {
+  min-height: 1.2em;
+  font-size: 0.9rem;
+}

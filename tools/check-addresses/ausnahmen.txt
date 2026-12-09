@@ -39,12 +39,25 @@ tools/check-addresses/scan_test.go | * | Gegenproben (Test T16) brauchen absicht
 go.mod | * | Modulpfade der Abhängigkeiten (github.com/…, golang.org/x/…), keine Betreiberadressen
 go.sum | * | Modulpfade und Prüfsummen der Abhängigkeiten
 clients/web/package-lock.json | * | Paketquellen und Prüfsummen der npm-Abhängigkeiten, von npm erzeugt
+clients/desktop/package-lock.json | * | Paketquellen und Prüfsummen der npm-Abhängigkeiten, von npm erzeugt
+# package.json-Metadaten für electron-builder (Pflichtfelder homepage/author.email): eigenes,
+# öffentliches Projekt-Repository, keine Betreiberadresse eines laufenden Servers.
+clients/desktop/package.json | github.com | Projekt-Repository (electron-builder braucht "homepage"), keine Betreiberadresse
+clients/desktop/package.json | https://github.com | Projekt-Repository (electron-builder braucht "homepage"), keine Betreiberadresse
+clients/desktop/package.json | users.noreply.github.com | Platzhalter-Autorenadresse (GitHub No-Reply-Schema), keine Betreiberadresse
 
 # SPEAKEASY_SETUP_LISTEN: Loopback ist hier keine Betreiberadresse, sondern eine Sicherheitsgrenze (der
 # Einrichtungsmodus darf nur auf der eigenen Maschine lauschen, cmd/speakeasyd prüft das zur Laufzeit).
 # Standardwert und Beispiel müssen deshalb bewusst Loopback zeigen.
 internal/config/register.go | 127.0.0.1 | Standard/Beispiel von SPEAKEASY_SETUP_LISTEN: Sicherheitsgrenze (nur Loopback), keine Betreiberadresse
 deploy/.env.example | 127.0.0.1 | Erzeugt aus internal/config/register.go (SPEAKEASY_SETUP_LISTEN), dieselbe Begründung
+
+# Desktop-Client: Entwicklungs-Ausnahme der Serveradressprüfung (Festlegung M3-Auftrag "desktop").
+# http://127.0.0.1 ist hier eine Sicherheitsgrenze (nur für lokale Entwicklung gegen einen selbst
+# gestarteten Server zugelassen), keine Betreiberadresse — dieselbe Begründung wie bei
+# SPEAKEASY_SETUP_LISTEN in internal/config/register.go. "localhost" ist ein reservierter Name
+# (RFC 6761) und braucht hier keine eigene Ausnahme (der Prüfer lässt ihn als Namen immer durch).
+clients/desktop/src/main/serverAddress.ts | 127.0.0.1 | Entwicklungs-Ausnahme der Serveradressprüfung (Sicherheitsgrenze, keine Betreiberadresse)
 
 # deploy/update.sh läuft auf demselben Rechner wie der zu aktualisierende Dienst (wie deploy/install.sh):
 # Der Standardwert für die Gesundheitsprüfung nach dem Neustart ist deshalb bewusst Loopback, keine
