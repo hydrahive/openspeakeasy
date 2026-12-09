@@ -101,9 +101,11 @@ func TestRevokeDeviceSetsRevokedDeletesPackagesWritesList(t *testing.T) {
 		t.Fatalf("Geräteliste nach Widerruf: %d %v", gr.Code, gr.json())
 	}
 
-	// Die Sitzung des widerrufenen Geräts hat jetzt kein Gerät mehr.
-	if r := e.do("POST", "/api/v1/e2e/devices/"+b64(secondDevID)+"/key-packages", map[string]any{"key_packages": []string{}}, second); r.Code != 403 {
-		t.Fatalf("widerrufene Sitzung müsste device_required sehen: %d %s", r.Code, r.Body)
+	// M2 S5 (Vertrag Abschnitt 10a, Nachtrag Buddy-Prüfung): Der Server beendet beim Widerruf auch
+	// die Sitzung des widerrufenen Geräts, damit es keine Sicherungsdatensätze mehr abholen kann —
+	// vorher blieb die Sitzung aktiv und sah nur device_required (403); jetzt ist sie komplett weg.
+	if r := e.do("POST", "/api/v1/e2e/devices/"+b64(secondDevID)+"/key-packages", map[string]any{"key_packages": []string{}}, second); r.Code != 401 {
+		t.Fatalf("widerrufene Sitzung müsste beendet sein (401): %d %s", r.Code, r.Body)
 	}
 }
 

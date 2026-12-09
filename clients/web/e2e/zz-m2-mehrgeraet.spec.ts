@@ -93,9 +93,11 @@ test.describe.serial("M2 Scheibe 6: mehrere Geräte je Konto im echten Browser",
     await home(a1);
     await openDM(a1, "mgben");
     await expect(msg(a1, "nach Widerruf 444")).toBeVisible({ timeout: 5000 });
+    // Seit M2 S5 (Vertrag Abschnitt 10a) beendet der Widerruf auch die Sitzung des Geräts: A2 landet nach
+    // dem Neuladen auf der Anmeldung und sieht gar nichts mehr, erst recht nicht „nach Widerruf 444“.
     await a2.reload();
-    await openDM(a2, "mgben");
-    await expect(msg(a2, "nach Widerruf 444")).toHaveCount(0);
+    await expect(a2.getByRole("heading", { name: "Anmelden" })).toBeVisible({ timeout: 10_000 });
+    await expect(a2.getByText("nach Widerruf 444")).toHaveCount(0);
 
     // 6. Dump: keine der Klartexte in der Datenbank.
     const dump = pgDump();

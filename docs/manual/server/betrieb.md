@@ -143,7 +143,7 @@ Neues Passwort (wird nur jetzt angezeigt; alle Geräte sind abgemeldet):
 <Zufallspasswort>
 ```
 
-Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. Gib das Passwort sicher an die Person weiter; sie sollte es sofort im Web-Client unter **Passwort** ändern. Bei einem unbekannten Namen meldet der Befehl `Benutzer "…" gibt es nicht.` (Exit-Code `1`); ohne Namen gibt er den Aufruf aus (Exit-Code `2`).
+Der Befehl setzt ein Zufallspasswort und meldet **alle Geräte** des Kontos ab. Gib das Passwort sicher an die Person weiter; sie sollte es sofort im Web-Client unter **Passwort** ändern. **Verschlüsselter Verlauf:** Der verschlüsselte Verlauf eines Kontos ist mit seinem Passwort gesichert ([Vertrag M2 S5](../../entwicklung/m2-s5-vertrag.md)). Nach einem Zurücksetzen öffnet ihn erst wieder ein schon gekoppeltes Gerät, das sich mit dem neuen Passwort anmeldet, oder der Wiederherstellungsschlüssel der Person oder ihr altes Passwort. Fehlt alles davon, ist der verschlüsselte Verlauf verloren; die Verwaltung zeigt deshalb an, ob ein Konto einen Wiederherstellungsschlüssel hat. Bei einem unbekannten Namen meldet der Befehl `Benutzer "…" gibt es nicht.` (Exit-Code `1`); ohne Namen gibt er den Aufruf aus (Exit-Code `2`).
 
 ### Anmeldesperre aufheben
 

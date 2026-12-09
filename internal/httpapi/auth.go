@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"openspeakeasy/internal/accounts"
+	"openspeakeasy/internal/e2e"
 )
 
 // Name des Sitzungs-Cookies. Das Präfix __Host- erzwingt: nur über https, Pfad /, ohne Domain.
@@ -268,6 +269,15 @@ func (s *Server) authHuman(ownerOnly bool, h http.HandlerFunc) http.HandlerFunc 
 	})
 }
 
+// asE2EInput erkennt e2e.ErrInput, das ChangePassword durchreichen kann, wenn backup_wrap ungültig
+// ist (Vertrag M2 S5 Abschnitt 4a: KDF-Untergrenze, Feldlängen) — ChangePassword selbst liefert nur
+// accounts.ErrInput, darum übersetzt der Aufrufer hier zwischen den beiden Fehlertypen.
+func asE2EInput(err error) (e2e.ErrInput, bool) {
+	var ie e2e.ErrInput
+	ok := errors.As(err, &ie)
+	return ie, ok
+}
+
 func userFrom(r *http.Request) accounts.User { return r.Context().Value(ctxUser).(accounts.User) }
 func sessionFrom(r *http.Request) accounts.Session {
 	return r.Context().Value(ctxSession).(accounts.Session)
@@ -474,16 +484,37 @@ func (s *Server) routesAuth() []Route {
 		},
 		{
 			Method: "POST", Path: "/api/v1/password", Auth: "Sitzung", Since: "M1",
-			Summary: "Ändert das Passwort. Alle anderen Geräte werden dabei abgemeldet.",
+			Summary: "Ändert das Passwort. Alle anderen Geräte werden dabei abgemeldet. Optional `backup_wrap: {salt, wrapped, kdf_m, kdf_t, kdf_p}` (M2 S5, Vertrag Abschnitt 4a): Der Client packt den Sicherungsschlüssel mit dem neuen Passwort neu ein und schickt die Einpackung mit; Passwort und Einpackung werden in einer Transaktion geschrieben.",
 			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				var in struct {
-					Current string `json:"current_password"`
-					New     string `json:"new_password"`
+					Current    string `json:"current_password"`
+					New        string `json:"new_password"`
+					BackupWrap *struct {
+						Salt    string `json:"salt"`
+						Wrapped string `json:"wrapped"`
+						KDFM    int32  `json:"kdf_m"`
+						KDFT    int32  `json:"kdf_t"`
+						KDFP    int32  `json:"kdf_p"`
+					} `json:"backup_wrap,omitempty"`
 				}
 				if !decode(w, r, &in) {
 					return
 				}
-				if err := s.accounts.ChangePassword(r.Context(), userFrom(r).ID, in.Current, in.New, sessionFrom(r).ID); err != nil {
+				var wrap *e2e.PutBackupWrapInput
+				if in.BackupWrap != nil {
+					salt, ok1 := decodeB64(in.BackupWrap.Salt)
+					wrapped, ok2 := decodeB64(in.BackupWrap.Wrapped)
+					if !ok1 || !ok2 {
+						writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "backup_wrap.salt/wrapped lassen sich nicht als base64url lesen.", Field: "backup_wrap"}})
+						return
+					}
+					wrap = &e2e.PutBackupWrapInput{Kind: "password", Salt: salt, Wrapped: wrapped, KDFMemory: in.BackupWrap.KDFM, KDFTime: in.BackupWrap.KDFT, KDFParts: in.BackupWrap.KDFP}
+				}
+				if err := s.accounts.ChangePassword(r.Context(), userFrom(r).ID, in.Current, in.New, sessionFrom(r).ID, wrap); err != nil {
+					if ie, ok := asE2EInput(err); ok {
+						writeInputErr(w, accounts.ErrInput{Field: ie.Field, Msg: ie.Msg})
+						return
+					}
 					s.handleServiceErr(w, r, err)
 					return
 				}

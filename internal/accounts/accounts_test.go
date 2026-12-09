@@ -294,10 +294,10 @@ func TestChangeAndResetPassword(t *testing.T) {
 	_, t2, _ := s.Login(ctx, "anna", pw, "zweites", "u", "198.51.100.1")
 	_, se1, _ := s.Authenticate(ctx, t1)
 	var ie ErrInput
-	if err := s.ChangePassword(ctx, u.ID, "falsch", "ein neues langes Passwort", se1.ID); !errors.As(err, &ie) {
+	if err := s.ChangePassword(ctx, u.ID, "falsch", "ein neues langes Passwort", se1.ID, nil); !errors.As(err, &ie) {
 		t.Fatalf("falsches aktuelles Passwort: %v", err)
 	}
-	if err := s.ChangePassword(ctx, u.ID, pw, "ein neues langes Passwort", se1.ID); err != nil {
+	if err := s.ChangePassword(ctx, u.ID, pw, "ein neues langes Passwort", se1.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.Authenticate(ctx, t1); err != nil {
@@ -469,11 +469,11 @@ func TestChangePasswordCountsWrongAttempts(t *testing.T) {
 	var th ErrThrottled
 	var in ErrInput
 	for i := 0; i < ThrottleMax; i++ {
-		if err := s.ChangePassword(ctx, u.ID, "falsch-falsch-falsch", "neues geheimes passwort 42", 0); !errors.As(err, &in) {
+		if err := s.ChangePassword(ctx, u.ID, "falsch-falsch-falsch", "neues geheimes passwort 42", 0, nil); !errors.As(err, &in) {
 			t.Fatalf("Versuch %d: %v", i, err)
 		}
 	}
-	if err := s.ChangePassword(ctx, u.ID, pw, "neues geheimes passwort 42", 0); !errors.As(err, &th) {
+	if err := s.ChangePassword(ctx, u.ID, pw, "neues geheimes passwort 42", 0, nil); !errors.As(err, &th) {
 		t.Fatalf("nach %d Fehlversuchen muss gesperrt sein, auch mit richtigem Passwort: %v", ThrottleMax, err)
 	}
 	// Die Sperre gilt für dieses Konto, nicht für andere.
@@ -481,14 +481,14 @@ func TestChangePasswordCountsWrongAttempts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ChangePassword(ctx, u2.ID, pw, "anderes geheimes passwort 43", 0); err != nil {
+	if err := s.ChangePassword(ctx, u2.ID, pw, "anderes geheimes passwort 43", 0, nil); err != nil {
 		t.Fatalf("anderes Konto darf nicht gesperrt sein: %v", err)
 	}
 	// Nach Ablauf des Fensters geht es wieder.
 	if _, err := s.db.Pool.Exec(ctx, "UPDATE login_failures SET at = now() - interval '11 minutes'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ChangePassword(ctx, u.ID, pw, "neues geheimes passwort 42", 0); err != nil {
+	if err := s.ChangePassword(ctx, u.ID, pw, "neues geheimes passwort 42", 0, nil); err != nil {
 		t.Fatalf("nach Ablauf: %v", err)
 	}
 }

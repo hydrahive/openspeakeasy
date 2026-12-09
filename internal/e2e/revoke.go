@@ -30,8 +30,9 @@ func (s *Service) RevokeDevice(ctx context.Context, actingUserID int64, actingUs
 
 	var ownerID int64
 	var revokedAt *string // nur zur Existenzprüfung, Inhalt uninteressant
-	err = tx.QueryRow(ctx, `SELECT user_id, revoked_at::text FROM e2e_devices WHERE device_id = $1 FOR UPDATE`, deviceID).
-		Scan(&ownerID, &revokedAt)
+	var sessionID *int64
+	err = tx.QueryRow(ctx, `SELECT user_id, revoked_at::text, session_id FROM e2e_devices WHERE device_id = $1 FOR UPDATE`, deviceID).
+		Scan(&ownerID, &revokedAt, &sessionID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return ErrDeviceNotFound
@@ -50,6 +51,15 @@ func (s *Service) RevokeDevice(ctx context.Context, actingUserID int64, actingUs
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM e2e_key_packages WHERE device_id = $1`, deviceID); err != nil {
 		return err
+	}
+	// Verlaufssicherung (M2 S5, Vertrag Abschnitt 10a): Ein widerrufenes/gestohlenes Gerät hat den
+	// Sicherungsschlüssel lokal; der Server beendet darum auch seine Sitzung(en), damit es keine
+	// Sicherungsdatensätze mehr abholen kann. Der Sicherungsschlüssel selbst wird NICHT gewechselt
+	// (ehrliche Grenze, Abschnitt 10a).
+	if sessionID != nil {
+		if _, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, *sessionID); err != nil {
+			return err
+		}
 	}
 
 	if _, err := s.writeDeviceListTx(ctx, tx, actingUserID, actingUserIDStr, in.DeviceList); err != nil {
