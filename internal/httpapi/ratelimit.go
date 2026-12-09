@@ -96,15 +96,21 @@ type rateLimiters struct {
 	// über das KONTO (wie die übrigen kontobezogenen Drosseln): A soll den Code nicht beliebig oft
 	// über mehrere eigene Sitzungen/Geräte hinweg raten können.
 	pairingLookup *rateLimiter
+	// voiceState drosselt voice_state (M3 S1, Vertrag Abschnitt 2: "speaking höchstens 5×/s je
+	// Verbindung") - über das KONTO statt je Verbindung (einfacher, der vorhandene Token-Bucket
+	// zählt je Benutzername; ein Konto mit mehreren offenen Tabs in demselben Kanal ist ein
+	// Randfall, den S1 nicht eigens behandelt).
+	voiceState *rateLimiter
 }
 
-func newRateLimiters(msg, call, upload, e2eClaims, pairingLookup rateLimiterConfig, now func() time.Time) *rateLimiters {
+func newRateLimiters(msg, call, upload, e2eClaims, pairingLookup, voiceState rateLimiterConfig, now func() time.Time) *rateLimiters {
 	return &rateLimiters{
 		messages:      newRateLimiter(msg, now),
 		calls:         newRateLimiter(call, now),
 		uploads:       newRateLimiter(upload, now),
 		e2eClaims:     newRateLimiter(e2eClaims, now),
 		pairingLookup: newRateLimiter(pairingLookup, now),
+		voiceState:    newRateLimiter(voiceState, now),
 	}
 }
 

@@ -57,6 +57,9 @@ const (
 var (
 	ErrNotFound = errors.New("Raum nicht gefunden")
 	ErrUnknown  = errors.New("Benutzer nicht gefunden")
+	// ErrNotATextRoom meldet, dass ein Sprachkanal (kind=voice) keine Ereigniskette für Nachrichten
+	// hat (M3 S1, Vertrag Abschnitt 1: "Text-Chat im Sprachkanal kommt später").
+	ErrNotATextRoom = errors.New("dieser Raum hat keine Nachrichten (Sprachkanal)")
 )
 
 // ErrForbidden meldet, dass rights.Can verweigert hat.
@@ -410,7 +413,12 @@ func checkContent(typ string, raw json.RawMessage) (parsed, error) {
 // "e2e"); setzt mls_enabled. Die Prüfung "Sitzung mit registriertem Gerät" (403 device_required,
 // Vertrag Abschnitt 4: "sonst gäbe es niemanden, der die Gruppe gründen kann") macht der Aufrufer
 // (httpapi, wie bei POST …/mls/commits), nicht dieses Paket — rooms kennt internal/e2e nicht direkt.
-func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility string, e2e bool) (Room, error) {
+//
+// kind ist "" oder rights.KindRoom (Standard, normaler Text-Raum) oder rights.KindVoice (M3 S1,
+// Vertrag Abschnitt 1): ein Sprachkanal hat KEIN Ereignis room.created.v1-Kette für Nachrichten
+// (SendEnc lehnt mit ErrNotATextRoom ab) und ist in S1 nur mit visibility=community erlaubt (sonst
+// ErrInput, Feld "kind" — private Sprachkanäle sind vorbereitet, Abschnitt 7, aber noch nicht gebaut).
+func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility, kind string, e2e bool) (Room, error) {
 	if d := rights.Can(a.subject(), rights.RoomCreate, rights.Resource{}); !d.Allowed {
 		return Room{}, ErrForbidden{d.Reason}
 	}
@@ -421,6 +429,15 @@ func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility stri
 	if visibility != rights.VisCommunity && visibility != rights.VisPrivate {
 		return Room{}, ErrInput{"visibility", "invalid_visibility", "Die Sichtbarkeit muss community oder private sein."}
 	}
+	if kind == "" {
+		kind = rights.KindRoom
+	}
+	if kind != rights.KindRoom && kind != rights.KindVoice {
+		return Room{}, ErrInput{"kind", "invalid_input", "kind muss room oder voice sein."}
+	}
+	if kind == rights.KindVoice && visibility != rights.VisCommunity {
+		return Room{}, ErrInput{"kind", "invalid_input", "Sprachkanäle sind in dieser Scheibe nur mit visibility community erlaubt."}
+	}
 	if e2e && visibility != rights.VisPrivate {
 		return Room{}, ErrInput{"e2e", "invalid_input", "Ende-zu-Ende-Verschlüsselung geht nur bei visibility private."}
 	}
@@ -430,9 +447,9 @@ func (s *Service) CreateRoom(ctx context.Context, a Actor, name, visibility stri
 	}
 	var r Room
 	err = pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
-		r = Room{RoomID: rid.String(), Name: name, Visibility: visibility, Kind: rights.KindRoom, MLSEnabled: e2e}
-		if err := tx.QueryRow(ctx, `INSERT INTO rooms (room_id, name, visibility, created_by, mls_enabled) VALUES ($1,$2,$3,$4,$5)
-			RETURNING id, (extract(epoch from created_at)*1000)::bigint`, r.RoomID, name, visibility, a.UserID, e2e).Scan(&r.pk, &r.CreatedAt); err != nil {
+		r = Room{RoomID: rid.String(), Name: name, Visibility: visibility, Kind: kind, MLSEnabled: e2e}
+		if err := tx.QueryRow(ctx, `INSERT INTO rooms (room_id, name, visibility, kind, created_by, mls_enabled) VALUES ($1,$2,$3,$4,$5,$6)
+			RETURNING id, (extract(epoch from created_at)*1000)::bigint`, r.RoomID, name, visibility, kind, a.UserID, e2e).Scan(&r.pk, &r.CreatedAt); err != nil {
 			return err
 		}
 		if visibility == rights.VisPrivate {
@@ -752,6 +769,12 @@ func (s *Service) SendEnc(ctx context.Context, a Actor, roomID, typ, enc string,
 		}
 		if d := rights.Can(a.subject(), rights.RoomSend, resource(r, member)); !d.Allowed {
 			return ErrForbidden{d.Reason}
+		}
+		// Ein Sprachkanal hat keine Ereigniskette für Nachrichten (M3 S1, Vertrag Abschnitt 1): VOR
+		// den MLS-Prüfungen unten, die sonst (r.MLSEnabled ist bei voice immer false) fälschlich
+		// "encryption_not_enabled" meldeten statt der eigentlichen Ursache.
+		if r.Kind == rights.KindVoice {
+			return ErrNotATextRoom
 		}
 		// Pro Raum nur ein gültiger Zustand (Vertrag M2 S2 Abschnitt 4): kein stilles Zurückfallen.
 		if isMessageType {

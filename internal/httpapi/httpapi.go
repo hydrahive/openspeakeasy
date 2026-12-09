@@ -21,6 +21,7 @@ import (
 	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/presence"
 	"openspeakeasy/internal/rooms"
+	"openspeakeasy/internal/voice"
 )
 
 // Route beschreibt einen Endpunkt.
@@ -51,6 +52,9 @@ type Server struct {
 	mediaParts *mediaParticipants
 	e2eConns   *e2eConns // offene WS-Verbindungen für e2e.key_packages_low/e2e.device_list_changed (M2 S1 Teil B)
 
+	voice    *voice.Manager // offene Sprachkanäle (M3 S1)
+	voiceEnv *voiceEnv
+
 	// wsSessionCheckEvery ist der kürzeste Abstand der Sitzungsprüfung bei Weckrufen (ws.go pump). Ein Feld an
 	// dieser Server-Instanz statt einer Paket-Variable (Prüfbericht N5, aus 89cdd5f): Verschiedene Tests liefen
 	// gleichzeitig mit verschiedenen *Server, aber EINER gemeinsamen globalen Variable — die pump-Goroutine
@@ -73,6 +77,7 @@ type Deps struct {
 	UI       fs.FS
 	Media    MediaServer      // optional; nil erlaubt (siehe Server.media)
 	CallsCfg calls.Config     // optional; Nullwert nimmt die Standardfristen (siehe calls.New)
+	VoiceCfg voice.Config     // optional; Nullwert nimmt die Standardfrist (siehe voice.New)
 	Now      func() time.Time // optional, für Tests mit steuerbarer Uhr; nil = time.Now
 }
 
@@ -96,6 +101,8 @@ func NewServer(d Deps) *Server {
 	s.e2eConns = newE2EConns()
 	s.callsEnv = &callsEnv{log: l, conns: s.callConns, media: d.Media, now: now}
 	s.calls = calls.New(s.callsEnv, d.CallsCfg)
+	s.voiceEnv = &voiceEnv{srv: s, now: now}
+	s.voice = voice.New(s.voiceEnv, d.VoiceCfg)
 	s.rates = newRateLimiters(
 		rateLimiterConfig{Interval: perSecToInterval(orDefault(cfg.RateMessagesPerSec, 5)), Burst: orDefaultInt(cfg.RateMessagesBurst, 20)},
 		rateLimiterConfig{Interval: perSecToInterval(orDefault(cfg.RateCallsPerSec, 1.0/3)), Burst: orDefaultInt(cfg.RateCallsBurst, 3)},
@@ -108,6 +115,8 @@ func NewServer(d Deps) *Server {
 		// das ist nicht schlimmer als der Vertrag (ein richtiger Code braucht nie 5 Versuche) und
 		// erfüllt den eigentlichen Zweck (ein 6-stelliger Code bleibt unerratbar).
 		rateLimiterConfig{Interval: e2e.PairingLookupWindow / e2e.PairingLookupMax, Burst: e2e.PairingLookupMax},
+		// 5 voice_state je Sekunde (M3 S1, Vertrag Abschnitt 2): Burst 5, Nachfüllrate 5/s.
+		rateLimiterConfig{Interval: time.Second / 5, Burst: 5},
 		now,
 	)
 	return s

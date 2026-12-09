@@ -387,6 +387,48 @@
         "epoch"
       ],
       "description": "M2 S2: Weckruf an das gerade verbundene Zielgerät eines neuen Welcome, kein Chiffrat (Vertrag docs/entwicklung/m2-s2-vertrag.md Abschnitt 2). Der Inhalt kommt über GET /api/v1/rooms/{room}/mls/welcomes bzw. GET /api/v1/e2e/welcomes."
+    },
+    {
+      "description": "Teilnehmer eines Sprachkanals (M3 S1), an alle Verbindungen, die den Raum lesen dürfen. Leere Liste = Kanal leer.",
+      "properties": {
+        "type": {
+          "const": "voice_participants"
+        },
+        "room_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "participants": {
+          "type": "array",
+          "maxItems": 25,
+          "items": {
+            "type": "object",
+            "required": [
+              "username",
+              "muted",
+              "speaking"
+            ],
+            "properties": {
+              "username": {
+                "type": "string",
+                "minLength": 1
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "speaking": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "room_id",
+        "participants"
+      ]
     }
   ],
   "unevaluatedProperties": false,

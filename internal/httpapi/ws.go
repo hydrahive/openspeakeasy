@@ -58,6 +58,10 @@ type wsIn struct {
 	Kind      string `json:"kind,omitempty"`
 	SDP       string `json:"sdp,omitempty"`
 	Candidate string `json:"candidate,omitempty"`
+
+	// Offene Sprachkanäle (voice_join/leave/state, media_join mit room_id; M3 S1). Muted (oben)
+	// wird auch für voice_state wiederverwendet (gleiche Bedeutung: stummgeschaltet).
+	Speaking *bool `json:"speaking,omitempty"`
 }
 
 // wsOut ist eine Nachricht des Servers.
@@ -97,6 +101,17 @@ type wsOut struct {
 	// MLS-Verschlüsselung (mls.welcome, Fehler epoch_conflict; M2 S2, Teil B).
 	Epoch        *int64 `json:"epoch,omitempty"`
 	CurrentEpoch *int64 `json:"current_epoch,omitempty"`
+
+	// Offene Sprachkanäle (voice_participants, media_token mit room_id statt call_id; M3 S1).
+	VoiceParticipants *[]voiceParticipantJSON `json:"participants,omitempty"`
+}
+
+// voiceParticipantJSON ist ein Teilnehmer eines Sprachkanals in voice_participants/GET
+// /api/v1/rooms (Vertrag M3 S1 Abschnitt 1/2).
+type voiceParticipantJSON struct {
+	Username string `json:"username"`
+	Muted    bool   `json:"muted"`
+	Speaking bool   `json:"speaking"`
 }
 
 // unreadJSON ist der Zähler eines Raums in der Nachricht `unread`.
@@ -309,6 +324,9 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 	if cur, ok := s.calls.Current(a.Username); ok {
 		conn.sendCallEvent(calls.Event{To: a.Username, Kind: callEventKindFor(cur, a.Username), Call: cur})
 	}
+	// Offene Sprachkanäle (M3 S1): eine neue Verbindung könnte die erste nach einem
+	// Verbindungsverlust sein (zweiter Tab, Neuladen) — bricht eine laufende Gnadenfrist ab.
+	s.voice.ConnectionBack(a.Username)
 
 	go conn.pump(wake, pres)
 
@@ -324,6 +342,7 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 // ohne jede WebSocket-Verbindung kann der Client sowieso nicht mehr signalisieren.
 func (s *Server) connectionClosed(username string) {
 	s.calls.ConnectionLost(username)
+	s.voice.ConnectionLost(username)
 	if s.callConns.count(username) == 0 {
 		s.mediaParts.close(username)
 	}
@@ -410,6 +429,12 @@ func (w *wsConn) readLoop() {
 			w.mediaJoin(in)
 		case "media_signal":
 			w.mediaSignalIn(in)
+		case "voice_join":
+			w.voiceJoin(in)
+		case "voice_leave":
+			w.voiceLeave(in)
+		case "voice_state":
+			w.voiceState(in)
 		default:
 			w.fail(in.ID, "unknown_type", "Diese Nachrichtenart kennt der Server nicht.")
 		}

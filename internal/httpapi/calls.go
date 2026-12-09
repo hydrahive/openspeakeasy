@@ -199,6 +199,19 @@ func (r *callConns) lastActor(username string) (rooms.Actor, bool) {
 	return a, ok
 }
 
+// allSnapshot liefert einen Schnappschuss ALLER offenen Verbindungen samt ihres zuletzt bekannten
+// Actor (M3 S1, Vertrag Abschnitt 2: voice_participants geht "an alle offenen Verbindungen, die den
+// Raum sehen dürfen" — der Aufrufer prüft je Verbindung rights.Can(RoomRead) mit diesem Actor).
+func (r *callConns) allSnapshot() []idConn {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]idConn, 0, len(r.byID))
+	for id, w := range r.byID {
+		out = append(out, idConn{id, w})
+	}
+	return out
+}
+
 // callsEnv implementiert calls.Env über die offenen WebSocket-Verbindungen, die Rechteprüfung und
 // den Medienserver des Servers.
 type callsEnv struct {

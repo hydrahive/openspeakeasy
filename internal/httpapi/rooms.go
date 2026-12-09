@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"openspeakeasy/internal/events"
+	"openspeakeasy/internal/rights"
 	"openspeakeasy/internal/rooms"
 )
 
@@ -28,6 +29,13 @@ type roomJSON struct {
 	Mentions     int64           `json:"mentions"`
 	MLSEnabled   bool            `json:"mls_enabled"`
 	Capabilities map[string]bool `json:"capabilities"`
+	Voice        *voiceRoomJSON  `json:"voice,omitempty"`
+}
+
+// voiceRoomJSON ist der aktuelle Stand eines Sprachkanals (M3 S1, Vertrag Abschnitt 1: "GET
+// /api/v1/rooms liefert Sprachkanäle mit kind: voice mit; dazu voice: {participants: […]}").
+type voiceRoomJSON struct {
+	Participants []voiceParticipantJSON `json:"participants"`
 }
 
 type memberJSON struct {
@@ -43,11 +51,22 @@ type peerJSON struct {
 	DisplayName string `json:"display_name"`
 }
 
-func roomView(a rooms.Actor, r rooms.Room) roomJSON {
+// roomView baut die Außensicht eines Raums. Für kind=voice (M3 S1) steht zusätzlich der aktuelle
+// Teilnehmerstand dabei (s.voice.Participants) — s kann nil sein (Dokumentationserzeugung,
+// Tests ohne vollen Server): dann bleibt Voice einfach weg, wie MLSEnabled bei älteren Räumen.
+func (s *Server) roomView(a rooms.Actor, r rooms.Room) roomJSON {
 	out := roomJSON{RoomID: r.RoomID, Name: r.Name, Visibility: r.Visibility, Kind: r.Kind, CreatedAt: r.CreatedAt, LastSeq: r.LastSeq,
 		Member: r.Member, Unread: r.Unread, Mentions: r.Mentions, MLSEnabled: r.MLSEnabled, Capabilities: rooms.Capabilities(a, r)}
 	if r.Peer != nil {
 		out.Peer = &peerJSON{r.Peer.ID, r.Peer.Username, r.Peer.DisplayName}
+	}
+	if r.Kind == rights.KindVoice && s != nil && s.voice != nil {
+		parts := s.voice.Participants(r.RoomID)
+		pj := make([]voiceParticipantJSON, 0, len(parts))
+		for _, p := range parts {
+			pj = append(pj, voiceParticipantJSON{Username: p.Username, Muted: p.Muted, Speaking: p.Speaking})
+		}
+		out.Voice = &voiceRoomJSON{Participants: pj}
 	}
 	return out
 }
@@ -65,6 +84,8 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 		writeErr(w, http.StatusNotFound, "not_found", "Diesen Raum gibt es nicht.")
 	case errors.Is(err, rooms.ErrNotMLSEnabled):
 		writeErr(w, http.StatusBadRequest, "encryption_not_enabled", "Dieser Raum ist nicht für MLS eingerichtet.")
+	case errors.Is(err, rooms.ErrNotATextRoom):
+		writeErr(w, http.StatusBadRequest, "not_a_text_room", "Dieser Raum hat keine Nachrichten (Sprachkanal).")
 	case errors.Is(err, rooms.ErrEncryptionRequired):
 		writeErr(w, http.StatusBadRequest, "encryption_required", "Dieser Raum ist verschlüsselt; enc muss \"mls\" sein.")
 	case errors.Is(err, rooms.ErrMembershipPending):
@@ -130,18 +151,19 @@ func (s *Server) routesRooms() []Route {
 				}
 				out := make([]roomJSON, 0, len(list))
 				for _, x := range list {
-					out = append(out, roomView(a, x))
+					out = append(out, s.roomView(a, x))
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"rooms": out})
 			}),
 		},
 		{
 			Method: "POST", Path: "/api/v1/rooms", Auth: "Sitzung, Rolle Besitzer", Since: "M1",
-			Summary: "Legt einen Raum an (`community` oder `private`). Das Ereignis `room.created.v1` ist seine erste Position (`seq` 1). Wer einen privaten Raum anlegt, ist dessen Mitglied. `e2e: true` (M2 S3, optional) macht einen `private`-Raum verschlüsselt (`mls_enabled`); bei `community` mit `e2e: true` antwortet der Server `400 invalid_input` (Feld `e2e`). `e2e: true` braucht eine Sitzung mit registriertem Gerät (sonst `403 device_required`) — ohne ein Gerät gäbe es niemanden, der die MLS-Gruppe gründen kann.",
+			Summary: "Legt einen Raum an (`community` oder `private`). Das Ereignis `room.created.v1` ist seine erste Position (`seq` 1). Wer einen privaten Raum anlegt, ist dessen Mitglied. `e2e: true` (M2 S3, optional) macht einen `private`-Raum verschlüsselt (`mls_enabled`); bei `community` mit `e2e: true` antwortet der Server `400 invalid_input` (Feld `e2e`). `e2e: true` braucht eine Sitzung mit registriertem Gerät (sonst `403 device_required`) — ohne ein Gerät gäbe es niemanden, der die MLS-Gruppe gründen kann. `kind: \"voice\"` (M3 S1, optional, Standard `room`) legt einen offenen Sprachkanal an: nur mit `visibility: \"community\"` (sonst `400 invalid_input`, Feld `kind`), ohne Ereigniskette für Nachrichten.",
 			handler: s.auth(false, func(w http.ResponseWriter, r *http.Request) {
 				var in struct {
 					Name       string `json:"name"`
 					Visibility string `json:"visibility"`
+					Kind       string `json:"kind,omitempty"`
 					E2E        bool   `json:"e2e,omitempty"`
 				}
 				if !decode(w, r, &in) {
@@ -161,13 +183,13 @@ func (s *Server) routesRooms() []Route {
 					}
 				}
 				a := actorFrom(r)
-				room, err := s.rooms.CreateRoom(r.Context(), a, in.Name, in.Visibility, in.E2E)
+				room, err := s.rooms.CreateRoom(r.Context(), a, in.Name, in.Visibility, in.Kind, in.E2E)
 				if err != nil {
 					s.handleRoomErr(w, r, err)
 					return
 				}
 				room.Member = room.Visibility == "private"
-				writeJSON(w, http.StatusCreated, map[string]any{"room": roomView(a, room)})
+				writeJSON(w, http.StatusCreated, map[string]any{"room": s.roomView(a, room)})
 			}),
 		},
 		{
@@ -296,7 +318,7 @@ func (s *Server) routesRooms() []Route {
 				if created {
 					status = http.StatusCreated
 				}
-				writeJSON(w, status, map[string]any{"room": roomView(a, room)})
+				writeJSON(w, status, map[string]any{"room": s.roomView(a, room)})
 			}),
 		},
 		{
