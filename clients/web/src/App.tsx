@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, ApiError, type ServerConfig, type User } from "./api";
 import { navigate, replace, useRoute } from "./route";
 import { Admin } from "./pages/Admin";
@@ -24,6 +24,25 @@ import { useE2EDevice } from "./e2eDevice";
 import { useVoiceChannel } from "./voice/useVoiceChannel";
 
 type Auth = { state: "loading" } | { state: "anonymous" } | { state: "user"; user: User } | { state: "error"; message: string };
+
+/** Gemeinsamer Rahmen für die Einzelseiten ohne App-Navigation (Geräte, Einladungen, Passwort,
+ * Hinweise, Verwaltung, Agenten): einziger Weg zurück zum Chat, sonst kommt man nur per Neustart raus
+ * (auch in der Electron-App ohne Browser-Zurück-Knopf). Eine Stelle statt einer Kopie je Seite. */
+function StandalonePage({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <main className={`standalone${wide ? " wide" : ""}`}>
+      <div className="standalone-inner">
+        <div className="standalone-head">
+          <a className="back-link" href="#/">
+            ← Zurück zum Chat
+          </a>
+          <h1 className="standalone-title">{title}</h1>
+        </div>
+        {children}
+      </div>
+    </main>
+  );
+}
 
 export function App() {
   const route = useRoute();
@@ -177,28 +196,34 @@ export function App() {
         <AuthScreen>{route.name === "invite" ? <Register token={route.token} serverName={serverName} onDone={signedIn} /> : <Login serverName={serverName} onDone={signedIn} />}</AuthScreen>
       )}
       {user && route.name === "devices" && (
-        <main className="standalone">
+        <StandalonePage title="Meine Geräte">
           <Devices onEndedCurrent={signedOut} e2e={e2e} paired={paired} deviceId={deviceId} refreshPaired={refreshPaired} />
-        </main>
+        </StandalonePage>
       )}
       {user && route.name === "invites" && (
-        <main className="standalone wide">{user.role === "owner" ? <Invites /> : <Forbidden />}</main>
+        <StandalonePage title="Einladungen" wide>
+          {user.role === "owner" ? <Invites /> : <Forbidden />}
+        </StandalonePage>
       )}
       {user && route.name === "password" && (
-        <main className="standalone">
+        <StandalonePage title="Passwort ändern">
           <PasswordPage />
-        </main>
+        </StandalonePage>
       )}
       {user && route.name === "notify" && (
-        <main className="standalone">
+        <StandalonePage title="Hinweise">
           <NotifyPage />
-        </main>
+        </StandalonePage>
       )}
-      {user && route.name === "admin" && <main className="standalone wide">{user.role === "owner" ? <Admin /> : <Forbidden />}</main>}
+      {user && route.name === "admin" && (
+        <StandalonePage title="Verwaltung" wide>
+          {user.role === "owner" ? <Admin /> : <Forbidden />}
+        </StandalonePage>
+      )}
       {user && route.name === "agents" && (
-        <main className="standalone wide">
+        <StandalonePage title="Agenten" wide>
           <AgentsPage me={user.username} />
-        </main>
+        </StandalonePage>
       )}
       {user && (route.name === "home" || route.name === "login" || route.name === "invite" || route.name === "room") && (
         <div className="app-shell with-members">
@@ -260,7 +285,7 @@ export function App() {
 function Forbidden() {
   return (
     <section className="card">
-      <h1>Kein Zugriff</h1>
+      <h2>Kein Zugriff</h2>
       <p>Diese Seite ist nur für Besitzer dieses Servers.</p>
     </section>
   );

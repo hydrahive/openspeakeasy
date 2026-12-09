@@ -33,7 +33,6 @@ export function Admin() {
 
   return (
     <section className="card wide">
-      <h1>Verwaltung</h1>
       <p className="lead">Konten sperren oder entsperren, Anmeldesperren aufheben, Passwörter zurücksetzen und Sitzungen beenden.</p>
       <ErrorBox error={error} />
       {status && <StatusBox status={status} />}
@@ -53,22 +52,24 @@ export function Admin() {
 function AgentTable({ agents, onChanged }: { agents: AdminAgent[]; onChanged: () => Promise<void> }) {
   if (agents.length === 0) return <p className="hint">Noch kein Agent auf diesem Server.</p>;
   return (
-    <table className="admin-users">
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Mensch</th>
-          <th>Status</th>
-          <th>Angelegt</th>
-          <th>Aktionen</th>
-        </tr>
-      </thead>
-      <tbody>
-        {agents.map((a) => (
-          <AgentRow key={a.id} a={a} onChanged={onChanged} />
-        ))}
-      </tbody>
-    </table>
+    <div className="admin-table-wrap">
+      <table className="admin-users">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Mensch</th>
+            <th>Status</th>
+            <th>Angelegt</th>
+            <th>Aktionen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {agents.map((a) => (
+            <AgentRow key={a.id} a={a} onChanged={onChanged} />
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -97,7 +98,7 @@ function AgentRow({ a, onChanged }: { a: AdminAgent; onChanged: () => Promise<vo
         <td>{a.display_name || a.username}</td>
         <td>{a.owner}</td>
         <td>{a.disabled ? "gesperrt" : "aktiv"}</td>
-        <td>{formatTime(new Date(a.created_at).toISOString())}</td>
+        <td className="nowrap">{formatTime(new Date(a.created_at).toISOString())}</td>
         <td className="admin-actions">
           {a.disabled ? (
             <Button busy={busy} onClick={() => void run(() => adminApi.enableAgent(a.id))}>
@@ -131,7 +132,11 @@ function AgentRow({ a, onChanged }: { a: AdminAgent; onChanged: () => Promise<vo
 }
 
 function StatusBox({ status }: { status: AdminStatus }) {
-  const freeMB = status.data_dir_free_bytes !== undefined ? Math.round(status.data_dir_free_bytes / (1024 * 1024)) : undefined;
+  // Freier Speicher in GB mit deutschem Tausenderpunkt, eine Nachkommastelle (statt „15285606 MB“).
+  const freeGB =
+    status.data_dir_free_bytes !== undefined
+      ? (status.data_dir_free_bytes / 1024 ** 3).toLocaleString("de-DE", { maximumFractionDigits: 1 })
+      : undefined;
   return (
     <div className="card admin-status">
       <h2>Serverstatus</h2>
@@ -146,10 +151,10 @@ function StatusBox({ status }: { status: AdminStatus }) {
         <dd>{status.users ?? "unbekannt"}</dd>
         <dt>Räume</dt>
         <dd>{status.rooms ?? "unbekannt"}</dd>
-        {freeMB !== undefined && (
+        {freeGB !== undefined && (
           <>
             <dt>Freier Speicher</dt>
-            <dd>{freeMB} MB</dd>
+            <dd>{freeGB} GB</dd>
           </>
         )}
         {status.media && (
@@ -168,23 +173,25 @@ function StatusBox({ status }: { status: AdminStatus }) {
 function UserTable({ users, onChanged }: { users: AdminUser[]; onChanged: () => Promise<void> }) {
   if (users.length === 0) return <p className="hint">Keine Konten.</p>;
   return (
-    <table className="admin-users">
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Rolle</th>
-          <th>Status</th>
-          <th>Letzte Anmeldung</th>
-          <th>Sitzungen</th>
-          <th>Aktionen</th>
-        </tr>
-      </thead>
-      <tbody>
-        {users.map((u) => (
-          <UserRow key={u.id} u={u} onChanged={onChanged} />
-        ))}
-      </tbody>
-    </table>
+    <div className="admin-table-wrap">
+      <table className="admin-users">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Rolle</th>
+            <th>Status</th>
+            <th>Letzte Anmeldung</th>
+            <th>Sitzungen</th>
+            <th>Aktionen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {users.map((u) => (
+            <UserRow key={u.id} u={u} onChanged={onChanged} />
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -242,7 +249,7 @@ function UserRow({ u, onChanged }: { u: AdminUser; onChanged: () => Promise<void
         <td>{u.display_name || u.username}</td>
         <td>{u.owner ? "Besitzer" : "Mitglied"}</td>
         <td>{status}</td>
-        <td>{u.last_login_at ? formatTime(u.last_login_at) : "nie"}</td>
+        <td className="nowrap">{u.last_login_at ? formatTime(u.last_login_at) : "nie"}</td>
         <td>{u.active_sessions}</td>
         <td className="admin-actions">
           {u.disabled ? (

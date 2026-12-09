@@ -43,7 +43,6 @@ export function Devices({
 
   return (
     <section className="card">
-      <h1>Meine Geräte</h1>
       <p className="lead">Auf diesen Geräten bist du angemeldet. Ein Gerät, das du nicht kennst, solltest du abmelden und danach dein Passwort ändern.</p>
       <ErrorBox error={error} />
       {list === null ? (
