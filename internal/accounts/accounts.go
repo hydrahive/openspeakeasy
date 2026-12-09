@@ -1132,3 +1132,71 @@ func (s *Service) CountUsers(ctx context.Context) (int64, error) {
 func (s *Service) Ping(ctx context.Context) error {
 	return s.db.Pool.Ping(ctx)
 }
+
+// ListAgentKeys liefert die aktiven (nicht widerrufenen) Schlüssel eines eigenen Agenten, ohne Klartext.
+// Ein fremder oder unbekannter Agent liefert eine leere Liste.
+func (s *Service) ListAgentKeys(ctx context.Context, ownerID, agentID int64) ([]Key, error) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT k.id, k.agent_id, k.label, k.created_at, k.last_used_at, k.expires_at, k.revoked_at
+		FROM agent_keys k JOIN users u ON u.id = k.agent_id
+		WHERE k.agent_id = $1 AND u.owner_id = $2 AND k.revoked_at IS NULL ORDER BY k.id`, agentID, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Key
+	for rows.Next() {
+		var k Key
+		if err := rows.Scan(&k.ID, &k.AgentID, &k.Label, &k.CreatedAt, &k.LastUsedAt, &k.ExpiresAt, &k.RevokedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// AdminAgent ist ein Agent in der Sicht des Besitzers (GET /api/v1/admin/agents).
+type AdminAgent struct {
+	ID          int64
+	Username    string
+	DisplayName string
+	Owner       string
+	Disabled    bool
+	CreatedAt   time.Time
+}
+
+// ListAllAgents liefert alle Agenten des Servers mit ihrem Menschen (nur für Besitzer).
+func (s *Service) ListAllAgents(ctx context.Context) ([]AdminAgent, error) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT u.id, u.username, u.display_name, o.username, u.disabled_at IS NOT NULL, u.created_at
+		FROM users u JOIN users o ON o.id = u.owner_id WHERE u.kind = 'agent' ORDER BY u.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AdminAgent
+	for rows.Next() {
+		var a AdminAgent
+		if err := rows.Scan(&a.ID, &a.Username, &a.DisplayName, &a.Owner, &a.Disabled, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// SetAgentDisabled sperrt oder entsperrt einen Agenten (Besitzer). Kein Agent → ErrNotFound.
+func (s *Service) SetAgentDisabled(ctx context.Context, agentID int64, disabled bool) error {
+	q := "UPDATE users SET disabled_at = now() WHERE id = $1 AND kind = 'agent'"
+	if !disabled {
+		q = "UPDATE users SET disabled_at = NULL WHERE id = $1 AND kind = 'agent'"
+	}
+	tag, err := s.db.Pool.Exec(ctx, q, agentID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

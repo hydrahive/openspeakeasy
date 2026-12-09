@@ -31,11 +31,12 @@ Fäden, Codeblöcke, Direktnachrichten (meist **Ende-zu-Ende verschlüsselt**, M
 mehrere Geräte je Konto, Ungelesen-Zähler und Erwähnungen, Hinweise (Ton, Systembenachrichtigung), Anhänge,
 Anwesenheit, **Sprachgespräche zu zweit** und **Sprachkanäle**, offen oder privat (Sprachaktivierung, Push-to-Talk) über einen
 eigenen Medienserver, Einrichtungsassistent, Installations- und Update-Skript, Sicherung. Clients: **Web** (in den
-Server eingebettet) und **Desktop-App** für Windows und Linux (unsigniert).
+Server eingebettet) und **Desktop-App** für Windows und Linux (unsigniert). **Agenten** (Programme, KI) per API
+mit eigenem Schlüssel, siehe [Agenten anbinden](docs/manual/anleitungen/agenten.md).
 
 **Nicht belegt:** Gespräche aus getrennten Netzen in großer Zahl und der Betrieb bei fremden Betreibern.
 
-**Noch nicht gebaut:** Kamera, Bildschirmfreigabe, gemeinsamer Editor, Fernhilfe, Handy-Apps, macOS-App, Agenten-Zugang und MCP, mehrere Server im Client. Der genaue Stand je Seite steht im
+**Noch nicht gebaut:** Kamera, Bildschirmfreigabe, gemeinsamer Editor, Fernhilfe, Handy-Apps, macOS-App, MCP, mehrere Server im Client. Der genaue Stand je Seite steht im
 [Handbuch](docs/manual/README.md), die Reihenfolge im [Entwicklungsplan](docs/plan/entwicklungsplan.md).
 
 **Was der Betreiber sehen kann:** Nachrichten in offenen Räumen und unverschlüsselten Direktnachrichten liegen im

@@ -232,8 +232,12 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		// den Raumzugriff prüft T3, 409/epoch_conflict und Formfehler prüft mls_test.go im Detail.
 		"POST /api/v1/rooms/{room}/mls/commits": false,
 		"GET /api/v1/rooms/{room}/mls/welcomes": false,
-		"GET /api/v1/e2e/welcomes":              false,
-		"POST /api/v1/rooms/{room}/leave":       false,
+		// Agenten S1 (Vertrag A4): Verwalten eigener Agenten (jedes Konto), Übersicht/Sperren nur Besitzer
+		"GET /api/v1/agents": false, "POST /api/v1/agents": false, "DELETE /api/v1/agents/{id}": false,
+		"POST /api/v1/agents/{id}/keys": false, "DELETE /api/v1/agents/{id}/keys/{key_id}": false,
+		"GET /api/v1/admin/agents": true, "POST /api/v1/admin/agents/{id}/disable": true, "POST /api/v1/admin/agents/{id}/enable": true,
+		"GET /api/v1/e2e/welcomes":        false,
+		"POST /api/v1/rooms/{room}/leave": false,
 	}
 	oeffentlich := map[string]bool{
 		"GET /healthz": true, "GET /config": true, "GET /.well-known/openspeakeasy/server": true,
@@ -265,6 +269,8 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		"GET /api/v1/e2e/pairing/{pairing_id}": true, "DELETE /api/v1/e2e/devices/{device_id}": true, "POST /api/v1/e2e/account/reset": true,
 		"POST /api/v1/rooms/{room}/mls/commits": true, "GET /api/v1/rooms/{room}/mls/welcomes": true, "GET /api/v1/e2e/welcomes": true,
 		"PUT /api/v1/dm/{username}": true, // rights.DMCreate lehnt Agenten ab (vor jeder Raumprüfung)
+		"GET /api/v1/agents":        true, "POST /api/v1/agents": true, "DELETE /api/v1/agents/{id}": true,
+		"POST /api/v1/agents/{id}/keys": true, "DELETE /api/v1/agents/{id}/keys/{key_id}": true,
 	}
 	agentDurch := map[string]bool{
 		"GET /api/v1/me": true, "GET /api/v1/rooms": true, "GET /api/v1/rooms/{room}/events": true, "POST /api/v1/rooms/{room}/events": true,
@@ -281,6 +287,7 @@ func TestAuthRequiredAndRolesEverywhere(t *testing.T) {
 		path = strings.ReplaceAll(path, "{device_id}", "AAAAAAAAAAAAAAAA")
 		path = strings.ReplaceAll(path, "{user_id}", "@nobody:a.example.org")
 		path = strings.ReplaceAll(path, "{pairing_id}", "AAAAAAAAAAAAAAAA")
+		path = strings.ReplaceAll(path, "{key_id}", "1")
 		if r := e.do(method, path, map[string]any{}, nil); r.Code != 401 {
 			t.Errorf("%s ohne Anmeldung: %d statt 401", k, r.Code)
 		}

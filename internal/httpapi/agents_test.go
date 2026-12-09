@@ -3,6 +3,9 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,4 +202,129 @@ func TestAgentWebSocketBearerAndRevokeCloses(t *testing.T) {
 	if !ws.closed(3 * time.Second) {
 		t.Fatal("offene WS eines widerrufenen Schlüssels muss geschlossen werden")
 	}
+}
+
+func TestAgentRoutesManageOwnAgentsAndKeys(t *testing.T) {
+	e := newEnv(t)
+	chef := e.account(accounts.RoleOwner, "chef")
+	anna := e.account(accounts.RoleMember, "anna")
+
+	r := e.do("POST", "/api/v1/agents", map[string]any{"name": "helfer", "display_name": "Helfer"}, anna)
+	if r.Code != 201 {
+		t.Fatalf("Agent anlegen: %d %s", r.Code, r.Body)
+	}
+	ag := r.json()["agent"].(map[string]any)
+	if ag["username"] != "helfer_von_anna" {
+		t.Fatalf("Name: %v", ag)
+	}
+	id := itoa(int(ag["id"].(float64)))
+	if r := e.do("POST", "/api/v1/agents", map[string]any{"name": "helfer", "display_name": "X"}, anna); r.Code != 409 || r.errCode() != "name_taken" {
+		t.Fatalf("doppelter Name: %d %s", r.Code, r.errCode())
+	}
+	if r := e.do("POST", "/api/v1/agents", map[string]any{"name": "Böse_Name", "display_name": "X"}, anna); r.Code != 400 {
+		t.Fatalf("ungültiger Name: %d", r.Code)
+	}
+
+	kr := e.do("POST", "/api/v1/agents/"+id+"/keys", map[string]any{"label": "Laptop"}, anna)
+	if kr.Code != 201 || kr.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("Schlüssel anlegen: %d %v", kr.Code, kr.Header())
+	}
+	secret, _ := kr.json()["secret"].(string)
+	if len(secret) < 40 || secret[:4] != "ose_" {
+		t.Fatalf("Schlüsselformat: %q", secret)
+	}
+	keyID := itoa(int(kr.json()["key"].(map[string]any)["id"].(float64)))
+	if m := e.asAgent("GET", "/api/v1/me", nil, secret); m.Code != 200 {
+		t.Fatalf("Schlüssel funktioniert nicht: %d", m.Code)
+	}
+	// Liste zeigt den Schlüssel ohne Klartext
+	l := e.do("GET", "/api/v1/agents", nil, anna)
+	if l.Code != 200 || bytesContains(l.Body.Bytes(), secret) {
+		t.Fatalf("Liste: %d (Klartext darf nicht vorkommen)", l.Code)
+	}
+	// Fremde Agenten: 404 (chef sieht/löscht Annas Agent nicht)
+	if r := e.do("DELETE", "/api/v1/agents/"+id, nil, chef); r.Code != 404 {
+		t.Fatalf("fremden Agent löschen: %d", r.Code)
+	}
+	if r := e.do("POST", "/api/v1/agents/"+id+"/keys", map[string]any{"label": "x"}, chef); r.Code != 404 {
+		t.Fatalf("Schlüssel für fremden Agent: %d", r.Code)
+	}
+	// Besitzer sieht alle Agenten und kann sperren
+	adm := e.do("GET", "/api/v1/admin/agents", nil, chef)
+	if adm.Code != 200 || !bytesContains(adm.Body.Bytes(), "helfer_von_anna") {
+		t.Fatalf("Admin-Liste: %d %s", adm.Code, adm.Body)
+	}
+	if r := e.do("POST", "/api/v1/admin/agents/"+id+"/disable", nil, chef); r.Code != 204 {
+		t.Fatalf("sperren: %d", r.Code)
+	}
+	if m := e.asAgent("GET", "/api/v1/me", nil, secret); m.Code != 401 {
+		t.Fatalf("gesperrter Agent: %d", m.Code)
+	}
+	if r := e.do("POST", "/api/v1/admin/agents/"+id+"/enable", nil, chef); r.Code != 204 {
+		t.Fatalf("entsperren: %d", r.Code)
+	}
+	// Widerruf über die Route
+	if r := e.do("DELETE", "/api/v1/agents/"+id+"/keys/"+keyID, nil, anna); r.Code != 204 {
+		t.Fatalf("widerrufen: %d", r.Code)
+	}
+	if m := e.asAgent("GET", "/api/v1/me", nil, secret); m.Code != 401 {
+		t.Fatalf("widerrufener Schlüssel: %d", m.Code)
+	}
+	if r := e.do("DELETE", "/api/v1/agents/"+id, nil, anna); r.Code != 204 {
+		t.Fatalf("löschen: %d", r.Code)
+	}
+}
+
+func bytesContains(b []byte, s string) bool { return strings.Contains(string(b), s) }
+
+// Beispiel-Agent tools/agent-echo gegen einen echten Server (httptest, http ohne TLS): Ein Mensch erwähnt
+// den Agenten, der Agent antwortet im Faden. Belegt Bearer für REST + WS und den Vorlagen-Code zugleich.
+func TestAgentEchoExampleAnswersMention(t *testing.T) {
+	if testing.Short() {
+		t.Skip("baut und startet tools/agent-echo")
+	}
+	e := newWSEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	room := e.createRoom(owner, "Allgemein", "community")
+	_, secret, _ := e.agent("chef", "echo")
+
+	bin := t.TempDir() + "/agent-echo"
+	build := exec.Command("go", "build", "-o", bin, "openspeakeasy/tools/agent-echo")
+	build.Env = os.Environ()
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("agent-echo bauen: %v\n%s", err, out)
+	}
+	httpURL := "http" + strings.TrimPrefix(strings.TrimSuffix(e.url, "/api/v1/ws"), "ws")
+	cmd := exec.Command(bin)
+	cmd.Env = append(os.Environ(), "SPEAKEASY_URL="+httpURL, "SPEAKEASY_AGENT_KEY="+secret)
+	var logs strings.Builder
+	cmd.Stderr = &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+
+	// Warten, bis der Agent verbunden ist (er abonniert erst danach)
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(logs.String(), "angemeldet als") {
+		if time.Now().After(deadline) {
+			t.Fatalf("Agent hat sich nicht angemeldet:\n%s", logs.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond) // subscribe ist unterwegs
+
+	r := e.do("POST", "/api/v1/rooms/"+room+"/events", map[string]any{"type": "chat.message.v1", "txn_id": "m1",
+		"content": map[string]any{"body": "@echo_von_chef bist du da?", "mentions": []string{"@echo_von_chef:a.example.org"}}}, owner)
+	if r.Code != 200 && r.Code != 201 {
+		t.Fatalf("Erwähnung senden: %d %s", r.Code, r.Body)
+	}
+	for time.Now().Before(deadline.Add(5 * time.Second)) {
+		ev := e.do("GET", "/api/v1/rooms/"+room+"/events?before=0&limit=20", nil, owner)
+		if strings.Contains(ev.Body.String(), "ich bin echo_von_chef und habe gelesen: @echo_von_chef bist du da?") {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("keine Antwort des Agenten. Agent-Protokoll:\n%s", logs.String())
 }

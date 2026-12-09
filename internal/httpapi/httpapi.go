@@ -199,6 +199,7 @@ func (s *Server) routes() []Route {
 	all = append(all, s.routesAdmin()...)
 	all = append(all, s.routesE2E()...)
 	all = append(all, s.routesPairing()...)
+	all = append(all, s.routesAgents()...)
 	return append(all, s.routesMLS()...)
 }
 
