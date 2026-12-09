@@ -424,3 +424,8 @@ main.standalone.auth-screen { --auth-panel: clamp(380px, 36vw, 540px); position:
 .admin-users th, .admin-users td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 .admin-users th { color: var(--mu); font-weight: 600; font-size: .8rem; }
 .admin-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+
+/* Hinweise-Einstellungen */
+.radio-group { border: 0; padding: 0; margin: 0 0 .75rem; display: grid; gap: .35rem; }
+.radio-group legend { font-weight: 600; margin-bottom: .35rem; }
+label.checkbox { display: block; margin: .35rem 0; }

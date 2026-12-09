@@ -6,11 +6,13 @@ import { Devices } from "./pages/Devices";
 import { Invites } from "./pages/Invites";
 import { Login } from "./pages/Login";
 import { PasswordPage } from "./pages/Password";
+import { NotifyPage } from "./pages/Notify";
 import { Register } from "./pages/Register";
 import { Setup } from "./pages/Setup";
 import { MembersColumn, RoomList, RoomView, Sidebar } from "./pages/Rooms";
 import { Realtime, type ConnState } from "./realtime";
 import { titleFor, totals, useUnread } from "./unread";
+import { useNotifications } from "./notify";
 import { useOnline } from "./presence";
 import { CallBar, CallEndedNotice, IncomingCallBanner, useCallSession, useMicDevices } from "./components/Calls";
 import { AuthScreen } from "./components/AuthScreen";
@@ -74,6 +76,7 @@ export function App() {
   const unread = useUnread(rt);
   const online = useOnline(rt);
   const unreadTotal = totals(unread.map).unread;
+  useNotifications(rt, unread.map, route.name === "room" ? route.id : null);
   useEffect(() => {
     document.title = titleFor("OpenSpeakeasy", unreadTotal);
   }, [unreadTotal]);
@@ -170,6 +173,11 @@ export function App() {
       {user && route.name === "password" && (
         <main className="standalone">
           <PasswordPage />
+        </main>
+      )}
+      {user && route.name === "notify" && (
+        <main className="standalone">
+          <NotifyPage />
         </main>
       )}
       {user && route.name === "admin" && <main className="standalone wide">{user.role === "owner" ? <Admin /> : <Forbidden />}</main>}

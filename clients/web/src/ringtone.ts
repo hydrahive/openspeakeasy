@@ -94,6 +94,33 @@ export function stopRingtone(): void {
   playing = null;
 }
 
+/**
+ * Kurzer Hinweiston für neue Nachrichten: zwei Töne (wichtig: höher und lauter), gut 0,3 s, über denselben
+ * AudioContext wie der Klingelton. Läuft gerade ein Klingelton, bleibt es still (Anruf hat Vorrang). Vor der
+ * ersten Nutzerinteraktion sperrt der Browser Ton; dann passiert einfach nichts.
+ */
+export function playNotifySound(important: boolean): void {
+  if (playing || !interacted) return;
+  const c = context();
+  if (c.state === "suspended") void c.resume();
+  const gain = c.createGain();
+  gain.connect(c.destination);
+  const t0 = c.currentTime;
+  const freqs = important ? [880, 1175] : [660, 880];
+  const level = important ? GAIN_LEVEL : GAIN_LEVEL * 0.6;
+  freqs.forEach((f, i) => {
+    const osc = c.createOscillator();
+    osc.frequency.value = f;
+    osc.connect(gain);
+    const start = t0 + i * 0.16;
+    gain.gain.setValueAtTime(level, start);
+    gain.gain.setValueAtTime(0, start + 0.13);
+    osc.start(start);
+    osc.stop(start + 0.14);
+  });
+  setTimeout(() => gain.disconnect(), 600);
+}
+
 /** Welcher Ton läuft gerade (für Tests und Diagnose), oder `null`. */
 export function currentRingtone(): RingtoneKind | null {
   return playing?.kind ?? null;
