@@ -53,6 +53,13 @@ test.describe.serial("Agenten im echten Browser", () => {
     await expect(msg).toBeVisible({ timeout: 5000 });
     await expect(msg.locator(".agent-badge")).toHaveText("Agent");
 
+    // Der Mensch löscht die Nachricht SEINES Agenten (Vertrag agenten-s1, Rechte: message.delete); Bearbeiten gibt es nicht.
+    await msg.hover();
+    await expect(msg.getByRole("button", { name: "Bearbeiten" })).toHaveCount(0);
+    await msg.getByRole("button", { name: "Löschen" }).click();
+    await a.getByRole("button", { name: "Endgültig löschen" }).click();
+    await expect(log(a).getByText("Hallo, ich bin der Helfer")).toHaveCount(0, { timeout: 5000 });
+
     // Widerrufen → der Schlüssel gilt nicht mehr.
     await (await openAccountMenu(a)).getByRole("link", { name: "Agenten" }).click();
     await a.locator("li.agent-row", { hasText: "helfer_von_agtill" }).getByRole("button", { name: "Widerrufen" }).click();
