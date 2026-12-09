@@ -19,7 +19,6 @@ export function NotifyPage() {
   };
   return (
     <section className="card">
-      <h1>Hinweise</h1>
       <p className="lead">Ton und Systembenachrichtigung bei neuen Nachrichten. Gilt nur für diesen Browser.</p>
       <fieldset className="radio-group">
         <legend>Wann</legend>

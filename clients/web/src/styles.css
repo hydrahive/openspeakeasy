@@ -85,6 +85,14 @@ main.standalone { flex: 1; width: 100%; max-width: 32rem; margin: 0 auto; paddin
 main.standalone.wide { max-width: 44rem; }
 main.center { display: grid; place-items: center; max-width: none; }
 main.standalone .card { width: 100%; }
+/* Gemeinsamer Rahmen für die Einzelseiten (Geräte, Einladungen, Passwort, Hinweise, Verwaltung,
+   Agenten): Diese Seiten haben keine App-Navigation, darum gibt es hier den einzigen Weg zurück. Eine
+   Komponente (App.tsx: StandalonePage) statt einer Kopie je Seite. */
+main.standalone > .standalone-inner { display: flex; flex-direction: column; gap: 1rem; width: 100%; min-width: 0; }
+.standalone-head { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.standalone-head .back-link { font-weight: 600; text-decoration: none; white-space: nowrap; }
+.standalone-head .back-link:hover { text-decoration: underline; }
+.standalone-head .standalone-title { margin: 0; font-size: 1.1rem; color: var(--mu); min-width: 0; overflow-wrap: anywhere; }
 
 /* ---------- App-Rahmen wörtlich wie die Vorschau: Server-Leiste, Kanalliste, Hauptbereich, Mitgliederliste ---------- */
 .app-shell { flex: 1; display: grid; grid-template-columns: 64px 240px 1fr; min-height: 0; }
@@ -419,11 +427,35 @@ main.standalone.auth-screen { --auth-panel: clamp(380px, 36vw, 540px); position:
 /* ---------- Verwaltung (Task 90a6dbd4): Serverstatus-Kasten und Kontentabelle ---------- */
 .admin-status { margin: 1rem 0; padding: 1rem 1.25rem; }
 .admin-status h2 { margin-top: 0; }
-.admin-status dd.ok-box, .admin-status dd.error-box { display: inline-block; margin: 0; padding: .1rem .5rem; }
+.admin-status dd.ok-box, .admin-status dd.error-box { display: inline-block; justify-self: start; margin: 0; padding: .1rem .5rem; }
+/* Schmale Fenster (800px und weniger): die Tabelle läuft nicht über den Kartenrand hinaus, sondern
+   bekommt ihr eigenes horizontales Scrollen (die Karte selbst bleibt in der Breite stabil). */
+.admin-table-wrap { width: 100%; overflow-x: auto; }
 .admin-users { width: 100%; border-collapse: collapse; margin: .5rem 0 1rem; font-size: .9rem; }
 .admin-users th, .admin-users td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-.admin-users th { color: var(--mu); font-weight: 600; font-size: .8rem; }
-.admin-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.admin-users th { color: var(--mu); font-weight: 600; font-size: .8rem; white-space: nowrap; }
+/* Aktionen untereinander, alle gleich breit: ruhiger als unterschiedlich breite Knöpfe, und die Spalte
+   bleibt schmal genug, dass die Tabelle bei 800px nicht seitlich scrollt. */
+.admin-actions { display: flex; flex-direction: column; align-items: stretch; gap: .35rem; min-width: 9rem; }
+.admin-users td.nowrap { white-space: nowrap; }
+
+/* ---------- Agenten (Vertrag docs/entwicklung/agenten-s1-vertrag.md A5): jeder Agent als eigener
+   Kasten untereinander, nicht als `.list li` in einer Flex-Zeile (die Klasse ist für kurze Zeilen wie
+   Raumlisten gedacht, nicht für ganze Formulare). ---------- */
+ul.agent-list { display: flex; flex-direction: column; gap: 1rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+li.agent-row { display: block; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 8px; }
+li.agent-row:hover { background: none; }
+.agent-row .agent-row-head { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.agent-row .agent-row-head .sp { flex: 1; }
+.agent-row h3 { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; margin: 0 0 .5rem; color: var(--mu); }
+.agent-row .agent-row-head strong { font-size: 1.1rem; }
+.agent-row ul.list { margin-bottom: 1rem; }
+.agent-row ul.list li { flex-wrap: wrap; justify-content: flex-start; gap: .5rem; padding-left: 0; padding-right: 0; }
+.agent-row ul.list li > button { margin-left: auto; }
+.agent-row form { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+.agent-row .link-box { padding: .75rem 1rem; border: 1px solid var(--warn); border-radius: 8px; background: var(--bg2); }
+.agent-row .link-box input { font-family: monospace; font-size: .95rem; }
+.agent-row .link-box button + button { margin-left: .5rem; }
 
 /* Hinweise-Einstellungen */
 .radio-group { border: 0; padding: 0; margin: 0 0 .75rem; display: grid; gap: .35rem; }

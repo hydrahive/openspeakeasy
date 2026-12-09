@@ -36,7 +36,6 @@ export function PasswordPage() {
   const general = error && !fieldError(error, "current_password") && !fieldError(error, "new_password") ? errorText(error) : null;
   return (
     <section className="card">
-      <h1>Passwort ändern</h1>
       <p className="lead">Alle anderen Geräte werden dabei abgemeldet.</p>
       <Form label="Passwort ändern" onSubmit={submit}>
         <Field name="current_password" label="Aktuelles Passwort" type="password" value={current} onChange={setCurrent} autoComplete="current-password" error={fieldError(error, "current_password")} />

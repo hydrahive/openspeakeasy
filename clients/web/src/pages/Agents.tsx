@@ -24,10 +24,9 @@ export function AgentsPage({ me }: { me: string }) {
 
   return (
     <section className="card wide">
-      <h1>Agenten</h1>
       <p className="lead">
         Agenten sind Konten für Programme: Mit einem Schlüssel spricht ein Programm dieselbe Schnittstelle wie der Web-Client (Räume lesen, Nachrichten senden
-        und empfangen). Wie du ein Programm anbindest, steht in der Anleitung „Agenten anbinden“ (Handbuch, docs/manual/anleitungen/agenten.md).
+        und empfangen). Wie du ein Programm anbindest, steht in der Anleitung „Agenten anbinden“.
       </p>
       <CreateAgentForm me={me} onCreated={load} />
       <ErrorBox error={error ? errorText(error) : null} />
@@ -37,7 +36,7 @@ export function AgentsPage({ me }: { me: string }) {
       ) : agents.length === 0 ? (
         <p className="hint">Noch kein Agent angelegt.</p>
       ) : (
-        <ul className="list agent-list">
+        <ul className="agent-list">
           {agents.map((a) => (
             <AgentRow key={a.id} agent={a} onChanged={load} />
           ))}
@@ -154,9 +153,9 @@ function AgentRow({ agent, onChanged }: { agent: Agent; onChanged: () => Promise
   const general = error && !fieldError(error, "label") && !fieldError(error, "expires_in_days") ? errorText(error) : null;
   return (
     <li className="agent-row">
-      <div className="row">
+      <div className="agent-row-head">
         <strong>{agent.display_name || agent.username}</strong>
-        <code className="hint">{agent.username}</code>
+        <code className="hint">@{agent.username}</code>
         <span className="sp" />
         {confirmDelete ? (
           <>
@@ -189,7 +188,7 @@ function AgentRow({ agent, onChanged }: { agent: Agent; onChanged: () => Promise
           <Field name={`key_days_${agent.id}`} label="Läuft ab in (Tage)" type="number" value={days} onChange={setDays} required={false} error={fieldError(error, "expires_in_days")} hint="Leer = läuft nicht ab." />
         </div>
         <ErrorBox error={general} />
-        <Button type="submit" busy={busy}>
+        <Button type="submit" kind="primary" busy={busy}>
           Schlüssel anlegen
         </Button>
       </Form>
@@ -199,7 +198,7 @@ function AgentRow({ agent, onChanged }: { agent: Agent; onChanged: () => Promise
           <p>
             <strong>Neuer Schlüssel</strong> – nur jetzt sichtbar. Der Server speichert nur einen Hash und kann ihn nicht erneut zeigen.
           </p>
-          <input readOnly value={newSecret} aria-label={`Neuer Schlüssel für ${agent.username}`} onFocus={(e) => e.currentTarget.select()} />
+          <input className="full-width" readOnly value={newSecret} aria-label={`Neuer Schlüssel für ${agent.username}`} onFocus={(e) => e.currentTarget.select()} />
           <Button onClick={() => void copy()}>{copied ? "Kopiert" : "Kopieren"}</Button>
           <Button onClick={() => setNewSecret(null)}>Schließen</Button>
         </div>

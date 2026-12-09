@@ -64,7 +64,6 @@ export function Invites() {
   const general = error && !fieldError(error, "max_uses") && !fieldError(error, "days") && !fieldError(error, "note") && !fieldError(error, "role") ? errorText(error) : null;
   return (
     <section className="card wide">
-      <h1>Einladungen</h1>
       <p className="lead">Nur wer einen Einladungslink hat, kann sich auf diesem Server ein Konto anlegen.</p>
 
       <Form label="Einladung erstellen" onSubmit={create}>
