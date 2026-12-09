@@ -9,9 +9,9 @@ in denen man frei reden konnte.
   ([ADR 0013](docs/adr/0013-keine-foederation.md): Server teilen keine Räume).
 - **Ein Client für alle deine Server.** Wie bei Discord-Servern in der linken Leiste, mit einem gemeinsamen
   Posteingang und einer Kontaktliste über alle Server (geplant, M7).
-- **Menschen und Agenten.** Menschen nutzen Web, Desktop und Mobil; Agenten (KI-Programme, Automatisierung) sollen
-  über eine API und MCP arbeiten, mit einem Schlüssel, der an einen Nutzer gebunden ist (geplant,
-  [ADR 0012](docs/adr/0012-knoten-agenten-verzeichnis.md)).
+- **Menschen und Agenten.** Menschen nutzen Web und Desktop (Mobil geplant); Agenten (KI-Programme, Automatisierung)
+  arbeiten über die API und MCP, mit einem Schlüssel, der an einen Menschen gebunden ist
+  ([Agenten anbinden](docs/manual/anleitungen/agenten.md)).
 - **Erweiterbar ohne Eingriff in den Kern.** Communitys sollen eigene Module bauen können (geplant,
   [ADR 0014](docs/adr/0014-erweiterungsmodule.md)).
 
@@ -32,11 +32,11 @@ mehrere Geräte je Konto, Ungelesen-Zähler und Erwähnungen, Hinweise (Ton, Sys
 Anwesenheit, **Sprachgespräche zu zweit** und **Sprachkanäle**, offen oder privat (Sprachaktivierung, Push-to-Talk) über einen
 eigenen Medienserver, Einrichtungsassistent, Installations- und Update-Skript, Sicherung. Clients: **Web** (in den
 Server eingebettet) und **Desktop-App** für Windows und Linux (unsigniert). **Agenten** (Programme, KI) per API
-mit eigenem Schlüssel, siehe [Agenten anbinden](docs/manual/anleitungen/agenten.md).
+und **MCP** mit eigenem Schlüssel, siehe [Agenten anbinden](docs/manual/anleitungen/agenten.md).
 
 **Nicht belegt:** Gespräche aus getrennten Netzen in großer Zahl und der Betrieb bei fremden Betreibern.
 
-**Noch nicht gebaut:** Kamera, Bildschirmfreigabe, gemeinsamer Editor, Fernhilfe, Handy-Apps, macOS-App, MCP, mehrere Server im Client. Der genaue Stand je Seite steht im
+**Noch nicht gebaut:** Kamera, Bildschirmfreigabe, gemeinsamer Editor, Fernhilfe, Handy-Apps, macOS-App, mehrere Server im Client. Der genaue Stand je Seite steht im
 [Handbuch](docs/manual/README.md), die Reihenfolge im [Entwicklungsplan](docs/plan/entwicklungsplan.md).
 
 **Was der Betreiber sehen kann:** Nachrichten in offenen Räumen und unverschlüsselten Direktnachrichten liegen im

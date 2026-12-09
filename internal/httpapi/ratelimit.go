@@ -101,9 +101,15 @@ type rateLimiters struct {
 	// zählt je Benutzername; ein Konto mit mehreren offenen Tabs in demselben Kanal ist ein
 	// Randfall, den S1 nicht eigens behandelt).
 	voiceState *rateLimiter
+	// mcp drosselt ALLE Anfragen an POST /mcp je Konto (MCP S1, Vertrag Abschnitt 2: "zusätzlich
+	// höchstens 20 MCP-Anfragen/s je Schlüssel") - zusätzlich zu messages für send_message
+	// (dasselbe Muster wie voiceState: Burst = Rate, über das Konto statt je Schlüssel, einfacher
+	// und für S1 ausreichend, da ein Agent in S1 höchstens einen aktiven Schlüssel gleichzeitig
+	// benutzt).
+	mcp *rateLimiter
 }
 
-func newRateLimiters(msg, call, upload, e2eClaims, pairingLookup, voiceState rateLimiterConfig, now func() time.Time) *rateLimiters {
+func newRateLimiters(msg, call, upload, e2eClaims, pairingLookup, voiceState, mcp rateLimiterConfig, now func() time.Time) *rateLimiters {
 	return &rateLimiters{
 		messages:      newRateLimiter(msg, now),
 		calls:         newRateLimiter(call, now),
@@ -111,6 +117,7 @@ func newRateLimiters(msg, call, upload, e2eClaims, pairingLookup, voiceState rat
 		e2eClaims:     newRateLimiter(e2eClaims, now),
 		pairingLookup: newRateLimiter(pairingLookup, now),
 		voiceState:    newRateLimiter(voiceState, now),
+		mcp:           newRateLimiter(mcp, now),
 	}
 }
 
