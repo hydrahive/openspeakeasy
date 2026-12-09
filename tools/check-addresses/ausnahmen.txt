@@ -67,6 +67,12 @@ deploy/update.sh | http://127.0.0.1:8080 | Standardwert der lokalen /healthz-Pr�
 # Das Release selbst liegt im eigenen, öffentlichen Repository (REPO ist Standardwert, per Umgebung
 # überschreibbar) - das ist der Verteilweg des Projekts, keine Betreiberadresse eines laufenden Servers.
 deploy/update.sh | github.com | Verteilweg des Projekts selbst (GitHub-Release, REPO überschreibbar), keine Betreiberadresse
+# Download- und Klon-Links auf das Projekt-Repository selbst (Releases nightly/desktop-nightly): Verteilweg des
+# Projekts, wie bei deploy/update.sh, keine Betreiberadresse.
+README.md | github.com | Projekt-Repository (Releases, Download), keine Betreiberadresse
+README.md | https://github.com | Projekt-Repository (Releases, Download), keine Betreiberadresse
+docs/manual/anleitungen/loslegen.md | github.com | Projekt-Repository (Releases, Download, Klonen), keine Betreiberadresse
+docs/manual/anleitungen/loslegen.md | https://github.com | Projekt-Repository (Releases, Download, Klonen), keine Betreiberadresse
 deploy/update.sh | https://github.com | Verteilweg des Projekts selbst (GitHub-Release, REPO überschreibbar), keine Betreiberadresse
 
 # tools/mls-vectors/fetch.sh lädt die offiziellen MLS-WG-Testvektoren von einem fest gepinnten Commit

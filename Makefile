@@ -1,6 +1,7 @@
 # OpenSpeakeasy – Aufgaben für Entwickler. `make help` zeigt alles.
 GO      ?= go
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# Vorab-Tags (nightly, desktop-nightly) werden bei jedem Lauf neu gesetzt und taugen nicht als Versionsname.
+VERSION ?= $(shell git describe --tags --always --dirty --exclude "*nightly*" 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unbekannt)
 LDFLAGS := -X openspeakeasy/internal/buildinfo.Version=$(VERSION) -X openspeakeasy/internal/buildinfo.Commit=$(COMMIT)
 

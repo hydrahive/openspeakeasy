@@ -1,15 +1,20 @@
 ---
 titel: Anleitungen
 zielgruppe: Nutzer
-stand: geplant
+stand: aktuell
+geprüft: 2026-12-09
 seit: M1
 ---
 
 # Anleitungen
 
-> **Status: geplant** – Aufgabenorientierte Anleitungen entstehen mit den Funktionen, die sie beschreiben. Es gibt noch keine Software, die man bedienen könnte.
+Aufgabenorientierte Anleitungen, Schritt für Schritt.
 
-Vorgesehene Anleitungen, in der Reihenfolge der Meilensteine:
+| Anleitung | Stand |
+|---|---|
+| [Loslegen – Server, Apps und Updates](loslegen.md): Downloads, Desktop-App unter Windows und Linux installieren, Server einrichten und aktualisieren | aktuell |
+
+Weitere Anleitungen entstehen mit den Funktionen, die sie beschreiben. Vorgesehen, in der Reihenfolge der Meilensteine:
 
 | Anleitung | Voraussetzung | Meilenstein |
 |---|---|---|
