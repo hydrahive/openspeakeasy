@@ -34,7 +34,7 @@ Die Pakete liegen als Anhänge am GitHub-Release **`desktop-nightly`** des Proje
 dem jeweils neuesten Stand von `main` gebaut, bei jeder Änderung überschrieben – kein fester
 Versionszähler, kein Verlauf alter Stände).
 
-- **Windows:** `OpenSpeakeasy-Setup-<version>.exe` herunterladen und ausführen. Windows SmartScreen
+- **Windows:** `OpenSpeakeasy.Setup.<version>.exe` herunterladen und ausführen. Windows SmartScreen
   zeigt eine Warnung ("Unbekannter Herausgeber"), weil das Paket **nicht signiert** ist: Über
   "Weitere Informationen" → "Trotzdem ausführen" fortfahren. Das Installationsprogramm fragt nach
   einem Zielordner (kein automatischer, unsichtbarer Installer).

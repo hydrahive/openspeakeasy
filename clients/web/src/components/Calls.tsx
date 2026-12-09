@@ -16,7 +16,7 @@ import {
   type CallReason,
   type CallViewState,
 } from "../calls";
-import { listInputDevices, MediaCall, microphoneErrorText, MIC_STORAGE_KEY, type InputDevice, type Route } from "../media";
+import { attachRemoteAudio, listInputDevices, MediaCall, microphoneErrorText, MIC_STORAGE_KEY, type InputDevice, type Route } from "../media";
 import { RealtimeError, type Realtime } from "../realtime";
 import { installAutoplayUnlock, isAudioUnlocked, onAudioUnlocked, startRingtone, stopRingtone, type RingtoneKind } from "../ringtone";
 import { Button } from "./ui";
@@ -155,25 +155,8 @@ export function useCallSession(rt: Realtime | null, me: string, iceServers: IceS
           {
             state: (s) => !cancelled && setMedia(s === "closed" ? "idle" : s),
             remoteTrack: (stream) => {
-              const el = document.createElement("audio");
-              el.autoplay = true;
-              el.srcObject = stream;
-              el.dataset.speakeasyCall = call.call_id;
-              document.body.appendChild(el);
-              el.addEventListener("emptied", () => el.remove());
-              // T10: `autoplay` allein reicht nicht — manche Browser (vor allem Mobilgeräte) blockieren die
-              // Wiedergabe trotzdem stillschweigend. play() explizit aufrufen und den Fehler auswerten: Bei
-              // einer Autoplay-Sperre (NotAllowedError) zeigt die Anrufleiste den Knopf „Ton aktivieren“.
-              void el.play().catch((err: unknown) => {
-                if (!cancelled) setAudioBlocked(true);
-                const name = err instanceof Error ? err.name : "";
-                if (name !== "NotAllowedError") {
-                  // Ein anderer Fehler (kein Decoder, Stream schon beendet, …) ist kein Autoplay-Problem —
-                  // trotzdem den Knopf anbieten, er ruft play() aus einer echten Nutzerinteraktion heraus
-                  // erneut auf, was die meisten dieser Fälle ebenfalls behebt.
-                  console.warn("Audiowiedergabe fehlgeschlagen:", err);
-                }
-              });
+              // Bei einer Autoplay-Sperre (NotAllowedError) zeigt die Anrufleiste den Knopf „Ton aktivieren“.
+              attachRemoteAudio(stream, "speakeasyCall", call.call_id, () => !cancelled && setAudioBlocked(true));
             },
             micError: (err) => {
               if (cancelled) return;

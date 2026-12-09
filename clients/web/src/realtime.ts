@@ -6,10 +6,17 @@
 //   Client sie nach dem Wiederverbinden erneut; der Server macht daraus genau ein Ereignis.
 // - Die Adresse ist relativ zur Herkunft der Seite. Der Client kennt keinen Server außer dem eigenen.
 
-import type { WireEvent } from "./api";
+import type { VoiceParticipant, WireEvent } from "./api";
 import type { UnreadRoom } from "./unread";
 import type { Call, CallMessage, CallReason } from "./calls";
 import type { MediaSignal } from "./media";
+
+/** `voice_participants` (M3 S1 Vertrag Abschnitt 2): aktueller Teilnehmerstand eines Sprachkanals,
+ * an alle mit Leserecht, bei jeder Änderung (beitreten/verlassen/stumm/spricht). */
+export interface VoiceParticipantsMessage {
+  roomId: string;
+  participants: VoiceParticipant[];
+}
 
 export type ConnState = "connecting" | "online" | "offline";
 
@@ -102,6 +109,8 @@ export class Realtime {
   private callCbs = new Set<(m: CallMessage) => void>();
   private mediaSignalCbs = new Set<(sig: MediaSignal) => void>();
   private e2eCbs = new Set<(m: E2EMessage) => void>();
+  private voiceCbs = new Set<(m: VoiceParticipantsMessage) => void>();
+  private voicePending = new Map<string, { resolve(): void; reject(e: RealtimeError): void }>();
   private state: ConnState = "offline";
   private ready = false;
   private closed = false;
@@ -303,6 +312,66 @@ export class Realtime {
     this.raw({ type: "media_signal", kind: sig.kind, sdp: sig.sdp, candidate: sig.candidate });
   }
 
+  /** `media_join` mit `room_id` statt `call_id` (M3 S1 Vertrag Abschnitt 2): Fähigkeits-Token für
+   * die Medien-Sitzung `voice:<room_id>` eines Sprachkanals, den dieses Konto gerade per
+   * `voiceJoin` betreten hat. Die vorhandene Anruf-Variante (`joinMedia`, mit `call_id`) bleibt
+   * unverändert und unberührt — beide teilen sich nur die Antwortnachricht `media_token`. */
+  joinVoiceMedia(roomId: string): Promise<{ sessionId: string; token: string; expiresAt: number }> {
+    if (this.closed) return Promise.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
+    this.start();
+    return new Promise((resolve, reject) => {
+      const id = this.nextId("mj");
+      this.mediaJoinPending.set(id, { resolve, reject });
+      this.raw({ type: "media_join", id, room_id: roomId });
+    });
+  }
+
+  private voiceRequest(type: string, body: Record<string, unknown>): Promise<void> {
+    if (this.closed) return Promise.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
+    this.start();
+    return new Promise<void>((resolve, reject) => {
+      const id = this.nextId("v");
+      this.voicePending.set(id, { resolve, reject });
+      if (!this.raw({ type, id, ...body })) {
+        const off = this.onState((s) => {
+          if (s === "online") {
+            off();
+            this.raw({ type, id, ...body });
+          }
+        });
+      }
+    });
+  }
+
+  /** `voice_join`: einen offenen Sprachkanal betreten (M3 S1 Vertrag Abschnitt 2). Ein laufendes
+   * 1:1-Gespräch wird dabei vom Server beendet (ein Konto, ein Gespräch) — die Anrufleiste zeigt
+   * das über die normale `call_state`-Nachricht (`reduceCall`), hier ist nichts Zusätzliches nötig. */
+  voiceJoin(roomId: string): Promise<void> {
+    return this.voiceRequest("voice_join", { room_id: roomId });
+  }
+
+  /** `voice_leave`: den Sprachkanal verlassen. */
+  voiceLeave(roomId: string): Promise<void> {
+    return this.voiceRequest("voice_leave", { room_id: roomId });
+  }
+
+  /** `voice_state`: eigenen Zustand (stumm/spricht) melden. Höchstens 5×/s je Verbindung (Server
+   * drosselt mit `error rate_limited`, der Aufrufer muss selbst drosseln, siehe useVoiceChannel). */
+  voiceState(roomId: string, muted: boolean, speaking: boolean): Promise<void> {
+    return this.voiceRequest("voice_state", { room_id: roomId, muted, speaking });
+  }
+
+  /** Meldet `voice_participants` (M3 S1 Vertrag Abschnitt 2): aktueller Teilnehmerstand eines
+   * Sprachkanals, bei jeder Änderung. Braucht keine eigene Anforderung: Der Server liefert von
+   * sich aus an alle mit Leserecht, auch ohne selbst im Kanal zu sein. */
+  watchVoiceParticipants(cb: (m: VoiceParticipantsMessage) => void): () => void {
+    this.voiceCbs.add(cb);
+    this.start();
+    return () => {
+      this.voiceCbs.delete(cb);
+    };
+  }
+
   /** Sendet eine Nachricht. Das Versprechen wird mit der Bestätigung erfüllt, auch nach einem
    * Wiederverbinden. `enc`: "mls" in einem verschlüsselten Raum (M2 S2), sonst weggelassen (Vorgabe
    * "clear" auf dem Server). */
@@ -341,6 +410,8 @@ export class Realtime {
     this.callPending.clear();
     for (const p of this.mediaJoinPending.values()) p.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
     this.mediaJoinPending.clear();
+    for (const p of this.voicePending.values()) p.reject(new RealtimeError("closed", "Die Verbindung wurde beendet."));
+    this.voicePending.clear();
   }
 
   private onMessage(data: string) {
@@ -412,6 +483,12 @@ export class Realtime {
         if (cp) {
           this.callPending.delete(id);
           cp.resolve({ call: m.call as Call | undefined });
+          return;
+        }
+        const vp = this.voicePending.get(id);
+        if (vp) {
+          this.voicePending.delete(id);
+          vp.resolve();
         }
         return;
       }
@@ -436,6 +513,12 @@ export class Realtime {
       case "media_signal": {
         const sig: MediaSignal = { kind: m.kind as MediaSignal["kind"], sdp: typeof m.sdp === "string" ? m.sdp : undefined, candidate: typeof m.candidate === "string" ? m.candidate : undefined };
         for (const cb of [...this.mediaSignalCbs]) cb(sig);
+        return;
+      }
+      case "voice_participants": {
+        const list = Array.isArray(m.participants) ? (m.participants as VoiceParticipant[]) : [];
+        const vm: VoiceParticipantsMessage = { roomId: room, participants: list };
+        for (const cb of [...this.voiceCbs]) cb(vm);
         return;
       }
       case "e2e.key_packages_low": {
@@ -485,6 +568,12 @@ export class Realtime {
         if (mp) {
           this.mediaJoinPending.delete(id);
           mp.reject(new RealtimeError(code, msg));
+          return;
+        }
+        const vp = this.voicePending.get(id);
+        if (vp) {
+          this.voicePending.delete(id);
+          vp.reject(new RealtimeError(code, msg));
           return;
         }
         if (id.startsWith("s:")) {
