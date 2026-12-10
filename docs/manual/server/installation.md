@@ -174,8 +174,11 @@ Geprüft: Probelauf (Erstinstallation und Update) und der Einrichtungsmodus mit 
 Für einen Server, auf dem nicht selbst gebaut werden soll (zum Beispiel ein gemeinsamer Test-Server,
 siehe [Gegen einen entfernten Server entwickeln](../../entwicklung/client-entwicklung.md)): `deploy/update.sh`
 lädt die neueste fertige Programmdatei aus dem GitHub-Release `nightly` (automatisch aus `main` gebaut,
-`.github/workflows/release-nightly.yml`), prüft ihre SHA-256-Summe, sichert über das vorhandene
-Sicherungsskript, tauscht die Programmdatei (die alte bleibt als `speakeasyd.vor-<commit>-<datum>`
+`.github/workflows/release-nightly.yml`), prüft ihre SHA-256-Summe und ihren **Herkunftsnachweis**
+(signiert von genau diesem Workflow aus `main`; ohne gültigen Nachweis wird die Datei nicht einmal zur
+Versionsabfrage gestartet), startet die Versionsabfrage als `nobody` statt als root, sichert über das
+vorhandene Sicherungsskript nach `/var/backups/speakeasy` (Variable `SICHERUNGSZIEL`; ein Ziel im
+Datenverzeichnis wird abgelehnt), tauscht die Programmdatei (die alte bleibt als `speakeasyd.vor-<commit>-<datum>`
 daneben liegen) und startet den Dienst neu. Schlägt der Neustart oder `/healthz` fehl, geht das
 Skript selbst auf die alte Programmdatei zurück und startet erneut.
 
@@ -187,6 +190,11 @@ deploy/update.sh -n             # Probelauf: lädt und prüft die Summe, veränd
 
 Pfade und Dienstname gelten wie bei `deploy/install.sh` (Umgebungsvariablen `ZIEL`, `DIENST`,
 `SPEAKEASY_DATA_DIR`, Einzelheiten im Kopfkommentar des Skripts).
+
+**Voraussetzung für die Herkunftsprüfung:** die GitHub CLI `gh` (Paket `gh`, Version 2.49 oder neuer). Eine
+Anmeldung bei GitHub ist nicht nötig, der Nachweis liegt als `speakeasyd-linux-amd64.sigstore.json` im
+Release. Releases, die vor dieser Änderung gebaut wurden, haben keinen Nachweis und werden abgelehnt.
+Abschalten mit `HERKUNFT_PRUEFEN=0` ist möglich, aber nicht empfohlen.
 
 Geprüft (Go-Test mit echter, gebauter Programmdatei, Fake-`curl` statt echtem Netzzugriff,
 Fake-`systemctl`): Laden und Prüfsummenprüfung im Probelauf, Ablehnung bei falscher Prüfsumme.

@@ -9,8 +9,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Sicherheitsreview 2026-12-10, Befund 1: Standard nur Leserechte. Schreiben darf allein der kleine
+# Veröffentlichen-Job; gebaut wird ohne Schreibrecht.
 permissions:
-  contents: write   # nötig, um das Release "nightly" anzulegen/zu überschreiben
+  contents: read
 
 concurrency:
   group: release-nightly
@@ -18,13 +20,32 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Nur ein erfolgreicher check-Lauf, der durch einen PUSH auf main IM EIGENEN Repository ausgelöst
+    # wurde (nie ein Pull Request, nie ein Fork), oder ein Handauslöser auf main.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Gebauter Commit muss auf main liegen
+        id: sha
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD origin/main || { echo "Commit liegt nicht auf main"; exit 1; }
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -45,13 +66,43 @@ jobs:
         run: |
           cp bin/speakeasyd speakeasyd-linux-amd64
           sha256sum speakeasyd-linux-amd64 > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightly
+          path: |
+            speakeasyd-linux-amd64
+            SHA256SUMS
+          retention-days: 3
+
+  # Veröffentlichen: führt KEINEN Code aus dem Repository aus, nur gh mit den fertigen Dateien.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # Release "nightly" anlegen/überschreiben
+      id-token: write   # Herkunftsnachweis (Attestierung) signieren
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nightly
+      - name: Herkunftsnachweis für die Programmdatei
+        id: attest
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: speakeasyd-linux-amd64
+      # Das Nachweis-Bündel liegt zusätzlich im Release: update.sh prüft damit ohne GitHub-Anmeldung.
+      - name: Nachweis-Bündel bereitlegen
+        run: cp "${{ steps.attest.outputs.bundle-path }}" speakeasyd-linux-amd64.sigstore.json
       - name: Release "nightly" veröffentlichen (überschreibt den letzten Lauf)
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.build.outputs.sha }}
         run: |
-          sha=$(git rev-parse --short HEAD)
+          kurz=${SHA::7}
           gh release delete nightly --yes --cleanup-tag || true
-          gh release create nightly speakeasyd-linux-amd64 SHA256SUMS \
-            --title "nightly ($sha)" \
-            --notes "Automatisch aus main gebaut (Commit $sha). Nur für die Entwicklung, keine echten Daten. Aktualisieren: sudo deploy/update.sh" \
-            --prerelease --target "$(git rev-parse HEAD)"
+          gh release create nightly speakeasyd-linux-amd64 SHA256SUMS speakeasyd-linux-amd64.sigstore.json \
+            --title "nightly ($kurz)" \
+            --notes "Automatisch aus main gebaut (Commit $kurz). Nur für die Entwicklung, keine echten Daten. Aktualisieren: sudo deploy/update.sh" \
+            --prerelease --target "$SHA"
