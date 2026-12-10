@@ -178,3 +178,53 @@ describe("RoomView: M2 S3 Teil B", () => {
     await expect(screen.findByLabelText("Nachricht", { exact: true })).resolves.toBeTruthy();
   });
 });
+
+// Sicherheitsreview Befund C2: In mls_enabled-Räumen gibt es (noch) keine verschlüsselten Anhänge. Kein
+// Anhang-Knopf, und Ablegen/Einfügen einer Datei löst KEINEN Upload aus (`uploadFile`, api.ts, nutzt
+// `XMLHttpRequest` statt `fetch` — darum hier ein XHR-Spy statt des im Auftrag genannten "fetch-Spy":
+// die eigentliche Prüfabsicht, "keine einzige Anfrage an /attachments", bleibt dieselbe).
+describe("RoomView: Sicherheitsreview C2 (keine Anhänge in verschlüsselten Räumen)", () => {
+  it("zeigt keinen Anhang-Knopf in einem mls_enabled-Raum", async () => {
+    stubRoomsApi([]);
+    render(<RoomView roomId="!raum:srv" user={user} rt={fakeRt()} conn="online" unread={{ map: new Map(), clear: vi.fn() } as never} online={new Set()} callBusy={false} e2e={fakeE2E()} />);
+    await screen.findByLabelText("Nachricht", { exact: true });
+    expect(screen.queryByRole("button", { name: "Datei anhängen" })).toBeNull();
+  });
+
+  it("zeigt den Anhang-Knopf in einem NICHT verschlüsselten Raum (keine Regression)", async () => {
+    const clearRoom: RoomInfo = { ...room, mls_enabled: false };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/v1/rooms") return new Response(JSON.stringify({ rooms: [clearRoom] }), { status: 200 });
+        if (url.includes("/events?before=")) return new Response(JSON.stringify({ events: [], last_seq: 0 }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+    render(<RoomView roomId="!raum:srv" user={user} rt={fakeRt()} conn="online" unread={{ map: new Map(), clear: vi.fn() } as never} online={new Set()} callBusy={false} e2e={fakeE2E()} />);
+    await expect(screen.findByRole("button", { name: "Datei anhängen" })).resolves.toBeTruthy();
+  });
+
+  it("Ablegen einer Datei in einem mls_enabled-Raum löst KEINE Anfrage an /attachments aus, zeigt nur den Hinweis", async () => {
+    stubRoomsApi([]);
+    const OrigXHR = globalThis.XMLHttpRequest;
+    const openedUrls: string[] = [];
+    class SpyXHR extends OrigXHR {
+      override open(method: string, url: string | URL, ...rest: unknown[]) {
+        openedUrls.push(String(url));
+        // @ts-expect-error -- Durchreichen an die echte Implementierung, Signatur variiert je TS-Lib-Version.
+        return super.open(method, url, ...rest);
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", SpyXHR);
+
+    render(<RoomView roomId="!raum:srv" user={user} rt={fakeRt()} conn="online" unread={{ map: new Map(), clear: vi.fn() } as never} online={new Set()} callBusy={false} e2e={fakeE2E()} />);
+    const box = await screen.findByLabelText("Nachricht", { exact: true });
+    const file = new File(["geheimer Inhalt"], "geheim.txt", { type: "text/plain" });
+    const dataTransfer = { files: [file], types: ["Files"], items: [] } as unknown as DataTransfer;
+    box.closest("form")!.dispatchEvent(Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer }));
+
+    await expect(screen.findByText("In verschlüsselten Räumen sind Anhänge noch nicht möglich.")).resolves.toBeTruthy();
+    expect(openedUrls.some((u) => u.includes("/attachments"))).toBe(false); // keine einzige Anfrage an /attachments
+  });
+});

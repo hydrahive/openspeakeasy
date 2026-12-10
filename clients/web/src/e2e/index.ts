@@ -38,7 +38,8 @@ import {
   createBackupApi,
   encryptBackupRecord,
   ensureBackupKey,
-  migrateRoomFromCache,
+  migrateRoomsResumable,
+  readBackupProgress,
   readRoomBackupPage,
   BackupWrapStaleError,
   type BackupApi,
@@ -51,6 +52,14 @@ import { unwrapWithPassword, unwrapWithRecoveryKey, wrapWithPassword, wrapWithRe
 
 export type { BackupRecordPlaintext, BackupSourceEvent, OpenedBackupPage };
 export { BackupWrapStaleError };
+
+/** Sicherheitsreview Befund C7: Gesamtstand der Verlaufssicherung (`E2E.backupStatus`, drei Zustände —
+ * siehe dort ausführlich). */
+export interface BackupStatus {
+  hasBackupKey: boolean;
+  pendingRoomIds: string[];
+  lastDoneAt: number | undefined;
+}
 
 export type { DeviceId, DeviceInfo, VerifiedDeviceList };
 export type { DecryptResult, MLSCiphertext, MLSCommitEvent, ProcessCommitResult };
@@ -223,14 +232,33 @@ export interface E2E {
   hasBackupKey(): Promise<boolean>;
   /** Vertrag Abschnitt 3.4 ("Erstkontakt eines Geräts mit S5"): Holt bzw. legt den Sicherungsschlüssel
    * dieses Kontos an (Schritte 1–2, `ensureBackupKey`) und lädt danach nach, was dieses Gerät schon
-   * entschlüsselt, aber noch nicht gesichert hat (Schritt 3, `migrateRoomFromCache` je `roomId`). No-op
-   * (liefert sofort `{migratedRooms: 0, uploaded: 0}`), wenn `hasBackupKey()` schon `true` ist — ruft die
-   * Oberfläche also gefahrlos mehrfach auf (z. B. bei jeder Anmeldung, bis das Passwort einmal da war,
-   * Vertrag Schritt 0). `roomIds`/`fetchRoomEvents` kommen vom Aufrufer (RoomView/App kennt die Räume und
-   * die Seiten-für-Seite-Abfrage `GET …/rooms/{room}/events`, Vertrag Schritt 3) — dieses Modul holt nie
-   * selbst Räume, nur Ereignisse EINES schon bekannten Raums. Wirft `BackupWrapStaleError`/sonstige Fehler
-   * unverändert durch (Vertrag 4c: die Oberfläche entscheidet, was sie dem Nutzer zeigt). */
-  setupBackup(password: string, roomIds: readonly string[], fetchRoomEvents: (roomId: string) => Promise<readonly BackupSourceEvent[]>): Promise<{ migratedRooms: number; uploaded: number }>;
+   * entschlüsselt, aber noch nicht gesichert hat (Schritt 3, `migrateRoomFromCache` je `roomId`). Hat
+   * dieses Gerät schon einen Sicherungsschlüssel (`hasBackupKey()` wahr), braucht es KEIN Passwort mehr —
+   * ruft stattdessen direkt `resumeBackup` auf (Sicherheitsreview Befund C7: ein Gerät mit Schlüssel, aber
+   * unvollständigem Fortschritt, muss nicht auf das nächste Login mit Passwort warten). `roomIds`/
+   * `fetchRoomEvents` kommen vom Aufrufer (RoomView/App kennt die Räume und die Seiten-für-Seite-Abfrage
+   * `GET …/rooms/{room}/events`, Vertrag Schritt 3) — dieses Modul holt nie selbst Räume, nur Ereignisse
+   * EINES schon bekannten Raums. Wirft `BackupWrapStaleError`/sonstige Fehler unverändert durch (Vertrag
+   * 4c: die Oberfläche entscheidet, was sie dem Nutzer zeigt) — NUR beim Einrichten selbst (`ensureBackupKey`);
+   * ein Fehler beim Nachladen EINES Raums wird protokolliert und in `failedRoomIds` gemeldet, nicht geworfen
+   * (Befund C7: "ein Fehler bei einem Raum darf die anderen nicht aufhalten"). */
+  setupBackup(password: string, roomIds: readonly string[], fetchRoomEvents: (roomId: string) => Promise<readonly BackupSourceEvent[]>): Promise<{ migratedRooms: number; uploaded: number; failedRoomIds: string[] }>;
+  /** Sicherheitsreview Befund C7 ("Ehrlicher Sicherungsstatus"): macht Räume aus `roomIds` fertig, die
+   * laut dem gespeicherten Fortschritt noch fehlen — OHNE Passwort (der Sicherungsschlüssel liegt schon
+   * lokal, `hasBackupKey()` muss vorher wahr sein, sonst No-op mit `{migratedRooms: 0, uploaded: 0,
+   * failedRoomIds: []}` — kein Fehler: ohne Schlüssel gibt es nichts fortzusetzen, das macht erst ein
+   * Login mit Passwort über `setupBackup`). Gedacht für JEDEN App-Start im Hintergrund (Vertrag-Auftrag:
+   * "das passiert bei jedem App-Start, sobald ein Schlüssel da ist"), idempotent und gefahrlos mehrfach
+   * aufrufbar — schon fertige Räume werden nie erneut hochgeladen. */
+  resumeBackup(roomIds: readonly string[], fetchRoomEvents: (roomId: string) => Promise<readonly BackupSourceEvent[]>): Promise<{ migratedRooms: number; uploaded: number; failedRoomIds: string[] }>;
+  /** Sicherheitsreview Befund C7: der ehrliche Gesamtstand für die Seite „Sicherung“ (drei Zustände,
+   * Auftrag): kein `backupKey` → noch nicht eingerichtet; `pendingRoomIds` nicht leer → "wird eingerichtet"
+   * ODER "unvollständig" (der AUFRUFER unterscheidet das: läuft gerade ein `setupBackup`/`resumeBackup`,
+   * ist es "wird eingerichtet", sonst "unvollständig" — diese Methode selbst weiß nicht, ob ein Lauf
+   * gerade unterwegs ist, das hält nur die Oberfläche/der Hook fest); sonst "gesichert, zuletzt am
+   * lastDoneAt". `roomIds` ist die aktuell bekannte Raumliste (wie bei setupBackup/resumeBackup) — ein
+   * Raum, den dieses Gerät gar nicht (mehr) kennt, zählt nicht als "pending". */
+  backupStatus(roomIds: readonly string[]): Promise<BackupStatus>;
   /** Vertrag Abschnitt 3.1/3.3 ("Automatisch sichern"): verschlüsselt `record` und legt ihn serverseitig an
    * (Endpunkt 5a, Upsert über `event_id`). No-op, wenn dieses Gerät (noch) keinen Sicherungsschlüssel hat
    * (`hasBackupKey()` falsch) — kein Fehler, der Aufrufer (`mlsRoom.ts`) muss das nicht selbst prüfen. */
@@ -257,11 +285,14 @@ export interface E2E {
    * wie der Vertrag verlangt ("einmalige Anzeige … wird nicht erneut angezeigt"); diese Methode selbst
    * hält ihn nicht vor, der Aufrufer (Oberfläche) muss ihn sofort zeigen. Wirft `E2EError("storage", …)`,
    * wenn dieses Gerät (noch) keinen Sicherungsschlüssel hat (`hasBackupKey()` falsch) — ohne
-   * Sicherungsschlüssel gibt es nichts einzupacken. */
-  createRecoveryKey(): Promise<string>;
+   * Sicherungsschlüssel gibt es nichts einzupacken. Sicherheitsreview Befund C3: `currentPassword` ist
+   * Pflicht (der Server verlangt es jetzt bei `PUT …/wrap`, `400 invalid_input`/`field: current_password`
+   * bei Falscheingabe — wirft dann `WrongCurrentPasswordError`, kein `E2EError`). */
+  createRecoveryKey(currentPassword: string): Promise<string>;
   /** Vertrag Abschnitt 4b ("Widerrufen"): löscht die `recovery`-Einpackung (5g), idempotent. Die
-   * `password`-Einpackung bleibt unberührt (5g: "Nur recovery löschbar"). */
-  deleteRecoveryKey(): Promise<void>;
+   * `password`-Einpackung bleibt unberührt (5g: "Nur recovery löschbar"). Befund C3: `currentPassword`
+   * Pflicht, wirft `WrongCurrentPasswordError` bei Falscheingabe (wie `createRecoveryKey`). */
+  deleteRecoveryKey(currentPassword: string): Promise<void>;
   /** Hat dieses KONTO (nicht nur dieses Gerät) eine `recovery`-Einpackung? Für die Statusanzeige
    * (Vertrag Abschnitt 9: "falls vorhanden: Erzeugt am … [Widerrufen]") — ein Netzwerkzugriff (5e), weil
    * eine andere Einrichtung (ein anderes Gerät) den Wiederherstellungsschlüssel erzeugt haben könnte.
@@ -931,19 +962,31 @@ class E2EImpl implements E2E {
     return (await this.store().getBackupKey()) !== undefined;
   }
 
-  async setupBackup(password: string, roomIds: readonly string[], fetchRoomEvents: (roomId: string) => Promise<readonly BackupSourceEvent[]>): Promise<{ migratedRooms: number; uploaded: number }> {
+  async setupBackup(password: string, roomIds: readonly string[], fetchRoomEvents: (roomId: string) => Promise<readonly BackupSourceEvent[]>): Promise<{ migratedRooms: number; uploaded: number; failedRoomIds: string[] }> {
     const store = this.store();
-    if (await store.getBackupKey()) return { migratedRooms: 0, uploaded: 0 }; // schon eingerichtet (idempotent)
+    // Befund C7: Hat dieses Gerät schon einen Schlüssel, braucht es kein Passwort mehr — resumeBackup holt
+    // fehlende Räume genauso nach (idempotent). Vorher kehrte setupBackup hier einfach zurück, OHNE je
+    // etwas nachzuholen, wenn ein früherer Lauf mittendrin abgebrochen war (genau der gemeldete Fehler).
+    if (await store.getBackupKey()) return this.resumeBackup(roomIds, fetchRoomEvents);
     await ensureBackupKey(store, this.backupApi, password); // wirft BackupWrapStaleError unverändert durch (4c)
-    let migratedRooms = 0;
-    let uploaded = 0;
-    for (const roomId of roomIds) {
-      const events = await fetchRoomEvents(roomId);
-      const result = await migrateRoomFromCache(store, this.backupApi, roomId, events);
-      if (result.uploaded > 0) migratedRooms++;
-      uploaded += result.uploaded;
-    }
-    return { migratedRooms, uploaded };
+    return migrateRoomsResumable(store, this.backupApi, roomIds, fetchRoomEvents, () => Date.now());
+  }
+
+  async resumeBackup(roomIds: readonly string[], fetchRoomEvents: (roomId: string) => Promise<readonly BackupSourceEvent[]>): Promise<{ migratedRooms: number; uploaded: number; failedRoomIds: string[] }> {
+    const store = this.store();
+    if (!(await store.getBackupKey())) return { migratedRooms: 0, uploaded: 0, failedRoomIds: [] }; // kein Schlüssel: nichts fortzusetzen, kein Fehler
+    return migrateRoomsResumable(store, this.backupApi, roomIds, fetchRoomEvents, () => Date.now());
+  }
+
+  async backupStatus(roomIds: readonly string[]): Promise<BackupStatus> {
+    const store = this.store();
+    const backupKey = await store.getBackupKey();
+    if (!backupKey) return { hasBackupKey: false, pendingRoomIds: [], lastDoneAt: undefined };
+    const progress = await readBackupProgress(store);
+    const doneIds = new Set(progress.map((p) => p.roomId));
+    const pendingRoomIds = roomIds.filter((id) => !doneIds.has(id));
+    const lastDoneAt = progress.length > 0 ? Math.max(...progress.map((p) => p.doneAt)) : undefined;
+    return { hasBackupKey: true, pendingRoomIds, lastDoneAt };
   }
 
   async backupRecord(roomId: string, eventId: string, record: BackupRecordPlaintext): Promise<void> {
@@ -991,7 +1034,7 @@ class E2EImpl implements E2E {
     };
   }
 
-  async createRecoveryKey(): Promise<string> {
+  async createRecoveryKey(currentPassword: string): Promise<string> {
     const backupKey = await this.store().getBackupKey();
     if (!backupKey) throw new E2EError("storage", "Dieses Gerät hat (noch) keinen Sicherungsschlüssel.");
     const recoveryKey = generateRecoveryKey();
@@ -999,12 +1042,13 @@ class E2EImpl implements E2E {
     // Vertrag 5f: "Ersetzt die vorhandene Einpackung dieser Art vollständig" — KEIN create_only (anders
     // als beim allerersten password-Einpacken in ensureBackupKey, Abschnitt 3.4 Schritt 2): hier erzeugt
     // der Nutzer BEWUSST einen neuen Wiederherstellungsschlüssel, ein vorhandener soll ersetzt werden.
-    await this.backupApi.putWrap({ kind: "recovery", wrapped: toBase64Url(wrap.wrapped), createOnly: false });
+    // Befund C3: currentPassword wirft WrongCurrentPasswordError bei Falscheingabe, unverändert durch.
+    await this.backupApi.putWrap({ kind: "recovery", wrapped: toBase64Url(wrap.wrapped), createOnly: false, currentPassword });
     return formatRecoveryKey(recoveryKey);
   }
 
-  async deleteRecoveryKey(): Promise<void> {
-    await this.backupApi.deleteRecoveryWrap();
+  async deleteRecoveryKey(currentPassword: string): Promise<void> {
+    await this.backupApi.deleteRecoveryWrap(currentPassword);
   }
 
   async hasRecoveryKey(): Promise<{ has: boolean; updatedAt?: string }> {

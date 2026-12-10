@@ -16,6 +16,8 @@ import {
   encryptBackupRecord,
   ensureBackupKey,
   migrateRoomFromCache,
+  migrateRoomsResumable,
+  readBackupProgress,
   readRoomBackupPage,
   type BackupRecordPlaintext,
 } from "./backup";
@@ -192,8 +194,8 @@ describe("backup.ts: API-Funktionen 5a–5g gegen fakeServer.ts", () => {
   it("5f: create_only legt nur an, wenn noch keine existiert, sonst BackupWrapExistsError", async () => {
     const { fetchFn } = await setUpAccountWithRoom();
     const api = createBackupApi(fetchFn);
-    await api.putWrap({ kind: "password", salt: toBase64Url(new Uint8Array(16)), wrapped: toBase64Url(new Uint8Array(60)), kdfM: 65536, kdfT: 3, kdfP: 1, createOnly: true });
-    await expect(api.putWrap({ kind: "recovery", wrapped: toBase64Url(new Uint8Array(60)), createOnly: true })).rejects.toBeInstanceOf(BackupWrapExistsError);
+    await api.putWrap({ kind: "password", salt: toBase64Url(new Uint8Array(16)), wrapped: toBase64Url(new Uint8Array(60)), kdfM: 65536, kdfT: 3, kdfP: 1, createOnly: true, currentPassword: "pw" });
+    await expect(api.putWrap({ kind: "recovery", wrapped: toBase64Url(new Uint8Array(60)), createOnly: true, currentPassword: "pw" })).rejects.toBeInstanceOf(BackupWrapExistsError);
   });
 
   it("5e/5f Rundlauf: schreiben, lesen liefert dieselben Felder", async () => {
@@ -201,7 +203,7 @@ describe("backup.ts: API-Funktionen 5a–5g gegen fakeServer.ts", () => {
     const api = createBackupApi(fetchFn);
     const salt = toBase64Url(new Uint8Array(16).fill(3));
     const wrapped = toBase64Url(new Uint8Array(60).fill(9));
-    await api.putWrap({ kind: "password", salt, wrapped, kdfM: 65536, kdfT: 3, kdfP: 1 });
+    await api.putWrap({ kind: "password", salt, wrapped, kdfM: 65536, kdfT: 3, kdfP: 1, currentPassword: "pw" });
     const read = await api.getWrap("password");
     expect(read).toMatchObject({ salt, wrapped, kdf_m: 65536, kdf_t: 3, kdf_p: 1 });
   });
@@ -209,9 +211,9 @@ describe("backup.ts: API-Funktionen 5a–5g gegen fakeServer.ts", () => {
   it("5g: recovery-Einpackung löschen ist idempotent", async () => {
     const { fetchFn } = await setUpAccountWithRoom();
     const api = createBackupApi(fetchFn);
-    await api.putWrap({ kind: "recovery", wrapped: toBase64Url(new Uint8Array(60)) });
-    await api.deleteRecoveryWrap();
-    await api.deleteRecoveryWrap();
+    await api.putWrap({ kind: "recovery", wrapped: toBase64Url(new Uint8Array(60)), currentPassword: "pw" });
+    await api.deleteRecoveryWrap("pw");
+    await api.deleteRecoveryWrap("pw");
     expect(await api.getWrap("recovery")).toBeUndefined();
   });
 
@@ -220,10 +222,29 @@ describe("backup.ts: API-Funktionen 5a–5g gegen fakeServer.ts", () => {
     const api = createBackupApi(fetchFn);
     const salt = toBase64Url(new Uint8Array(16).fill(1));
     const wrapped = toBase64Url(new Uint8Array(60).fill(2));
-    await api.putWrap({ kind: "password", salt, wrapped, kdfM: 65536, kdfT: 3, kdfP: 1 });
+    await api.putWrap({ kind: "password", salt, wrapped, kdfM: 65536, kdfT: 3, kdfP: 1, currentPassword: "pw" });
     server.setPasswordResetAt(userId);
     await expect(api.getWrap("password")).rejects.toBeInstanceOf(BackupWrapStaleError);
     await expect(api.getWrap("password")).rejects.toMatchObject({ wrap: { salt, wrapped } });
+  });
+
+  // Sicherheitsreview Befund C3: current_password ist Pflicht bei PUT/DELETE .../wrap.
+  it("C3: PUT .../wrap mit falschem current_password -> 400 invalid_input, field current_password (WrongCurrentPasswordError)", async () => {
+    const { fetchFn, userId } = await setUpAccountWithRoom();
+    server.setAccountPassword(userId, "richtig");
+    const api = createBackupApi(fetchFn);
+    await expect(
+      api.putWrap({ kind: "password", salt: toBase64Url(new Uint8Array(16)), wrapped: toBase64Url(new Uint8Array(60)), kdfM: 65536, kdfT: 3, kdfP: 1, currentPassword: "falsch" }),
+    ).rejects.toThrow(/aktuelle Passwort ist falsch/);
+  });
+
+  it("C3: DELETE .../wrap?kind=recovery mit falschem current_password -> 400, die Einpackung bleibt bestehen", async () => {
+    const { fetchFn, userId } = await setUpAccountWithRoom();
+    const api = createBackupApi(fetchFn);
+    await api.putWrap({ kind: "recovery", wrapped: toBase64Url(new Uint8Array(60)), currentPassword: "richtig" });
+    server.setAccountPassword(userId, "richtig");
+    await expect(api.deleteRecoveryWrap("falsch")).rejects.toThrow(/aktuelle Passwort ist falsch/);
+    expect(await api.getWrap("recovery")).toBeDefined(); // nicht gelöscht
   });
 });
 
@@ -376,6 +397,82 @@ describe("backup.ts: migrateRoomFromCache (Vertrag 3.4 Schritt 3, Nachladen am l
     expect(result.uploaded).toBe(COUNT);
     expect(result.createdRecords).toBe(COUNT);
   }, 20000);
+});
+
+// Sicherheitsreview Befund C7 ("Ehrlicher Sicherungsstatus"): Fortschritt je Raum, idempotentes Fortsetzen.
+describe("backup.ts: migrateRoomsResumable (Sicherheitsreview Befund C7)", () => {
+  let server: ReturnType<typeof makeFakeServer>;
+  let n = 0;
+  beforeEach(() => {
+    server = makeFakeServer();
+    n++;
+  });
+
+  async function cacheLikeGroupTs(store: DeviceStorage, ciphertextB64: string, plaintext: Record<string, unknown>): Promise<void> {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ciphertextB64));
+    const key = "pt:" + toBase64Url(new Uint8Array(digest));
+    await store.putSecret(key, new TextEncoder().encode(JSON.stringify(plaintext)));
+  }
+
+  async function postEvent(fetchFn: typeof fetch, roomId: string, ciphertext: string, txnId: string): Promise<string> {
+    const res = await fetchFn("/api/v1/rooms/" + encodeURIComponent(roomId) + "/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "chat.message.v1", content: { ciphertext }, txn_id: txnId }),
+    });
+    const data = (await res.json()) as { event: { event_id: string } };
+    return data.event.event_id;
+  }
+
+  it("bricht das Nachladen EINES Raums ab -> der Status ist unvollständig (failedRoomIds); nach der Wiederaufnahme ist er vollständig und der fehlende Raum ist hochgeladen", async () => {
+    const userId = `@anna${n}:server${n}.example.org`;
+    const fetchFn = server.fetchAs(userId);
+    await fetchFn("/api/v1/e2e/devices", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device_id: "d" + n, device_key: "k" + n, display_name: "Anna", account_key: "ak" + n }) });
+    const store = await DeviceStorage.open(`server${n}.example.org`, userId);
+    const backupApi = createBackupApi(fetchFn);
+    await ensureBackupKey(store, backupApi, "pw");
+
+    const roomOk = `!room-ok${n}:server${n}.example.org`;
+    const roomBroken = `!room-broken${n}:server${n}.example.org`;
+    await cacheLikeGroupTs(store, "ct-ok", { body: "im guten Raum" });
+    await cacheLikeGroupTs(store, "ct-broken", { body: "im kaputten Raum" });
+    const eventOk = await postEvent(fetchFn, roomOk, "ct-ok", "t1");
+    const eventBroken = await postEvent(fetchFn, roomBroken, "ct-broken", "t2");
+
+    const eventsByRoom: Record<string, { event_id: string; room_id: string; seq: number; sender: string; type: string; content: Record<string, unknown>; enc: string; thread_root: string; target: string; ts: number }[]> = {
+      [roomOk]: [{ event_id: eventOk, room_id: roomOk, seq: 1, sender: userId, type: "chat.message.v1", content: { ciphertext: "ct-ok" }, enc: "mls", thread_root: "", target: "", ts: 1000 }],
+      [roomBroken]: [{ event_id: eventBroken, room_id: roomBroken, seq: 1, sender: userId, type: "chat.message.v1", content: { ciphertext: "ct-broken" }, enc: "mls", thread_root: "", target: "", ts: 1000 }],
+    };
+    // "Bricht das Nachladen ab" (Auftrag): fetchRoomEvents wirft für roomBroken, wie ein Netzwerkfehler
+    // mitten im Durchlauf.
+    const fetchRoomEventsFailingForBroken = async (roomId: string) => {
+      if (roomId === roomBroken) throw new Error("Netzwerkfehler (simuliert)");
+      return eventsByRoom[roomId]!;
+    };
+
+    const first = await migrateRoomsResumable(store, backupApi, [roomOk, roomBroken], fetchRoomEventsFailingForBroken, () => 111);
+    expect(first.migratedRooms).toBe(1); // nur roomOk
+    expect(first.failedRoomIds).toEqual([roomBroken]); // Status ist unvollständig: roomBroken fehlt
+
+    let progress = await readBackupProgress(store);
+    expect(progress.map((p) => p.roomId)).toEqual([roomOk]); // roomBroken NICHT fälschlich als fertig markiert
+
+    // Wiederaufnahme: diesmal klappt roomBroken auch (der "Netzwerkfehler" ist vorbei). roomOk wird NICHT
+    // erneut hochgeladen (idempotent) — fetchRoomEventsFailingForBroken wirft nicht mehr.
+    const fetchRoomEventsNowWorking = async (roomId: string) => eventsByRoom[roomId]!;
+    const second = await migrateRoomsResumable(store, backupApi, [roomOk, roomBroken], fetchRoomEventsNowWorking, () => 222);
+    expect(second.migratedRooms).toBe(1); // nur der NEU fertig gewordene roomBroken
+    expect(second.uploaded).toBe(1);
+    expect(second.failedRoomIds).toEqual([]); // jetzt vollständig
+
+    progress = await readBackupProgress(store);
+    expect(progress.map((p) => p.roomId).sort()).toEqual([roomBroken, roomOk].sort()); // beide fertig
+
+    // Der fehlende Raum ist tatsächlich hochgeladen (nicht nur als "fertig" markiert, ohne Inhalt).
+    const page = await readRoomBackupPage(backupApi, (await store.getBackupKey())!, roomBroken);
+    expect(page.records).toHaveLength(1);
+    expect(page.records[0]!.body).toBe("im kaputten Raum");
+  });
 });
 
 describe("backup.ts: readRoomBackupPage (Vertrag Abschnitt 6 Punkt 3: Sicherung lesen und öffnen)", () => {

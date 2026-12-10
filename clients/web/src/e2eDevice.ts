@@ -104,7 +104,7 @@ function loadE2EModule(): Promise<E2EModule> {
  * `migrateRoomFromCache` es erwartet), über `eventsBefore` von den jüngsten rückwärts, höchstens 2000
  * Ereignisse (praktische Grenze — ein Raum mit mehr Verlauf lässt die ältesten unmigriert, kein Fehler;
  * `setupBackup` läuft ohnehin bei jeder Anmeldung erneut, bis `hasBackupKey()` wahr ist, s. dort). */
-async function fetchRoomEventsForMigration(roomId: string): Promise<BackupSourceEvent[]> {
+export async function fetchRoomEventsForMigration(roomId: string): Promise<BackupSourceEvent[]> {
   const pages: BackupSourceEvent[][] = [];
   let before = 0;
   for (let i = 0; i < 20; i++) {
@@ -199,23 +199,31 @@ export function useE2EDevice(rt: Realtime | null, user: User | null): E2EDeviceS
         // M2 S5 Vertrag Abschnitt 3.4 ("Erstkontakt eines Geräts mit S5"): Nur, wenn gerade ein Passwort da
         // ist (frische Anmeldung/Registrierung, `setPendingBackupPassword`) — ohne Passwort sichert dieses
         // Gerät einfach noch nicht (Schritt 0: "Bis dahin sichert das Gerät nicht", kein Fehler, kein
-        // Hinweis). `setupBackup` selbst ist idempotent (No-op, falls `hasBackupKey()` schon wahr ist, z. B.
-        // nach einer Kopplung über S6) — unbedenklich bei jeder Anmeldung erneut aufgerufen.
+        // Hinweis). `setupBackup` selbst ist idempotent und holt seit Befund C7 bei vorhandenem Schlüssel
+        // intern fehlende Räume nach (kein Passwort mehr nötig) — unbedenklich bei jeder Anmeldung erneut
+        // aufgerufen.
+        //
+        // Sicherheitsreview Befund C7 ("das passiert bei jedem App-Start, sobald ein Schlüssel da ist"):
+        // OHNE frisches Login-Passwort (z. B. eine fortbestehende Sitzung nach Neuladen der Seite, kein
+        // neuer Login) ruft dieser Zweig stattdessen `resumeBackup` auf — braucht kein Passwort, weil der
+        // Schlüssel schon lokal liegt (Auftrag: "ein Passwort braucht es dafür nicht"). Ist noch gar kein
+        // Schlüssel da, ist `resumeBackup` ein No-op (kein Fehler, kein Hinweis — wie Schritt 0 oben).
         const password = takePendingBackupPassword();
-        if (password) {
-          void (async () => {
-            try {
-              const { rooms } = await api.rooms();
-              const mlsRoomIds = rooms.filter((r) => r.mls_enabled).map((r) => r.room_id);
-              await e2e.setupBackup(password, mlsRoomIds, fetchRoomEventsForMigration);
-            } catch (err) {
-              // Vertrag 4c (falsches Passwort kann hier eigentlich nicht auftreten: derselbe Login-Vorgang
-              // hat das Passwort schon gegen den Server geprüft) bzw. ein Netzwerkfehler — kein Blocker für
-              // die normale Nutzung, nur Konsole (wie jede andere stille E2E-Hintergrundaufgabe hier).
-              console.warn("Einrichten der Verlaufssicherung fehlgeschlagen (App läuft normal weiter):", err);
+        void (async () => {
+          try {
+            const { rooms } = await api.rooms();
+            const mlsRoomIds = rooms.filter((r) => r.mls_enabled).map((r) => r.room_id);
+            const result = password ? await e2e.setupBackup(password, mlsRoomIds, fetchRoomEventsForMigration) : await e2e.resumeBackup(mlsRoomIds, fetchRoomEventsForMigration);
+            if (result.failedRoomIds.length > 0) {
+              console.warn(`Verlaufssicherung: ${result.failedRoomIds.length} Raum/Räume konnten nicht gesichert werden (wird beim nächsten App-Start erneut versucht):`, result.failedRoomIds);
             }
-          })();
-        }
+          } catch (err) {
+            // Vertrag 4c (falsches Passwort kann hier eigentlich nicht auftreten: derselbe Login-Vorgang
+            // hat das Passwort schon gegen den Server geprüft) bzw. ein Netzwerkfehler — kein Blocker für
+            // die normale Nutzung, nur Konsole (wie jede andere stille E2E-Hintergrundaufgabe hier).
+            console.warn("Einrichten/Fortsetzen der Verlaufssicherung fehlgeschlagen (App läuft normal weiter):", err);
+          }
+        })();
       } catch (e) {
         if (cancelled) return;
         // Zweitgerät eines bestehenden Kontos (Server antwortet account_key_mismatch, in src/e2e/api.ts auf
