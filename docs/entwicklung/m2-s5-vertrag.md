@@ -521,6 +521,20 @@ soll), kann ein eigener kurzer ADR für „Verlaufssicherung“ nachgezogen werd
 - **Plan 6.2** bekommt einen Verweis auf diesen Vertrag (Abweichung bei der Voreinstellung, Abschnitt 10), damit
   Plan und Vertrag sich nicht widersprechen.
 
+## 10b. Nachtrag Sicherheitsreview 2026-12-10
+
+- **5f/5g brauchen das aktuelle Passwort** (`current_password` im Rumpf, auch bei DELETE). Ein Sitzungs-Token
+  enthält das Passwort nicht; wer nur eine übernommene Sitzung hat, kann den Wiederherstellungsweg so weder
+  ersetzen noch löschen. Fehlt es: `400 invalid_input`; falsch: `403 password_mismatch`, mit derselben
+  Fehlversuch-Drosselung wie `POST /api/v1/password`. `setupBackup` hat das Passwort ohnehin (Anmeldung).
+- **`create_only` ist atomar:** Die Transaktion sperrt zuerst die Kontozeile (`FOR UPDATE`) und legt mit
+  `ON CONFLICT DO NOTHING` an; ein Konflikt überschreibt nie, sondern liefert `409 wrap_exists`.
+- **Anhänge in MLS-Räumen sind gesperrt** (`403 encryption_attachments_unsupported`), bis verschlüsselte
+  Anhänge gebaut sind; vorher lagen sie dort im Klartext auf dem Server.
+- Außerhalb dieser Scheibe, aber im selben Zug: Eine Anmeldung legt ihre Sitzung nur an, wenn der geprüfte
+  Passwort-Hash beim Schreiben noch gilt (`FOR SHARE` in derselben Transaktion); ein gleichzeitiger Reset
+  lässt keine Sitzung mit dem alten Passwort übrig.
+
 ## 11. Abnahme
 
 **Go (gegen PostgreSQL):**

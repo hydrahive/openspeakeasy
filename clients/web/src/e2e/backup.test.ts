@@ -227,7 +227,8 @@ describe("backup.ts: API-Funktionen 5a–5g gegen fakeServer.ts", () => {
   });
 });
 
-describe("backup.ts: ensureBackupKey (Vertrag 3.4 Schritte 1–2)", () => {
+// Argon2id (64 MiB) in JavaScript dauert auf CI-Rechnern mehrere Sekunden (siehe backupKey.test.ts).
+describe("backup.ts: ensureBackupKey (Vertrag 3.4 Schritte 1–2)", { timeout: 60_000 }, () => {
   let server: ReturnType<typeof makeFakeServer>;
   let n = 0;
   beforeEach(() => {

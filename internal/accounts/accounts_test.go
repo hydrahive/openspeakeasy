@@ -707,3 +707,73 @@ func TestDisableTwoOwnersConcurrentlyKeepsOne(t *testing.T) {
 		}
 	}
 }
+
+// TestLoginRacingPasswordResetSeesNewHash (Sicherheitsreview 2026-12-10, Befund B4): Ein Reset/
+// ChangePassword, der GLEICHZEITIG mit einem Login auf dasselbe Konto läuft, darf nicht dazu
+// führen, dass eine Sitzung mit dem ALTEN Passwort übrig bleibt. Der Test erzwingt die
+// Überschneidung über eine eigene, noch offene Transaktion, die die Konto-Zeile per FOR UPDATE
+// sperrt (wie ein laufendes UPDATE es implizit tut) und den Hash schon geändert hat, aber noch
+// nicht committet: Login muss an der Sperre warten (FOR SHARE blockiert gegen die offene FOR
+// UPDATE-Sperre) und nach dem Commit den NEUEN Hash sehen -> scheitert mit dem alten Passwort.
+func TestLoginRacingPasswordResetSeesNewHash(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	u, _, err := reg(s, invite(t, s, 1, time.Hour), "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newHash, err := s.hash(ctx, "ein ganz anderes neues passwort")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM users WHERE id = $1 FOR UPDATE", u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE users SET password_hash = $1 WHERE id = $2", newHash, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Die Testtransaktion hält jetzt die Zeilensperre; der Hash in der Datenbank ist noch der ALTE
+	// (nicht committet) für jeden, der nicht wartet — aber Login WARTET dank FOR SHARE.
+
+	type loginResult struct {
+		user  User
+		token string
+		err   error
+	}
+	done := make(chan loginResult, 1)
+	go func() {
+		user, token, lerr := s.Login(ctx, "anna", pw, "Browser", "ua", "198.51.100.1")
+		done <- loginResult{user, token, lerr}
+	}()
+
+	// Kurz prüfen, dass Login noch nicht zurück ist (blockiert an der Zeilensperre).
+	select {
+	case <-done:
+		t.Fatal("Login hätte an der offenen Transaktion blockieren müssen, ist aber schon zurück")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var res loginResult
+	select {
+	case res = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Login nach dem Commit nicht zurückgekehrt")
+	}
+	if !errors.Is(res.err, ErrInvalidCredentials) {
+		t.Fatalf("Login mit dem ALTEN Passwort müsste nach dem Reset scheitern: %v", res.err)
+	}
+
+	// Gegenprobe: der normale Login mit dem NEUEN Passwort geht.
+	if _, _, err := s.Login(ctx, "anna", "ein ganz anderes neues passwort", "Browser", "ua", "198.51.100.1"); err != nil {
+		t.Fatalf("Login mit neuem Passwort müsste gehen: %v", err)
+	}
+}

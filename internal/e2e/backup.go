@@ -302,11 +302,32 @@ type txQuerier interface {
 // Einpackung in EINER Transaktion"). q ist typischerweise ein pgx.Tx aus internal/accounts.
 // Exportiert, weil accounts.ChangePassword dies innerhalb seiner eigenen Transaktion aufruft — ohne
 // dass accounts das Schema von e2e_backup_wraps kennen müsste.
+//
+// Sicherheitsreview 2026-12-10, Befund B5: Vorher prüfte create_only per SELECT EXISTS und schrieb
+// danach per INSERT … ON CONFLICT DO UPDATE — zwischen den beiden Schritten konnte eine GLEICHZEITIGE
+// zweite Anfrage genau dieselbe Lücke sehen und ihrerseits schreiben; die zuletzt committende hätte
+// die andere Einpackung überschrieben, obwohl beide create_only verlangt hatten. Jetzt: zuerst
+// `SELECT … FOR UPDATE` auf die Konto-Zeile — serialisiert ALLE Schreibzugriffe dieses Kontos auf
+// seine Einpackungen (unabhängig von `kind`): eine zweite, gleichzeitige Anfrage wartet, bis diese
+// Transaktion committet oder zurückrollt, und sieht danach den tatsächlichen Stand. Innerhalb dieser
+// Sperre ist die anschließende EXISTS-Prüfung bei create_only exakt (kein Zeitfenster mehr zwischen
+// Prüfung und Schreiben), ein `INSERT … ON CONFLICT DO NOTHING` bleibt zusätzlich defensiv für den
+// Fall derselben `kind` innerhalb derselben, schon gesperrten Transaktion.
 func WriteBackupWrapTx(ctx context.Context, q txQuerier, userID int64, in PutBackupWrapInput) error {
 	if err := validateBackupWrapInput(in); err != nil {
 		return err
 	}
+	if _, err := q.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+		return err
+	}
+	var salt any
+	var kdfM, kdfT, kdfP any
+	if in.Kind == "password" {
+		salt, kdfM, kdfT, kdfP = in.Salt, in.KDFMemory, in.KDFTime, in.KDFParts
+	}
 	if in.CreateOnly {
+		// Vertrag 5f: "legt nur an, wenn es für dieses Konto noch keine Einpackung IRGENDEINER Art
+		// gibt" — unter der Zeilensperre oben ist dieser Blick jetzt verlässlich.
 		var exists bool
 		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM e2e_backup_wraps WHERE user_id = $1)`, userID).Scan(&exists); err != nil {
 			return err
@@ -314,11 +335,18 @@ func WriteBackupWrapTx(ctx context.Context, q txQuerier, userID int64, in PutBac
 		if exists {
 			return ErrBackupWrapExists
 		}
-	}
-	var salt any
-	var kdfM, kdfT, kdfP any
-	if in.Kind == "password" {
-		salt, kdfM, kdfT, kdfP = in.Salt, in.KDFMemory, in.KDFTime, in.KDFParts
+		tag, err := q.Exec(ctx, `
+			INSERT INTO e2e_backup_wraps (user_id, kind, salt, kdf_m, kdf_t, kdf_p, wrapped, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+			ON CONFLICT (user_id, kind) DO NOTHING`,
+			userID, in.Kind, salt, kdfM, kdfT, kdfP, in.Wrapped)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrBackupWrapExists
+		}
+		return nil
 	}
 	_, err := q.Exec(ctx, `
 		INSERT INTO e2e_backup_wraps (user_id, kind, salt, kdf_m, kdf_t, kdf_p, wrapped, updated_at)

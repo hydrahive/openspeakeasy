@@ -269,6 +269,34 @@ func (s *Service) verify(ctx context.Context, pw, hash string) (bool, error) {
 	return password.Verify(pw, hash)
 }
 
+// VerifyCurrentPassword prüft das AKTUELLE Passwort eines Kontos — für Endpunkte, die laut
+// Sicherheitsreview (2026-12-10, Befund B3) eine frische Bestätigung verlangen, bevor sie etwas
+// Riskantes tun (hier: den Wiederherstellungsweg der Verlaufssicherung ändern/löschen), aber selbst
+// nichts am Passwort ändern — anders als ChangePassword, das den Hash gleich ersetzt. Dieselbe
+// Drosselung wie bei ChangePassword/Login (Prüfbericht B1/B2): Wer ein Sitzungs-Cookie erbeutet hat,
+// soll das aktuelle Passwort nicht ungebremst raten können. ErrInput{"current_password", …} bei
+// falschem Passwort, dieselbe Form wie ChangePassword.
+func (s *Service) VerifyCurrentPassword(ctx context.Context, userID int64, current string) error {
+	var username, hash string
+	if err := s.db.Pool.QueryRow(ctx, "SELECT username, password_hash FROM users WHERE id = $1", userID).Scan(&username, &hash); err != nil {
+		return err
+	}
+	slot, err := s.throttleReserve(ctx, "password", username, fmt.Sprintf("konto-%d", userID))
+	if err != nil {
+		return err
+	}
+	ok, err := s.verify(ctx, current, hash)
+	if err != nil {
+		s.throttleRelease(slot)
+		return err
+	}
+	if !ok {
+		return ErrInput{"current_password", "Das aktuelle Passwort ist falsch."}
+	}
+	s.throttleRelease(slot)
+	return nil
+}
+
 // ---- Sperre ----
 
 // throttleReserve prüft die Sperre UND merkt den Versuch im selben Schritt vor. Das Vormerken passiert vor der teuren
@@ -544,13 +572,39 @@ func (s *Service) Login(ctx context.Context, username, pw, device, ua, ip string
 	if disabled {
 		return User{}, "", ErrDisabled
 	}
+	// Sicherheitsreview 2026-12-10, Befund B4: Die Argon2-Prüfung oben braucht keine Transaktion (sie
+	// liest nur), aber zwischen ihr und dem Anlegen der Sitzung konnte bisher ein gleichzeitiger
+	// Reset/ChangePassword den Hash ändern — die neue Sitzung wäre dann mit dem ALTEN Passwort
+	// entstanden, ohne dass der Reset sie erfasst (sein "revoke all" lief vorher). Ab hier eine
+	// Transaktion: SELECT … FOR SHARE auf die Konto-Zeile wartet, falls Reset/ChangePassword schon
+	// eine Schreibsperre auf dieselbe Zeile halten (ihr UPDATE sperrt implizit); kommt die Sitzung
+	// zuerst, hält SIE die Sperre, und ein später startender Reset wartet seinerseits und widerruft
+	// danach korrekt auch diese neue Sitzung.
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return User{}, "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var freshHash string
+	if err := tx.QueryRow(ctx, "SELECT password_hash FROM users WHERE id = $1 FOR SHARE", u.ID).Scan(&freshHash); err != nil {
+		return User{}, "", err
+	}
+	if freshHash != hash {
+		// Ein Reset/ChangePassword kam dazwischen: der geprüfte Hash ist nicht mehr aktuell.
+		return User{}, "", ErrInvalidCredentials
+	}
 	if password.NeedsRehash(hash) {
-		if nh, err := s.hash(ctx, pw); err == nil {
-			_, _ = s.db.Pool.Exec(ctx, "UPDATE users SET password_hash = $1 WHERE id = $2", nh, u.ID)
+		if nh, herr := s.hash(ctx, pw); herr == nil {
+			// Nur ersetzen, wenn der Hash seit der obigen Prüfung unverändert ist (derselbe Schutz wie
+			// beim eigentlichen Login-Hash-Vergleich).
+			_, _ = tx.Exec(ctx, "UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash = $3", nh, u.ID, hash)
 		}
 	}
-	token, _, err := s.newSession(ctx, s.db.Pool, u.ID, device, ua)
+	token, _, err := s.newSession(ctx, tx, u.ID, device, ua)
 	if err != nil {
+		return User{}, "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return User{}, "", err
 	}
 	return u, token, nil
