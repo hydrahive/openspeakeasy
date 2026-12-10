@@ -501,3 +501,31 @@ func TestPendingUploadLimitHoldsUnderParallelUploads(t *testing.T) {
 		}
 	}
 }
+
+// TestAttachmentUploadRefusedInMLSRoom (Sicherheitsreview 2026-12-10, Befund B2): Anhänge liegen im
+// Blob-Store unverschlüsselt (Vertrag M2 S5 Abschnitt 3.3); ein mls_enabled-Raum lehnt JEDEN Upload
+// mit 403 encryption_attachments_unsupported ab, auch für einen Agenten. Gegenprobe: ein normaler
+// (Klartext-)Raum lässt den Upload unverändert durch.
+func TestAttachmentUploadRefusedInMLSRoom(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	room := e.createRoom(owner, "Geheim", "private")
+	e.setMLSEnabled(room, true)
+
+	if r := e.upload(owner, room, "foto.png", png); r.Code != 403 || r.errCode() != "encryption_attachments_unsupported" {
+		t.Fatalf("Upload in MLS-Raum müsste abgelehnt werden: %d %s", r.Code, r.Body)
+	}
+
+	// Ein Agent ist davon nicht ausgenommen (gilt für jeden Handelnden gleich).
+	_, agentSecret, _ := e.agent("chef", "t3bot")
+	ra := e.asAgent("POST", "/api/v1/rooms/"+room+"/attachments?name="+url.QueryEscape("foto.png"), map[string]any{}, agentSecret)
+	if ra.Code != 403 {
+		t.Fatalf("Agent in MLS-Raum: %d %s", ra.Code, ra.Body)
+	}
+
+	// Gegenprobe: ein normaler Raum lässt den Upload unverändert durch.
+	clearRoom := e.createRoom(owner, "Allgemein", "community")
+	if r := e.upload(owner, clearRoom, "foto.png", png); r.Code != 201 {
+		t.Fatalf("Upload in Klartext-Raum müsste weiter gehen: %d %s", r.Code, r.Body)
+	}
+}

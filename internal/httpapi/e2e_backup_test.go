@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"net/http"
 	"testing"
+	"time"
 
 	"openspeakeasy/internal/accounts"
 )
@@ -262,14 +264,14 @@ func TestBackupWrapWriteReadDelete(t *testing.T) {
 	wrapped := make([]byte, 60)
 	if r := e.putBackupWrap(owner, map[string]any{
 		"kind": "password", "salt": b64(salt), "wrapped": b64(wrapped),
-		"kdf_m": 19456, "kdf_t": 2, "kdf_p": 1,
+		"kdf_m": 19456, "kdf_t": 2, "kdf_p": 1, "current_password": pw,
 	}); r.Code != 204 {
 		t.Fatalf("password-Wrap schreiben: %d %s", r.Code, r.Body)
 	}
 	// Zu schwache KDF-Parameter -> 400.
 	if r := e.putBackupWrap(owner, map[string]any{
 		"kind": "password", "salt": b64(salt), "wrapped": b64(wrapped),
-		"kdf_m": 100, "kdf_t": 2, "kdf_p": 1,
+		"kdf_m": 100, "kdf_t": 2, "kdf_p": 1, "current_password": pw,
 	}); r.Code != 400 {
 		t.Fatalf("zu schwache KDF-Parameter: %d %s", r.Code, r.Body)
 	}
@@ -283,19 +285,19 @@ func TestBackupWrapWriteReadDelete(t *testing.T) {
 	// Einpackung irgendeiner Art gibt (Abschnitt 5f) — owner hat schon die password-Einpackung oben,
 	// darum scheitert create_only hier erwartungsgemäß mit wrap_exists; ohne create_only geht es.
 	if r := e.putBackupWrap(owner, map[string]any{
-		"kind": "recovery", "wrapped": b64(wrapped), "create_only": true,
+		"kind": "recovery", "wrapped": b64(wrapped), "create_only": true, "current_password": pw,
 	}); r.Code != 409 || r.errCode() != "wrap_exists" {
 		t.Fatalf("create_only mit schon vorhandener (anderer) Einpackung: %d %s", r.Code, r.Body)
 	}
 	if r := e.putBackupWrap(owner, map[string]any{
-		"kind": "recovery", "wrapped": b64(wrapped),
+		"kind": "recovery", "wrapped": b64(wrapped), "current_password": pw,
 	}); r.Code != 204 {
 		t.Fatalf("recovery-Wrap anlegen: %d %s", r.Code, r.Body)
 	}
 	// Für ein frisches Konto (noch keine Einpackung) funktioniert create_only.
 	member := e.account(accounts.RoleMember, "anna")
 	if r := e.putBackupWrap(member, map[string]any{
-		"kind": "recovery", "wrapped": b64(wrapped), "create_only": true,
+		"kind": "recovery", "wrapped": b64(wrapped), "create_only": true, "current_password": pw,
 	}); r.Code != 204 {
 		t.Fatalf("create_only ohne vorhandene Einpackung: %d %s", r.Code, r.Body)
 	}
@@ -320,11 +322,11 @@ func TestBackupWrapWriteReadDelete(t *testing.T) {
 		t.Fatal("chef nicht in der Kontenliste gefunden")
 	}
 
-	// recovery löschbar, password nicht.
-	if r := e.do("DELETE", "/api/v1/e2e/backup/wrap?kind=recovery", nil, owner); r.Code != 204 {
+	// recovery löschbar, password nicht (current_password ist seit B3 Pflicht im Rumpf).
+	if r := e.do("DELETE", "/api/v1/e2e/backup/wrap?kind=recovery", map[string]any{"current_password": pw}, owner); r.Code != 204 {
 		t.Fatalf("recovery löschen: %d %s", r.Code, r.Body)
 	}
-	if r := e.do("DELETE", "/api/v1/e2e/backup/wrap?kind=password", nil, owner); r.Code != 409 || r.errCode() != "wrap_protected" {
+	if r := e.do("DELETE", "/api/v1/e2e/backup/wrap?kind=password", map[string]any{"current_password": pw}, owner); r.Code != 409 || r.errCode() != "wrap_protected" {
 		t.Fatalf("password löschen müsste scheitern: %d %s", r.Code, r.Body)
 	}
 
@@ -350,7 +352,7 @@ func TestBackupWrapStaleAfterAdminReset(t *testing.T) {
 	wrapped := make([]byte, 60)
 	if r := e.putBackupWrap(member, map[string]any{
 		"kind": "password", "salt": b64(salt), "wrapped": b64(wrapped),
-		"kdf_m": 19456, "kdf_t": 2, "kdf_p": 1,
+		"kdf_m": 19456, "kdf_t": 2, "kdf_p": 1, "current_password": pw,
 	}); r.Code != 204 {
 		t.Fatalf("Wrap schreiben: %d %s", r.Code, r.Body)
 	}
@@ -381,7 +383,7 @@ func TestBackupWrapStaleAfterAdminReset(t *testing.T) {
 	// Neu schreiben setzt den Vergleich zurück: kein wrap_stale mehr.
 	if r := e.putBackupWrap(member, map[string]any{
 		"kind": "password", "salt": b64(salt), "wrapped": b64(wrapped),
-		"kdf_m": 19456, "kdf_t": 2, "kdf_p": 1,
+		"kdf_m": 19456, "kdf_t": 2, "kdf_p": 1, "current_password": newPw,
 	}); r.Code != 204 {
 		t.Fatalf("Wrap neu schreiben: %d %s", r.Code, r.Body)
 	}
@@ -465,7 +467,7 @@ func TestAccountResetKeepsBackup(t *testing.T) {
 	if r := e.putBackupRecord(owner, id, room, b64([]byte("0123456789abcdefghijklmnopqrstuv"))); r.Code != 201 {
 		t.Fatalf("Anlegen: %d %s", r.Code, r.Body)
 	}
-	if r := e.putBackupWrap(owner, map[string]any{"kind": "recovery", "wrapped": b64(make([]byte, 60))}); r.Code/100 != 2 {
+	if r := e.putBackupWrap(owner, map[string]any{"kind": "recovery", "wrapped": b64(make([]byte, 60)), "current_password": pw}); r.Code/100 != 2 {
 		t.Fatalf("Einpackung: %d %s", r.Code, r.Body)
 	}
 	if r := e.resetAccountReq(owner, pw); r.Code != 204 {
@@ -514,7 +516,7 @@ func TestBackupWrapCreateOnlyConcurrent(t *testing.T) {
 	e := newEnv(t)
 	owner := e.account(accounts.RoleOwner, "chef")
 	in := map[string]any{"kind": "password", "salt": b64(make([]byte, 16)), "wrapped": b64(make([]byte, 60)),
-		"kdf_m": 19456, "kdf_t": 2, "kdf_p": 1, "create_only": true}
+		"kdf_m": 19456, "kdf_t": 2, "kdf_p": 1, "create_only": true, "current_password": pw}
 	codes := make(chan int, 2)
 	for i := 0; i < 2; i++ {
 		go func() { codes <- e.putBackupWrap(owner, in).Code }()
@@ -522,5 +524,146 @@ func TestBackupWrapCreateOnlyConcurrent(t *testing.T) {
 	a, b := <-codes, <-codes
 	if !((a/100 == 2 && b == 409) || (b/100 == 2 && a == 409)) {
 		t.Fatalf("genau eine Anfrage darf anlegen: %d und %d", a, b)
+	}
+}
+
+// TestBackupWrapCreateOnlyAtomicUnderForcedOverlap (Sicherheitsreview 2026-12-10, Befund B5): Vorher
+// prüfte create_only per SELECT EXISTS und schrieb danach per Upsert, der überschreibt — zwischen
+// den beiden Schritten konnte eine gleichzeitige Anfrage genau dieselbe Lücke sehen. Der Test
+// erzwingt die Überschneidung über eine eigene, noch offene Transaktion, die die Konto-Zeile per
+// FOR UPDATE sperrt und schon eine (recovery-)Einpackung angelegt, aber noch nicht committet hat:
+// die HTTP-Anfrage (create_only, kind=password) muss an der Sperre warten, nach dem Commit den
+// vorhandenen Stand sehen und mit 409 wrap_exists scheitern — in der Datenbank bleibt NUR die
+// Einpackung der Testtransaktion stehen, nichts wird überschrieben.
+func TestBackupWrapCreateOnlyAtomicUnderForcedOverlap(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	u, err := e.acc.UserByUsername(context.Background(), "chef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recoveryWrapped := bytes.Repeat([]byte{0x7a}, 60)
+
+	tx, err := e.db.Pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(context.Background(), "SELECT 1 FROM users WHERE id = $1 FOR UPDATE", u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(context.Background(), `
+		INSERT INTO e2e_backup_wraps (user_id, kind, wrapped, updated_at) VALUES ($1, 'recovery', $2, now())`,
+		u.ID, recoveryWrapped); err != nil {
+		t.Fatal(err)
+	}
+	// Die Testtransaktion hält jetzt die Zeilensperre und hat (noch nicht committet) schon eine
+	// recovery-Einpackung angelegt.
+
+	done := make(chan resp, 1)
+	go func() {
+		done <- e.putBackupWrap(owner, map[string]any{
+			"kind": "password", "salt": b64(make([]byte, 16)), "wrapped": b64(make([]byte, 60)),
+			"kdf_m": 19456, "kdf_t": 2, "kdf_p": 1, "create_only": true, "current_password": pw,
+		})
+	}()
+
+	select {
+	case <-done:
+		t.Fatal("PUT .../wrap hätte an der offenen Transaktion blockieren müssen, ist aber schon zurück")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	if err := tx.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	var r resp
+	select {
+	case r = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("PUT .../wrap nach dem Commit nicht zurückgekehrt")
+	}
+	if r.Code != 409 || r.errCode() != "wrap_exists" {
+		t.Fatalf("create_only müsste nach dem Commit scheitern: %d %s", r.Code, r.Body)
+	}
+
+	// In der Datenbank steht NUR die Einpackung der Testtransaktion (recovery), nichts wurde durch
+	// die HTTP-Anfrage überschrieben oder zusätzlich angelegt.
+	rows, err := e.db.Pool.Query(context.Background(), `SELECT kind, wrapped FROM e2e_backup_wraps WHERE user_id = $1`, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var kinds []string
+	for rows.Next() {
+		var kind string
+		var wrapped []byte
+		if err := rows.Scan(&kind, &wrapped); err != nil {
+			t.Fatal(err)
+		}
+		kinds = append(kinds, kind)
+		if kind == "recovery" && !bytes.Equal(wrapped, recoveryWrapped) {
+			t.Fatalf("recovery-Einpackung wurde verändert: %x", wrapped)
+		}
+	}
+	if len(kinds) != 1 || kinds[0] != "recovery" {
+		t.Fatalf("erwartet genau eine (recovery-)Einpackung, gefunden: %v", kinds)
+	}
+}
+
+// TestBackupWrapWriteRequiresFreshPassword (Sicherheitsreview 2026-12-10, Befund B3): PUT …/wrap
+// verlangt current_password im Rumpf — ohne 400, mit falschem 403 password_mismatch, mit richtigem
+// geht es durch. Eine erbeutete Sitzung ohne das Passwort kann den Wiederherstellungsweg also nicht
+// ersetzen.
+func TestBackupWrapWriteRequiresFreshPassword(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	in := map[string]any{"kind": "recovery", "wrapped": b64(make([]byte, 60))}
+
+	if r := e.putBackupWrap(owner, in); r.Code != 400 || r.errCode() != "invalid_input" {
+		t.Fatalf("ohne current_password: %d %s", r.Code, r.Body)
+	}
+	withWrong := map[string]any{"kind": "recovery", "wrapped": b64(make([]byte, 60)), "current_password": "ganz falsch und daneben"}
+	if r := e.putBackupWrap(owner, withWrong); r.Code != 403 || r.errCode() != "password_mismatch" {
+		t.Fatalf("falsches current_password: %d %s", r.Code, r.Body)
+	}
+	withRight := map[string]any{"kind": "recovery", "wrapped": b64(make([]byte, 60)), "current_password": pw}
+	if r := e.putBackupWrap(owner, withRight); r.Code != 204 {
+		t.Fatalf("richtiges current_password müsste gehen: %d %s", r.Code, r.Body)
+	}
+
+	// In der Datenbank darf ohne/mit falschem Passwort NICHTS geschrieben worden sein (keine
+	// stillschweigende Teilausführung vor der Passwortprüfung).
+	var n int
+	if err := e.db.Pool.QueryRow(context.Background(), `SELECT count(*) FROM e2e_backup_wraps`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("erwartet genau eine Einpackung (von der erfolgreichen Anfrage), gefunden %d", n)
+	}
+}
+
+// TestBackupWrapDeleteRequiresFreshPassword (Sicherheitsreview 2026-12-10, Befund B3): DELETE
+// …/wrap?kind=recovery verlangt dieselbe frische Bestätigung; eine erbeutete Sitzung ohne das
+// Passwort kann den Wiederherstellungsweg also auch nicht löschen.
+func TestBackupWrapDeleteRequiresFreshPassword(t *testing.T) {
+	e := newEnv(t)
+	owner := e.account(accounts.RoleOwner, "chef")
+	if r := e.putBackupWrap(owner, map[string]any{"kind": "recovery", "wrapped": b64(make([]byte, 60)), "current_password": pw}); r.Code != 204 {
+		t.Fatalf("Einpackung anlegen: %d %s", r.Code, r.Body)
+	}
+
+	if r := e.do("DELETE", "/api/v1/e2e/backup/wrap?kind=recovery", map[string]any{}, owner); r.Code != 400 || r.errCode() != "invalid_input" {
+		t.Fatalf("ohne current_password: %d %s", r.Code, r.Body)
+	}
+	if r := e.do("DELETE", "/api/v1/e2e/backup/wrap?kind=recovery", map[string]any{"current_password": "ganz falsch"}, owner); r.Code != 403 || r.errCode() != "password_mismatch" {
+		t.Fatalf("falsches current_password: %d %s", r.Code, r.Body)
+	}
+	// Die Einpackung ist nach den gescheiterten Versuchen unverändert noch da.
+	if r := e.do("GET", "/api/v1/e2e/backup/wrap?kind=recovery", nil, owner); r.Code != 200 {
+		t.Fatalf("Einpackung müsste noch da sein: %d %s", r.Code, r.Body)
+	}
+	if r := e.do("DELETE", "/api/v1/e2e/backup/wrap?kind=recovery", map[string]any{"current_password": pw}, owner); r.Code != 204 {
+		t.Fatalf("richtiges current_password müsste löschen: %d %s", r.Code, r.Body)
 	}
 }

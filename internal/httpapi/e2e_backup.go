@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 
+	"openspeakeasy/internal/accounts"
 	"openspeakeasy/internal/e2e"
 	"openspeakeasy/internal/rooms"
 )
@@ -218,28 +219,36 @@ func (s *Server) routesE2EBackup() []Route {
 			}),
 		},
 		{
-			Method: "PUT", Path: "/api/v1/e2e/backup/wrap", Auth: "Sitzung", Since: "M2",
-			Summary: "Schreibt die Einpackung des Sicherungsschlüssels (M2 S5, Vertrag Abschnitt 5f): `{kind, salt, wrapped, kdf_m, kdf_t, kdf_p, create_only}`. `kind=password` verlangt `salt` (16 Byte) und KDF-Parameter mindestens `m=19456, t=2, p=1` (sonst `400 invalid_input`); `kind=recovery` darf kein `salt` haben. `create_only: true` legt nur an, wenn das Konto noch gar keine Einpackung hat, sonst `409 wrap_exists`.",
+			Method: "PUT", Path: "/api/v1/e2e/backup/wrap", Auth: "Sitzung, frisches Passwort", Since: "M2",
+			Summary: "Schreibt die Einpackung des Sicherungsschlüssels (M2 S5, Vertrag Abschnitt 5f): `{kind, salt, wrapped, kdf_m, kdf_t, kdf_p, create_only, current_password}`. `kind=password` verlangt `salt` (16 Byte) und KDF-Parameter mindestens `m=19456, t=2, p=1` (sonst `400 invalid_input`); `kind=recovery` darf kein `salt` haben. `create_only: true` legt nur an, wenn das Konto noch gar keine Einpackung hat, sonst `409 wrap_exists`. `current_password` ist Pflicht (Sicherheitsreview 2026-12-10, B3): ein Sitzungs-Token allein reicht nicht, um den Wiederherstellungsweg zu ändern — fehlt es, `400 invalid_input`; ist es falsch, `403 password_mismatch` (dieselbe Drosselung wie `POST /api/v1/password`).",
 			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
 					return
 				}
 				var in struct {
-					Kind       string `json:"kind"`
-					Salt       string `json:"salt,omitempty"`
-					Wrapped    string `json:"wrapped"`
-					KDFM       int32  `json:"kdf_m,omitempty"`
-					KDFT       int32  `json:"kdf_t,omitempty"`
-					KDFP       int32  `json:"kdf_p,omitempty"`
-					CreateOnly bool   `json:"create_only,omitempty"`
+					Kind            string `json:"kind"`
+					Salt            string `json:"salt,omitempty"`
+					Wrapped         string `json:"wrapped"`
+					KDFM            int32  `json:"kdf_m,omitempty"`
+					KDFT            int32  `json:"kdf_t,omitempty"`
+					KDFP            int32  `json:"kdf_p,omitempty"`
+					CreateOnly      bool   `json:"create_only,omitempty"`
+					CurrentPassword string `json:"current_password"`
 				}
 				if !decode(w, r, &in) {
+					return
+				}
+				if in.CurrentPassword == "" {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "current_password ist Pflicht.", Field: "current_password"}})
 					return
 				}
 				salt, ok1 := decodeB64(in.Salt)
 				wrapped, ok2 := decodeB64(in.Wrapped)
 				if !ok1 || !ok2 {
 					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "salt/wrapped lassen sich nicht als base64url lesen.", Field: "wrapped"}})
+					return
+				}
+				if !s.requireFreshPassword(w, r, in.CurrentPassword) {
 					return
 				}
 				err := s.e2e.PutBackupWrap(r.Context(), userFrom(r).ID, e2e.PutBackupWrapInput{
@@ -253,10 +262,23 @@ func (s *Server) routesE2EBackup() []Route {
 			}),
 		},
 		{
-			Method: "DELETE", Path: "/api/v1/e2e/backup/wrap", Auth: "Sitzung", Since: "M2",
-			Summary: "Löscht die Wiederherstellungsschlüssel-Einpackung (M2 S5, Vertrag Abschnitt 5g): nur `kind=recovery`; `kind=password` liefert `409 wrap_protected`. `204` idempotent.",
+			Method: "DELETE", Path: "/api/v1/e2e/backup/wrap", Auth: "Sitzung, frisches Passwort", Since: "M2",
+			Summary: "Löscht die Wiederherstellungsschlüssel-Einpackung (M2 S5, Vertrag Abschnitt 5g): nur `kind=recovery`; `kind=password` liefert `409 wrap_protected`. `204` idempotent. `current_password` im Rumpf ist Pflicht (Sicherheitsreview 2026-12-10, B3), dieselbe Prüfung wie beim Schreiben (5f); fehlt es, `400 invalid_input`; ist es falsch, `403 password_mismatch`.",
 			handler: s.authHuman(false, func(w http.ResponseWriter, r *http.Request) {
 				if s.e2eUnavailable(w) {
+					return
+				}
+				var in struct {
+					CurrentPassword string `json:"current_password"`
+				}
+				if !decode(w, r, &in) {
+					return
+				}
+				if in.CurrentPassword == "" {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "invalid_input", Message: "current_password ist Pflicht.", Field: "current_password"}})
+					return
+				}
+				if !s.requireFreshPassword(w, r, in.CurrentPassword) {
 					return
 				}
 				kind := r.URL.Query().Get("kind")
@@ -268,6 +290,24 @@ func (s *Server) routesE2EBackup() []Route {
 			}),
 		},
 	}
+}
+
+// requireFreshPassword prüft das aktuelle Passwort des Handelnden (Sicherheitsreview 2026-12-10,
+// Befund B3: frische Bestätigung, bevor der Wiederherstellungsweg der Verlaufssicherung geändert
+// oder gelöscht wird — ein erbeutetes Sitzungs-Cookie allein reicht dafür nicht). Schreibt bei
+// falschem Passwort direkt die Antwort und liefert false; der Aufrufer bricht dann ab.
+func (s *Server) requireFreshPassword(w http.ResponseWriter, r *http.Request, current string) bool {
+	err := s.accounts.VerifyCurrentPassword(r.Context(), userFrom(r).ID, current)
+	if err == nil {
+		return true
+	}
+	var ie accounts.ErrInput
+	if errors.As(err, &ie) && ie.Field == "current_password" {
+		writeErr(w, http.StatusForbidden, "password_mismatch", "Das aktuelle Passwort ist falsch.")
+		return false
+	}
+	s.handleServiceErr(w, r, err)
+	return false
 }
 
 // roomErrCode liefert einen stabilen Code für einen rooms-Fehler (für die "errors"-Liste des

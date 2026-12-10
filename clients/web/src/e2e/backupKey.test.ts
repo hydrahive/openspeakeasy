@@ -21,7 +21,9 @@ import { E2EError } from "./errors";
 
 /** Fester Testvektor (unabhängig nachrechenbar: Node `@noble/hashes/argon2.js`, siehe Bericht):
  * Passwort "korrektes pferd batterie hefter", Salz = Bytes 0..15, m=65536,t=3,p=1 → fester 32-Byte-Schlüssel. */
-describe("backupKey.ts: Argon2id-Prüfwert (Vertrag Abschnitt 4a)", () => {
+// Argon2id mit 64 MiB in reinem JavaScript braucht auf den CI-Rechnern mehrere Sekunden je Aufruf, einzelne
+// Tests rufen es zwei- bis dreimal auf. Darum 60 s statt der Vorgabe 5 s (CI-Fund PR #76, Timeout).
+describe("backupKey.ts: Argon2id-Prüfwert (Vertrag Abschnitt 4a)", { timeout: 60_000 }, () => {
   it("leitet mit festem Passwort/Salz exakt den erwarteten 32-Byte-Schlüssel ab", () => {
     const salt = Uint8Array.from({ length: 16 }, (_, i) => i);
     const derived = deriveKeyFromPassword("korrektes pferd batterie hefter", salt, DEFAULT_KDF_PARAMS);
@@ -45,7 +47,7 @@ describe("backupKey.ts: Argon2id-Prüfwert (Vertrag Abschnitt 4a)", () => {
   });
 });
 
-describe("backupKey.ts: Einpacken/Öffnen Rundlauf (Vertrag 4a/4b)", () => {
+describe("backupKey.ts: Einpacken/Öffnen Rundlauf (Vertrag 4a/4b)", { timeout: 60_000 }, () => {
   it("password: wrapWithPassword -> unwrapWithPassword liefert denselben Sicherungsschlüssel", async () => {
     const backupKey = generateBackupKey();
     const salt = generateSalt();

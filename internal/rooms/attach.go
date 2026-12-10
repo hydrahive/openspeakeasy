@@ -51,6 +51,12 @@ var (
 	// auf HTTP 507 ab. Anders als ErrInput: Das ist kein Fehler der Eingabe, sondern der Lage des
 	// Servers, darum ein eigener, mit errors.Is prüfbarer Fehler statt ErrInput.
 	ErrInsufficientStorage = errors.New("zu wenig freier Speicherplatz auf dem Server")
+	// ErrEncryptionAttachmentsUnsupported meldet, dass ein mls_enabled-Raum (noch) keine Anhänge
+	// unterstützt (Sicherheitsreview 2026-12-10, Befund B2): Anhänge liegen im Blob-Store immer im
+	// Klartext (Vertrag M2 S5 Abschnitt 3.3), ein MLS-Raum verspricht aber Verschlüsselung. Der
+	// Aufrufer (httpapi) bildet das auf HTTP 403 ab, nicht 400 — es ist keine falsche Eingabe,
+	// sondern eine für diesen Raum grundsätzlich fehlende Fähigkeit.
+	ErrEncryptionAttachmentsUnsupported = errors.New("in verschlüsselten Räumen sind Anhänge noch nicht möglich")
 )
 
 // Attachment ist eine hochgeladene Datei.
@@ -131,6 +137,12 @@ func (s *Service) Upload(ctx context.Context, a Actor, roomID, name string, body
 	}
 	if d := rights.Can(a.subject(), rights.AttachmentUpload, resource(r, member)); !d.Allowed {
 		return Attachment{}, ErrForbidden{d.Reason}
+	}
+	// Sicherheitsreview 2026-12-10, Befund B2: Anhänge liegen im Blob-Store unverschlüsselt; in einem
+	// MLS-Raum widerspräche das dem Verschlüsselungsversprechen. Gilt für jeden Handelnden gleich,
+	// auch für Agenten (kein eigener Agenten-Ausweg).
+	if r.MLSEnabled {
+		return Attachment{}, ErrEncryptionAttachmentsUnsupported
 	}
 	// Mindest-Freispeicher (Prüfbericht M2): schützt die Platte selbst, unabhängig vom Kontingent des Kontos.
 	if s.attachMinFreeBytes > 0 {

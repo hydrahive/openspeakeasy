@@ -117,6 +117,8 @@ func (s *Server) handleRoomErr(w http.ResponseWriter, r *http.Request, err error
 		writeErr(w, http.StatusServiceUnavailable, "attachments_off", "Anhänge sind auf diesem Server nicht eingerichtet.")
 	case errors.Is(err, rooms.ErrInsufficientStorage):
 		writeErr(w, http.StatusInsufficientStorage, "insufficient_storage", "Der Server hat gerade zu wenig freien Speicherplatz. Bitte versuche es später erneut.")
+	case errors.Is(err, rooms.ErrEncryptionAttachmentsUnsupported):
+		writeErr(w, http.StatusForbidden, "encryption_attachments_unsupported", "In verschlüsselten Räumen sind Anhänge noch nicht möglich. Schicke den Inhalt als Text oder in einem unverschlüsselten Raum.")
 	case errors.Is(err, rooms.ErrUnknown):
 		writeErr(w, http.StatusNotFound, "user_not_found", "Dieses Konto gibt es nicht.")
 	case errors.As(err, &ie):
