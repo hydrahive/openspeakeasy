@@ -70,3 +70,33 @@ Beim Verbindungsaufbau schreibt der Server je Teilnehmer die gewählte Route ins
 - Neue Rechte-Aktionen: `call.start`, `call.answer`, `voice.connect`. In M1 darf jedes aktive Konto ein anderes anrufen (wie `dm.create`).
 - Neue Einstellungen: `SPEAKEASY_MEDIA_PORT`, `SPEAKEASY_MEDIA_PUBLIC_IPS`, `SPEAKEASY_MEDIA_ALLOW_LOOPBACK`.
 - Der Web-Client holt beim Start über `GET /config`, ob Anrufe verfügbar sind (`calls_enabled`) und welche ICE-Server er nutzen soll (`ice_servers`, in M1 leer).
+
+## Nachtrag (Sicherheitsreview 2026-12-10, Befund 6): Medienplatz an die Sitzung binden
+
+**Problem:** `internal/media.Server` ersetzt den Teilnehmer einer Sitzung über `JoinReplacing` allein nach
+Benutzername (Abschnitt 5 oben, „Ein erneuter Beitritt desselben Benutzers … ersetzt den alten Teilnehmer“). In
+einem 1:1-Anruf (`internal/calls`) bedeutete das: Jede offene WebSocket-Verbindung desselben KONTOS — ein
+zweiter Tab, ein anderes Gerät, nicht nur ein Neuladen derselben Seite — konnte mit `media_join` den aktiven
+Medienplatz übernehmen, ohne dass die ursprüngliche Seite zugestimmt hätte. Der Anruf selbst blieb unberührt
+(er kennt nur Benutzernamen, Plan 5.1), nur die Medienverbindung wechselte heimlich die Seite.
+
+**Entscheidung:** `internal/calls.Manager` merkt sich zusätzlich zum Benutzernamen je Seite die **Sitzungs-ID**
+(`rooms.Actor.SessionID`, aus der Datenbank-Sitzung — NICHT die rohe WebSocket-Verbindungskennung), die
+angerufen bzw. angenommen hat (`callState.callerSessionID`/`calleeSessionID`). `media_join` und `media_signal`
+für einen 1:1-Anruf prüfen diese Sitzungs-ID (`Manager.IsAuthorizedSession`) VOR jedem Beitritt zum
+Medienserver; eine andere Sitzung bekommt `call_other_device` und niemals ein Fähigkeits-Token — der
+Medienserver sieht sie also nie, `JoinReplacing` wird gar nicht erst aufgerufen.
+
+Eine Sitzungs-ID bleibt über ein Neuladen derselben Seite (F5) erhalten, solange das Sitzungs-Cookie gültig
+bleibt — nur eine neue Anmeldung (neues Gerät, neuer Browser, erneutes Einloggen) bekommt eine neue. Das trifft
+genau die gewünschte Unterscheidung „dieselbe Seite darf übernehmen, eine andere nicht“, ohne eine zusätzliche,
+rein clientseitige Kennung einzuführen.
+
+**Nicht geändert:** Offene Sprachkanäle (`internal/voice`, Räume, `media_join` mit `room_id` statt `call_id`)
+bleiben unverändert — dort melden sich ohnehin beliebig viele Mitglieder desselben Raums gleichzeitig an, eine
+einzelne „berechtigte“ Sitzung ergibt dort keinen Sinn (M3 S1, Vertrag Abschnitt 2).
+
+**Offen (als spätere Scheibe vorgemerkt, nicht Teil dieses Nachtrags):** eine **bestätigte Übergabe**
+(`call_transfer`) zwischen zwei Sitzungen desselben Kontos — etwa „auf dem Handy weitersprechen“ — ist in dieser
+Scheibe NICHT gebaut (zu groß für einen Sicherheitsnachtrag: Signatur/Prüfung der Ziel-Sitzung, Zustimmung der
+abgebenden Seite, Oberfläche). Wer heute die Seite wechseln will, legt bewusst auf und wird erneut angerufen.

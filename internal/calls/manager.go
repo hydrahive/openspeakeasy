@@ -64,13 +64,15 @@ func (o outcome) deploy(env Env) {
 	}
 }
 
-// Start beginnt einen Anruf von caller zu callee.
+// Start beginnt einen Anruf von caller zu callee. callerSessionID ist die Sitzungs-ID der
+// anrufenden Verbindung (Sicherheitsreview Befund 6): Nur sie darf später media_join für diesen
+// Anruf machen (siehe callState.sessionFor).
 //
 // Prüfreihenfolge (dokumentiert, weil der Auftrag „jede Entscheidung als Kommentar“ verlangt):
 // zuerst die Selbstanruf-Prüfung (braucht keine Sperre), dann die Rechteprüfung (ändert sich nicht
 // durch den Zustand anderer Anrufe), dann Besetzt/Gegenanruf, zuletzt Online — ein besetztes Ziel
 // ist denknotwendig online, darum ist Besetzt die aussagekräftigere Fehlermeldung.
-func (m *Manager) Start(caller, callee string) (Call, error) {
+func (m *Manager) Start(caller, callee string, callerSessionID int64) (Call, error) {
 	if caller == callee {
 		return Call{}, ErrSelf
 	}
@@ -87,6 +89,9 @@ func (m *Manager) Start(caller, callee string) (Call, error) {
 	if id, ok := m.byUser[caller]; ok {
 		cs := m.calls[id]
 		if cs.state == StateRinging && cs.caller == callee && cs.callee == caller {
+			// Der Gegenanruf nimmt mit DIESER Sitzung an (caller ist hier der Angerufene des
+			// ursprünglichen Anrufs, callee dessen Anrufer) — dieselbe Bindung wie bei Accept().
+			cs.setSessionFor(caller, callerSessionID)
 			call, out := m.acceptLocked(cs, false, 0)
 			m.mu.Unlock()
 			out.deploy(m.env)
@@ -116,6 +121,7 @@ func (m *Manager) Start(caller, callee string) (Call, error) {
 		id = genID()
 	}
 	cs := newCallState(id, caller, callee, m.env.Now())
+	cs.callerSessionID = callerSessionID
 	m.calls[id] = cs
 	m.byUser[caller] = id
 	m.byUser[callee] = id
@@ -167,7 +173,9 @@ func (m *Manager) acceptLocked(cs *callState, withExcept bool, exceptConn uint64
 
 // Accept nimmt einen klingelnden Anruf an. conn ist die Verbindung, auf der angenommen wurde; nur
 // sie bekommt KEINEN „answered_elsewhere“-Hinweis, alle anderen Tabs des Angerufenen schon (T11).
-func (m *Manager) Accept(user string, callID string, conn uint64) (Call, error) {
+// sessionID ist die Sitzungs-ID dieser Verbindung (Sicherheitsreview Befund 6): Sie wird als die
+// berechtigte Sitzung des Angerufenen hinterlegt und darf danach allein media_join machen.
+func (m *Manager) Accept(user string, callID string, conn uint64, sessionID int64) (Call, error) {
 	m.mu.Lock()
 	cs, ok := m.calls[callID]
 	if !ok {
@@ -194,6 +202,7 @@ func (m *Manager) Accept(user string, callID string, conn uint64) (Call, error) 
 		return Call{}, ErrWrongState
 	}
 
+	cs.setSessionFor(user, sessionID)
 	call, out := m.acceptLocked(cs, true, conn)
 	m.mu.Unlock()
 	out.deploy(m.env)
@@ -305,6 +314,25 @@ func (m *Manager) Current(user string) (Call, bool) {
 		return Call{}, false
 	}
 	return m.calls[id].snapshot(), true
+}
+
+// IsAuthorizedSession sagt, ob sessionID die berechtigte Sitzung von user in diesem Anruf ist
+// (Sicherheitsreview Befund 6): beim Anrufer die Sitzung, die Start() aufgerufen hat, beim
+// Angerufenen die, die Accept() aufgerufen hat. Eine andere Sitzung desselben Kontos (zweiter Tab,
+// anderes Gerät) ist NICHT berechtigt, auch wenn der Benutzername passt — media_join, die
+// Signalisierung und das Gone-Aufräumen (MediaGone/MediaBack) gelten nur für die berechtigte
+// Sitzung (Auftrag Punkt 2). false auch, wenn der Anruf unbekannt ist, user nicht beteiligt ist,
+// oder die Seite noch keine Sitzung hinterlegt hat (Angerufener vor dem Annehmen — media_join wäre
+// dort ohnehin wegen ErrWrongState/ „noch nicht angenommen“ unsinnig).
+func (m *Manager) IsAuthorizedSession(user, callID string, sessionID int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cs, ok := m.calls[callID]
+	if !ok {
+		return false
+	}
+	have, ok := cs.sessionFor(user)
+	return ok && have == sessionID
 }
 
 // ConnectionLost meldet, dass eine Verbindung des Kontos geschlossen wurde. War das die letzte

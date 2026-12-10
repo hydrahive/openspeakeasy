@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -440,5 +441,134 @@ func TestNewTabReceivesCurrentCall(t *testing.T) {
 	ring2, _ := b2.until("call_ring", 5*time.Second)
 	if callOf(t, ring2)["call_id"] != callID {
 		t.Fatalf("neuer Tab sollte sofort call_ring bekommen: %v", ring2)
+	}
+}
+
+// secondSession meldet denselben Benutzernamen NOCH EINMAL an (eigene Datenbank-Sitzung, eigenes
+// Cookie) — für Befund 6 der Nachweis, dass eine zweite Sitzung desselben Kontos (anderes Gerät,
+// zweiter Browser) keinen bestehenden Medienplatz übernehmen darf. Anders als e.open(sameCookie)
+// (zweiter TAB derselben Sitzung, wie TestNewTabReceivesCurrentCall) ist das hier eine andere
+// SessionID in der Datenbank.
+func (e *callTestEnv) secondSession(t *testing.T, username string) *http.Cookie {
+	t.Helper()
+	_, tok, err := e.acc.Login(context.Background(), username, pw, "Zweites Gerät", "ua", "198.51.100.11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Cookie{Name: cookieSecure, Value: tok}
+}
+
+// TestMediaJoinRejectsOtherSessionKeepsActiveParticipant (Sicherheitsreview 2026-12-10, Befund 6):
+// bob nimmt mit Sitzung S1 an. Eine zweite Sitzung S2 desselben Kontos (anderes Gerät) bekommt bei
+// media_join UND media_signal call_other_device und NICHT das Fähigkeits-Token — der auf S1 aktive
+// Medien-Teilnehmer bleibt unverändert verbunden (wird nicht durch JoinReplacing verdrängt). Eine
+// NEUE Verbindung mit S1 selbst (Neuladen derselben Seite) darf dagegen beitreten.
+func TestMediaJoinRejectsOtherSessionKeepsActiveParticipant(t *testing.T) {
+	e, fm := newCallEnv(t, calls.Config{RingTimeout: 30 * time.Second, GoneTimeout: 10 * time.Second})
+	anna := e.account(accounts.RoleMember, "anna")
+	bobS1 := e.account(accounts.RoleMember, "bob") // Sitzung S1 (Registrierung meldet gleich an)
+
+	a := e.open(anna)
+	b1 := e.open(bobS1)
+
+	a.send(map[string]any{"type": "call_start", "id": "s1", "username": "bob"})
+	ack, _ := a.until("ack", 5*time.Second)
+	callID, _ := callOf(t, ack)["call_id"].(string)
+	b1.until("call_ring", 5*time.Second)
+
+	// bob nimmt mit S1 an.
+	b1.send(map[string]any{"type": "call_accept", "id": "acc", "call_id": callID})
+	b1.until("ack", 5*time.Second)
+	a.until("call_state", 5*time.Second) // active
+
+	// S1 tritt dem Medienraum bei (die berechtigte Sitzung).
+	b1.send(map[string]any{"type": "media_join", "id": "mj1", "call_id": callID})
+	tok1 := b1.next(2 * time.Second)
+	if tok1["type"] != "media_token" {
+		t.Fatalf("S1 (berechtigt) sollte media_token bekommen: %v", tok1)
+	}
+	issuedBefore := len(fm.Issued())
+
+	// Zweite Sitzung (S2) desselben Kontos, z. B. ein zweites Gerät: media_join wird abgelehnt.
+	bobS2 := e.secondSession(t, "bob")
+	b2 := e.open(bobS2)
+	// Eine neue Verbindung bekommt beim Aufbau sofort den laufenden Anruf gemeldet (ws.go:
+	// "ein neu geöffneter Tab muss sofort mitklingeln/den Stand sehen") — das ist hier erwartet und
+	// harmlos (reiner Lese-Zugriff), nicht Teil der Prüfung dieses Tests.
+	b2.next(2 * time.Second)
+	b2.send(map[string]any{"type": "media_join", "id": "mj2", "call_id": callID})
+	rejected := b2.next(2 * time.Second)
+	if rejected["type"] != "error" || rejected["code"] != "call_other_device" {
+		t.Fatalf("S2 sollte call_other_device bekommen: %v", rejected)
+	}
+	if len(fm.Issued()) != issuedBefore {
+		t.Fatalf("S2 darf KEIN Token bekommen haben: vorher %d, jetzt %d Token ausgestellt", issuedBefore, len(fm.Issued()))
+	}
+
+	// Auch die Signalisierung über S2 wird abgelehnt — und zwar BEVOR geprüft wird, ob überhaupt ein
+	// eigener Medien-Teilnehmer existiert (S2 hat ja keinen eigenen).
+	b2.send(map[string]any{"type": "media_signal", "id": "sg2", "kind": "offer", "sdp": "x"})
+	sigRejected := b2.next(2 * time.Second)
+	if sigRejected["type"] != "error" || sigRejected["code"] != "call_other_device" {
+		t.Fatalf("Signalisierung über S2 sollte call_other_device bekommen: %v", sigRejected)
+	}
+
+	// Der auf S1 aktive Medien-Teilnehmer ist UNVERÄNDERT verbunden (wurde nicht per JoinReplacing
+	// verdrängt): S1 kann weiter signalisieren, ohne erneutes media_join.
+	b1.send(map[string]any{"type": "media_signal", "id": "sg1", "kind": "offer", "sdp": "x"})
+	sigOk := b1.next(2 * time.Second)
+	if sigOk["type"] != "ack" {
+		t.Fatalf("S1 sollte weiterhin signalisieren können (nicht verdrängt): %v", sigOk)
+	}
+	if fm.joined[0] != fm.joined[len(fm.joined)-1] && len(fm.joined) != 1 {
+		t.Fatalf("es darf nur EIN erfolgreicher Medienbeitritt stattgefunden haben: %v", fm.joined)
+	}
+
+	// Neue Verbindung MIT S1 (Neuladen derselben Seite, z. B. F5): darf beitreten.
+	b1reload := e.open(bobS1)
+	b1reload.next(2 * time.Second) // laufender Anruf wird sofort gemeldet (siehe Kommentar oben)
+	b1reload.send(map[string]any{"type": "media_join", "id": "mj3", "call_id": callID})
+	tokReload := b1reload.next(2 * time.Second)
+	if tokReload["type"] != "media_token" {
+		t.Fatalf("Neuladen mit derselben Sitzung (S1) sollte beitreten dürfen: %v", tokReload)
+	}
+}
+
+// TestMediaJoinRejectsOtherSessionForCaller spiegelt den vorigen Test für die Seite des Anrufers:
+// dessen Sitzung ist die, die call_start aufgerufen hat.
+func TestMediaJoinRejectsOtherSessionForCaller(t *testing.T) {
+	e, fm := newCallEnv(t, calls.Config{RingTimeout: 30 * time.Second, GoneTimeout: 10 * time.Second})
+	annaS1 := e.account(accounts.RoleMember, "anna")
+	bob := e.account(accounts.RoleMember, "bob")
+
+	a1 := e.open(annaS1)
+	b := e.open(bob)
+
+	a1.send(map[string]any{"type": "call_start", "id": "s1", "username": "bob"})
+	ack, _ := a1.until("ack", 5*time.Second)
+	callID, _ := callOf(t, ack)["call_id"].(string)
+	b.until("call_ring", 5*time.Second)
+
+	b.send(map[string]any{"type": "call_accept", "id": "acc", "call_id": callID})
+	b.until("ack", 5*time.Second)
+	a1.until("call_state", 5*time.Second)
+
+	issuedBefore := len(fm.Issued())
+	annaS2 := e.secondSession(t, "anna")
+	a2 := e.open(annaS2)
+	a2.next(2 * time.Second) // laufender Anruf wird sofort gemeldet (siehe Kommentar oben)
+	a2.send(map[string]any{"type": "media_join", "id": "mj", "call_id": callID})
+	rejected := a2.next(2 * time.Second)
+	if rejected["type"] != "error" || rejected["code"] != "call_other_device" {
+		t.Fatalf("zweite Sitzung des Anrufers sollte call_other_device bekommen: %v", rejected)
+	}
+	if len(fm.Issued()) != issuedBefore {
+		t.Fatal("zweite Sitzung des Anrufers darf kein Token bekommen")
+	}
+
+	a1.send(map[string]any{"type": "media_join", "id": "mj1", "call_id": callID})
+	tok := a1.next(2 * time.Second)
+	if tok["type"] != "media_token" {
+		t.Fatalf("die anrufende Sitzung selbst darf beitreten: %v", tok)
 	}
 }

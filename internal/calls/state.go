@@ -13,6 +13,18 @@ type callState struct {
 	sessionID string
 	started   time.Time
 
+	// callerSessionID/calleeSessionID (Sicherheitsreview 2026-12-10, Befund 6): die Sitzungs-ID
+	// (Actor.SessionID, aus internal/rooms — NICHT die rohe WS-Verbindungskennung) der jeweils
+	// „berechtigten“ Seite: beim Anrufer die Sitzung, die Start() aufgerufen hat; beim Angerufenen die
+	// Sitzung, die Accept() aufgerufen hat. Nur diese Sitzung darf media_join/media_signal für diesen
+	// Anruf machen — eine andere Sitzung desselben Kontos (zweiter Tab, anderes Gerät) nicht, auch
+	// wenn sie denselben Benutzernamen hat. Eine Sitzungs-ID bleibt über ein Neuladen derselben Seite
+	// (F5) gleich (das Sitzungs-Cookie überlebt das), eine neue Anmeldung oder ein anderes Gerät hat
+	// dagegen immer eine neue — genau die Unterscheidung, die der Auftrag verlangt. calleeSessionID
+	// ist 0, solange noch niemand angenommen hat (Zustand ringing).
+	callerSessionID int64
+	calleeSessionID int64
+
 	// ringStop beendet die Klingelfrist (RingTimeout). Nil, sobald sie nicht mehr läuft (angenommen,
 	// abgelehnt, aufgelegt oder schon ausgelöst).
 	ringStop func() bool
@@ -64,6 +76,32 @@ func (cs *callState) other(user string) string {
 		return cs.callee
 	}
 	return cs.caller
+}
+
+// sessionFor liefert die hinterlegte, berechtigte Sitzungs-ID einer Seite (Sicherheitsreview Befund
+// 6). ok ist false, wenn user an diesem Anruf nicht beteiligt ist ODER die Seite noch keine Sitzung
+// hinterlegt hat (Angerufener vor dem Annehmen).
+func (cs *callState) sessionFor(user string) (id int64, ok bool) {
+	switch user {
+	case cs.caller:
+		return cs.callerSessionID, cs.callerSessionID != 0
+	case cs.callee:
+		return cs.calleeSessionID, cs.calleeSessionID != 0
+	default:
+		return 0, false
+	}
+}
+
+// setSessionFor hinterlegt die berechtigte Sitzungs-ID einer Seite (Start für den Anrufer, Accept
+// für den Angerufenen) — auch bei einer ÜBERNAHME (Vertrag/ADR-Nachtrag: dieselbe Seite darf mit
+// einer neuen Sitzung erneut annehmen/anrufen, z. B. Gegenanruf-Fall, oder künftig call_transfer).
+func (cs *callState) setSessionFor(user string, sessionID int64) {
+	switch user {
+	case cs.caller:
+		cs.callerSessionID = sessionID
+	case cs.callee:
+		cs.calleeSessionID = sessionID
+	}
 }
 
 // stopTimers beendet alle noch laufenden Fristen dieses Anrufs. Wird beim Ende aufgerufen, damit

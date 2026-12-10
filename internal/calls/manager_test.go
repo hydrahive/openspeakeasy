@@ -17,7 +17,7 @@ func newMgr() (*Manager, *fakeEnv) {
 
 func TestStartRingsCallee(t *testing.T) {
 	m, env := newMgr()
-	c, err := m.Start("anna", "bob")
+	c, err := m.Start("anna", "bob", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestStartRingsCallee(t *testing.T) {
 
 func TestStartSelf(t *testing.T) {
 	m, _ := newMgr()
-	if _, err := m.Start("anna", "anna"); !errors.Is(err, ErrSelf) {
+	if _, err := m.Start("anna", "anna", 100); !errors.Is(err, ErrSelf) {
 		t.Fatalf("erwarte ErrSelf, bekam %v", err)
 	}
 }
@@ -43,7 +43,7 @@ func TestStartSelf(t *testing.T) {
 func TestStartOffline(t *testing.T) {
 	m, env := newMgr()
 	env.SetOnline("bob", false)
-	if _, err := m.Start("anna", "bob"); !errors.Is(err, ErrOffline) {
+	if _, err := m.Start("anna", "bob", 100); !errors.Is(err, ErrOffline) {
 		t.Fatalf("erwarte ErrOffline, bekam %v", err)
 	}
 }
@@ -51,27 +51,27 @@ func TestStartOffline(t *testing.T) {
 func TestStartForbidden(t *testing.T) {
 	m, env := newMgr()
 	env.Deny("anna", "call.start")
-	if _, err := m.Start("anna", "bob"); !errors.Is(err, ErrForbidden) {
+	if _, err := m.Start("anna", "bob", 100); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("erwarte ErrForbidden, bekam %v", err)
 	}
 }
 
 func TestStartBusyCalleeInOtherCall(t *testing.T) {
 	m, _ := newMgr()
-	if _, err := m.Start("anna", "bob"); err != nil {
+	if _, err := m.Start("anna", "bob", 100); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Start("carl", "bob"); !errors.Is(err, ErrBusy) {
+	if _, err := m.Start("carl", "bob", 100); !errors.Is(err, ErrBusy) {
 		t.Fatalf("erwarte ErrBusy, bekam %v", err)
 	}
 }
 
 func TestStartBusyCallerInOtherCall(t *testing.T) {
 	m, _ := newMgr()
-	if _, err := m.Start("anna", "bob"); err != nil {
+	if _, err := m.Start("anna", "bob", 100); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Start("anna", "carl"); !errors.Is(err, ErrBusy) {
+	if _, err := m.Start("anna", "carl", 100); !errors.Is(err, ErrBusy) {
 		t.Fatalf("erwarte ErrBusy, bekam %v", err)
 	}
 }
@@ -79,11 +79,11 @@ func TestStartBusyCallerInOtherCall(t *testing.T) {
 // Gegenanruf: B ruft A an, während A B gerade anklingelt. Wird wie Annehmen behandelt.
 func TestCounterCallIsTreatedAsAccept(t *testing.T) {
 	m, env := newMgr()
-	c1, err := m.Start("anna", "bob")
+	c1, err := m.Start("anna", "bob", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c2, err := m.Start("bob", "anna")
+	c2, err := m.Start("bob", "anna", 100)
 	if err != nil {
 		t.Fatalf("Gegenanruf sollte keinen Fehler liefern: %v", err)
 	}
@@ -107,8 +107,8 @@ func TestCounterCallIsTreatedAsAccept(t *testing.T) {
 
 func TestAcceptByCallee(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	accepted, err := m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	accepted, err := m.Accept("bob", c.ID, 1, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,59 +123,59 @@ func TestAcceptByCallee(t *testing.T) {
 
 func TestAcceptByStranger(t *testing.T) {
 	m, _ := newMgr()
-	c, _ := m.Start("anna", "bob")
-	if _, err := m.Accept("carl", c.ID, 1); !errors.Is(err, ErrNotParticipant) {
+	c, _ := m.Start("anna", "bob", 100)
+	if _, err := m.Accept("carl", c.ID, 1, 200); !errors.Is(err, ErrNotParticipant) {
 		t.Fatalf("erwarte ErrNotParticipant, bekam %v", err)
 	}
 }
 
 func TestAcceptByCaller(t *testing.T) {
 	m, _ := newMgr()
-	c, _ := m.Start("anna", "bob")
-	if _, err := m.Accept("anna", c.ID, 1); !errors.Is(err, ErrNotCallee) {
+	c, _ := m.Start("anna", "bob", 100)
+	if _, err := m.Accept("anna", c.ID, 1, 200); !errors.Is(err, ErrNotCallee) {
 		t.Fatalf("erwarte ErrNotCallee, bekam %v", err)
 	}
 }
 
 func TestAcceptForbidden(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	env.Deny("bob", "call.answer")
-	if _, err := m.Accept("bob", c.ID, 1); !errors.Is(err, ErrForbidden) {
+	if _, err := m.Accept("bob", c.ID, 1, 200); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("erwarte ErrForbidden, bekam %v", err)
 	}
 }
 
 func TestAcceptTwice(t *testing.T) {
 	m, _ := newMgr()
-	c, _ := m.Start("anna", "bob")
-	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+	c, _ := m.Start("anna", "bob", 100)
+	if _, err := m.Accept("bob", c.ID, 1, 200); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Accept("bob", c.ID, 2); !errors.Is(err, ErrWrongState) {
+	if _, err := m.Accept("bob", c.ID, 2, 200); !errors.Is(err, ErrWrongState) {
 		t.Fatalf("erwarte ErrWrongState beim zweiten Annehmen, bekam %v", err)
 	}
 }
 
 func TestAcceptAfterTimeout(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	env.Advance(30 * time.Second)
-	if _, err := m.Accept("bob", c.ID, 1); !errors.Is(err, ErrNotFound) {
+	if _, err := m.Accept("bob", c.ID, 1, 200); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("erwarte ErrNotFound nach Timeout, bekam %v", err)
 	}
 }
 
 func TestAcceptUnknownCall(t *testing.T) {
 	m, _ := newMgr()
-	if _, err := m.Accept("bob", "nix-da", 1); !errors.Is(err, ErrNotFound) {
+	if _, err := m.Accept("bob", "nix-da", 1, 200); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("erwarte ErrNotFound, bekam %v", err)
 	}
 }
 
 func TestDeclineByCallee(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	if err := m.Decline("bob", c.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestDeclineByCallee(t *testing.T) {
 
 func TestDeclineByCallerFails(t *testing.T) {
 	m, _ := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	if err := m.Decline("anna", c.ID); !errors.Is(err, ErrNotCallee) {
 		t.Fatalf("erwarte ErrNotCallee, bekam %v", err)
 	}
@@ -204,7 +204,7 @@ func TestDeclineByCallerFails(t *testing.T) {
 
 func TestDeclineByStranger(t *testing.T) {
 	m, _ := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	if err := m.Decline("carl", c.ID); !errors.Is(err, ErrNotParticipant) {
 		t.Fatalf("erwarte ErrNotParticipant, bekam %v", err)
 	}
@@ -212,8 +212,8 @@ func TestDeclineByStranger(t *testing.T) {
 
 func TestDeclineAfterAccept(t *testing.T) {
 	m, _ := newMgr()
-	c, _ := m.Start("anna", "bob")
-	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+	c, _ := m.Start("anna", "bob", 100)
+	if _, err := m.Accept("bob", c.ID, 1, 200); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Decline("bob", c.ID); !errors.Is(err, ErrWrongState) {
@@ -223,7 +223,7 @@ func TestDeclineAfterAccept(t *testing.T) {
 
 func TestHangupByCallerWhileRinging(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	if err := m.Hangup("anna", c.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestHangupByCallerWhileRinging(t *testing.T) {
 
 func TestHangupByCalleeWhileRingingActsLikeDecline(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	if err := m.Hangup("bob", c.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -253,8 +253,8 @@ func TestHangupByCalleeWhileRingingActsLikeDecline(t *testing.T) {
 
 func TestHangupInActiveClosesMedia(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+	c, _ := m.Start("anna", "bob", 100)
+	if _, err := m.Accept("bob", c.ID, 1, 200); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Hangup("anna", c.ID); err != nil {
@@ -274,7 +274,7 @@ func TestHangupInActiveClosesMedia(t *testing.T) {
 
 func TestHangupByStranger(t *testing.T) {
 	m, _ := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	if err := m.Hangup("carl", c.ID); !errors.Is(err, ErrNotParticipant) {
 		t.Fatalf("erwarte ErrNotParticipant, bekam %v", err)
 	}
@@ -289,7 +289,7 @@ func TestHangupUnknown(t *testing.T) {
 
 func TestRingTimeout(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	env.Advance(30 * time.Second)
 	for _, who := range []string{"anna", "bob"} {
 		last := lastEvent(t, env, who)
@@ -308,8 +308,8 @@ func TestRingTimeout(t *testing.T) {
 
 func TestRingTimeoutDoesNotFireAfterAccept(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+	c, _ := m.Start("anna", "bob", 100)
+	if _, err := m.Accept("bob", c.ID, 1, 200); err != nil {
 		t.Fatal(err)
 	}
 	before := len(env.Events())
@@ -325,7 +325,7 @@ func TestRingTimeoutDoesNotFireAfterAccept(t *testing.T) {
 
 func TestSetMutedOnlyActive(t *testing.T) {
 	m, _ := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	if err := m.SetMuted("anna", c.ID, true); !errors.Is(err, ErrWrongState) {
 		t.Fatalf("erwarte ErrWrongState vor Annahme, bekam %v", err)
 	}
@@ -333,8 +333,8 @@ func TestSetMutedOnlyActive(t *testing.T) {
 
 func TestSetMuted(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+	c, _ := m.Start("anna", "bob", 100)
+	if _, err := m.Accept("bob", c.ID, 1, 200); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.SetMuted("anna", c.ID, true); err != nil {
@@ -352,8 +352,8 @@ func TestSetMuted(t *testing.T) {
 
 func TestSetMutedByStranger(t *testing.T) {
 	m, _ := newMgr()
-	c, _ := m.Start("anna", "bob")
-	m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	m.Accept("bob", c.ID, 1, 200)
 	if err := m.SetMuted("carl", c.ID, true); !errors.Is(err, ErrNotParticipant) {
 		t.Fatalf("erwarte ErrNotParticipant, bekam %v", err)
 	}
@@ -361,7 +361,7 @@ func TestSetMutedByStranger(t *testing.T) {
 
 func TestCurrentForSecondTab(t *testing.T) {
 	m, _ := newMgr()
-	m.Start("anna", "bob")
+	m.Start("anna", "bob", 100)
 	// Ein neu geöffneter Tab von bob fragt Current ab, um sofort mitzuklingeln.
 	cur, ok := m.Current("bob")
 	if !ok || cur.State != StateRinging {
@@ -378,8 +378,8 @@ func TestCurrentNone(t *testing.T) {
 
 func TestConnectionLostStartsGoneTimeoutAndFires(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	m.Accept("bob", c.ID, 1, 200)
 
 	env.SetOnline("anna", false)
 	m.ConnectionLost("anna")
@@ -405,8 +405,8 @@ func TestConnectionLostStartsGoneTimeoutAndFires(t *testing.T) {
 
 func TestConnectionLostAbortsOnConnectionBack(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	m.Accept("bob", c.ID, 1, 200)
 
 	env.SetOnline("anna", false)
 	m.ConnectionLost("anna")
@@ -426,8 +426,8 @@ func TestConnectionLostAbortsOnConnectionBack(t *testing.T) {
 
 func TestConnectionLostIgnoredWhileStillOnline(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	m.Accept("bob", c.ID, 1, 200)
 
 	// anna hat noch eine offene Verbindung (z. B. zweiter Tab): ConnectionLost darf keine Frist starten.
 	m.ConnectionLost("anna")
@@ -439,7 +439,7 @@ func TestConnectionLostIgnoredWhileStillOnline(t *testing.T) {
 
 func TestConnectionLostIgnoredWhileRinging(t *testing.T) {
 	m, env := newMgr()
-	m.Start("anna", "bob")
+	m.Start("anna", "bob", 100)
 	env.SetOnline("bob", false)
 	m.ConnectionLost("bob")
 	env.Advance(10 * time.Second)
@@ -451,8 +451,8 @@ func TestConnectionLostIgnoredWhileRinging(t *testing.T) {
 
 func TestMediaGoneFiresAndCloses(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	m.Accept("bob", c.ID, 1, 200)
 
 	m.MediaGone("bob")
 	env.Advance(10 * time.Second)
@@ -468,8 +468,8 @@ func TestMediaGoneFiresAndCloses(t *testing.T) {
 
 func TestMediaBackAbortsTimeout(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	m.Accept("bob", c.ID, 1, 200)
 
 	m.MediaGone("bob")
 	m.MediaBack("bob")
@@ -484,10 +484,10 @@ func TestMediaBackAbortsTimeout(t *testing.T) {
 // answered_elsewhere, die annehmende Verbindung wird per Except ausgenommen.
 func TestAnsweredElsewhereExceptsAcceptingConnection(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	const bobConn1, bobConn2 uint64 = 1, 2
 
-	if _, err := m.Accept("bob", c.ID, bobConn1); err != nil {
+	if _, err := m.Accept("bob", c.ID, bobConn1, 200); err != nil {
 		t.Fatal(err)
 	}
 
@@ -514,7 +514,7 @@ func TestAnsweredElsewhereExceptsAcceptingConnection(t *testing.T) {
 
 func TestTimersStoppedOnDecline(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	if err := m.Decline("bob", c.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -525,8 +525,8 @@ func TestTimersStoppedOnDecline(t *testing.T) {
 
 func TestTimersStoppedOnHangupActive(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	m.Accept("bob", c.ID, 1, 200)
 	m.ConnectionLost("anna") // anna ist noch online laut Attrappe -> keine Frist, nur zur Robustheit
 	if err := m.Hangup("anna", c.ID); err != nil {
 		t.Fatal(err)
@@ -538,8 +538,8 @@ func TestTimersStoppedOnHangupActive(t *testing.T) {
 
 func TestTimersStoppedOnGoneTimeout(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	m.Accept("bob", c.ID, 1, 200)
 	env.SetOnline("anna", false)
 	m.ConnectionLost("anna")
 	env.Advance(10 * time.Second)
@@ -552,8 +552,8 @@ func TestTimersStoppedOnGoneTimeout(t *testing.T) {
 // (sonst bliebe ein Timer hängen, den ConnectionBack nicht mehr findet).
 func TestConnectionLostTwiceThenBackLeavesNoPendingTimer(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	m.Accept("bob", c.ID, 1)
+	c, _ := m.Start("anna", "bob", 100)
+	m.Accept("bob", c.ID, 1, 200)
 
 	env.SetOnline("anna", false)
 	m.ConnectionLost("anna")
@@ -574,13 +574,13 @@ func TestConnectionLostTwiceThenBackLeavesNoPendingTimer(t *testing.T) {
 // zum sofortigen „gone“ führen.
 func TestConnectionLostWhileRingingHasNoLateEffectAfterAccept(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 
 	env.SetOnline("bob", false)
 	m.ConnectionLost("bob") // bob klingelt noch nur, keine Gone-Frist darf entstehen
 
 	env.SetOnline("bob", true)
-	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+	if _, err := m.Accept("bob", c.ID, 1, 200); err != nil {
 		t.Fatal(err)
 	}
 	env.Advance(10 * time.Second)
@@ -601,8 +601,8 @@ func TestConnectionLostWhileRingingHasNoLateEffectAfterAccept(t *testing.T) {
 // beenden.
 func TestOnRingTimeoutIgnoredAfterAcceptEvenIfCalledDirectly(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
-	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+	c, _ := m.Start("anna", "bob", 100)
+	if _, err := m.Accept("bob", c.ID, 1, 200); err != nil {
 		t.Fatal(err)
 	}
 	before := len(env.Events())
@@ -630,7 +630,7 @@ func lastEvent(t *testing.T, env *fakeEnv, user string) Event {
 // ewig „aktiv“, und beide Konten galten bis zum Neustart als besetzt.
 func TestCallerGoneWhileRingingEndsAfterAnswerAndGraceTimeout(t *testing.T) {
 	m, env := newMgr()
-	c, err := m.Start("anna", "bob")
+	c, err := m.Start("anna", "bob", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +641,7 @@ func TestCallerGoneWhileRingingEndsAfterAnswerAndGraceTimeout(t *testing.T) {
 		t.Fatalf("beim Klingeln darf das Schließen noch nichts beenden: %+v %v", cur, ok)
 	}
 	// Bob nimmt an: Jetzt ist Anna weg und die Frist beginnt.
-	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+	if _, err := m.Accept("bob", c.ID, 1, 200); err != nil {
 		t.Fatal(err)
 	}
 	env.Advance(9 * time.Second)
@@ -663,7 +663,7 @@ func TestCallerGoneWhileRingingEndsAfterAnswerAndGraceTimeout(t *testing.T) {
 		t.Fatalf("die Medien-Sitzung muss geschlossen werden: %v", closed)
 	}
 	// Beide können wieder anrufen.
-	if _, err := m.Start("carl", "bob"); err != nil {
+	if _, err := m.Start("carl", "bob", 100); err != nil {
 		t.Fatalf("bob gilt noch als besetzt: %v", err)
 	}
 }
@@ -671,16 +671,58 @@ func TestCallerGoneWhileRingingEndsAfterAnswerAndGraceTimeout(t *testing.T) {
 // Kommt der Anrufer zurück, bevor der Angerufene annimmt, startet keine Frist.
 func TestCallerBackBeforeAnswerStartsNoGraceTimeout(t *testing.T) {
 	m, env := newMgr()
-	c, _ := m.Start("anna", "bob")
+	c, _ := m.Start("anna", "bob", 100)
 	env.SetOnline("anna", false)
 	m.ConnectionLost("anna")
 	env.SetOnline("anna", true)
 	m.ConnectionBack("anna")
-	if _, err := m.Accept("bob", c.ID, 1); err != nil {
+	if _, err := m.Accept("bob", c.ID, 1, 200); err != nil {
 		t.Fatal(err)
 	}
 	env.Advance(time.Minute)
 	if cur, ok := m.Current("bob"); !ok || cur.State != StateActive {
 		t.Fatalf("der Anruf darf nicht enden, Anna ist online: %+v %v", cur, ok)
+	}
+}
+
+// Sicherheitsreview 2026-12-10, Befund 6: IsAuthorizedSession erkennt die Sitzung, die
+// angerufen/angenommen hat, als berechtigt — eine zweite Sitzung desselben Kontos (anderes Gerät,
+// zweiter Tab) NICHT, auch wenn der Benutzername passt. Ein Neuladen DERSELBEN Sitzung (gleiche
+// SessionID, neue Verbindung) bleibt berechtigt.
+func TestIsAuthorizedSessionBindsCallerAndCallee(t *testing.T) {
+	m, _ := newMgr()
+	const annaSession, bobSession, bobOtherSession int64 = 11, 22, 33
+
+	c, err := m.Start("anna", "bob", annaSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Vor dem Annehmen hat bob noch keine hinterlegte Sitzung: IsAuthorizedSession lehnt JEDE
+	// Sitzung ab (es gibt noch nichts zu übernehmen, media_join wäre dort ohnehin sinnlos).
+	if m.IsAuthorizedSession("bob", c.ID, bobSession) {
+		t.Fatal("vor dem Annehmen darf keine Sitzung von bob berechtigt sein")
+	}
+	// anna (Anrufer) ist dagegen schon mit ihrer Start-Sitzung berechtigt, auch während es noch klingelt.
+	if !m.IsAuthorizedSession("anna", c.ID, annaSession) {
+		t.Fatal("anna sollte mit ihrer Start-Sitzung schon berechtigt sein")
+	}
+	if m.IsAuthorizedSession("anna", c.ID, 999) {
+		t.Fatal("eine andere Sitzung von anna darf nicht berechtigt sein")
+	}
+
+	if _, err := m.Accept("bob", c.ID, 1, bobSession); err != nil {
+		t.Fatal(err)
+	}
+	if !m.IsAuthorizedSession("bob", c.ID, bobSession) {
+		t.Fatal("die annehmende Sitzung muss berechtigt sein")
+	}
+	if m.IsAuthorizedSession("bob", c.ID, bobOtherSession) {
+		t.Fatal("eine ANDERE Sitzung von bob (zweiter Tab/Gerät) darf NICHT berechtigt sein")
+	}
+	if m.IsAuthorizedSession("carl", c.ID, 1) {
+		t.Fatal("ein Fremder ist nie berechtigt")
+	}
+	if m.IsAuthorizedSession("bob", "unbekannt", bobSession) {
+		t.Fatal("ein unbekannter Anruf liefert nie true")
 	}
 }
