@@ -63,7 +63,7 @@ func (w *wsConn) callStart(in wsIn) {
 		w.fail(in.ID, "invalid_input", "call_start braucht username.")
 		return
 	}
-	c, err := w.s.calls.Start(w.actor.Username, in.Username)
+	c, err := w.s.calls.Start(w.actor.Username, in.Username, w.actor.SessionID)
 	if err != nil {
 		w.callErr(in.ID, err)
 		return
@@ -83,7 +83,7 @@ func (w *wsConn) callAccept(in wsIn) {
 		w.fail(in.ID, "invalid_input", "call_accept braucht call_id.")
 		return
 	}
-	c, err := w.s.calls.Accept(w.actor.Username, in.CallID, w.connID)
+	c, err := w.s.calls.Accept(w.actor.Username, in.CallID, w.connID, w.actor.SessionID)
 	if err != nil {
 		w.callErr(in.ID, err)
 		return
@@ -187,6 +187,15 @@ func (w *wsConn) mediaJoinCall(in wsIn) {
 		w.fail(in.ID, "call_wrong_state", "Der Anruf ist noch nicht angenommen.")
 		return
 	}
+	// Sicherheitsreview 2026-12-10, Befund 6: Nur die Sitzung, die angerufen bzw. angenommen hat,
+	// darf dem Medienraum beitreten — eine andere Sitzung desselben Kontos (zweiter Tab, anderes
+	// Gerät) würde sonst per JoinReplacing (internal/media) den aktiven Teilnehmer verdrängen. Ein
+	// Neuladen DERSELBEN Seite behält dieselbe Sitzungs-ID (das Cookie überlebt F5) und darf also
+	// weiterhin beitreten.
+	if !w.s.calls.IsAuthorizedSession(w.actor.Username, c.ID, w.actor.SessionID) {
+		w.fail(in.ID, "call_other_device", "Dieser Anruf läuft auf einem anderen Gerät. Beende ihn dort, um ihn hier zu übernehmen.")
+		return
+	}
 	if !w.s.callsEnv.Allowed(w.actor.Username, rights.VoiceConnect) {
 		w.fail(in.ID, "forbidden", "Dafür fehlt dir die Berechtigung.")
 		return
@@ -254,6 +263,19 @@ func (w *wsConn) joinMediaSessionAndReply(id, sessionID string, publish bool, on
 func (w *wsConn) mediaSignalIn(in wsIn) {
 	if !w.requireSessionAlive(in.ID) {
 		return
+	}
+	// Sicherheitsreview 2026-12-10, Befund 6: w.s.mediaParts ist nach Benutzername indiziert (ein
+	// Teilnehmer je Konto, serverweit), NICHT nach Sitzung — ohne diese Prüfung könnte eine
+	// unberechtigte zweite Sitzung desselben Kontos (deren media_join schon abgelehnt wurde)
+	// trotzdem Signalisierung für den Medien-Teilnehmer der tatsächlich berechtigten Sitzung senden
+	// (Angebot/Antwort/ICE-Kandidaten umleiten) — schlimmer als bloßes Verdrängen. Gilt nur für einen
+	// 1:1-Anruf (calls.Current ok); für Sprachkanäle (Räume) bleibt media_signal unverändert (Auftrag
+	// Punkt 5: Sprachkanäle nicht ändern — dort gibt es keine einzelne „berechtigte“ Sitzung).
+	if c, ok := w.s.calls.Current(w.actor.Username); ok && c.State == calls.StateActive {
+		if !w.s.calls.IsAuthorizedSession(w.actor.Username, c.ID, w.actor.SessionID) {
+			w.fail(in.ID, "call_other_device", "Dieser Anruf läuft auf einem anderen Gerät. Beende ihn dort, um ihn hier zu übernehmen.")
+			return
+		}
 	}
 	part, ok := w.s.mediaParts.get(w.actor.Username)
 	if !ok {

@@ -61,12 +61,12 @@ func TestParallelCallsRace(t *testing.T) {
 		wg.Add(1)
 		go func(caller, callee string) {
 			defer wg.Done()
-			c, err := m.Start(caller, callee)
+			c, err := m.Start(caller, callee, 100)
 			if err != nil {
 				t.Errorf("Start(%s,%s): %v", caller, callee, err)
 				return
 			}
-			if _, err := m.Accept(callee, c.ID, 1); err != nil {
+			if _, err := m.Accept(callee, c.ID, 1, 200); err != nil {
 				t.Errorf("Accept(%s): %v", callee, err)
 				return
 			}
