@@ -642,7 +642,24 @@ export function RoomView({
           ) : noDevice ? (
             <p className="hint">Du kannst diesen Raum noch nicht lesen (kein Gerät).</p>
           ) : canSend ? (
-            <Composer label="Nachricht schreiben" boxId="msg" boxLabel="Nachricht" value={text} onChange={setText} onSend={() => void submit()} roomId={roomId} onPick={(p) => picked.current.set(p.username, p.id)} files={files} onFiles={addFiles} onDropFile={dropFile} mentionsEnabled={!room.mls_enabled} />
+            // Sicherheitsreview Befund C2: In mls_enabled-Räumen (verschlüsselt) gibt es noch keine
+            // verschlüsselten Anhänge — onFiles/files bewusst undefined (kein Anhang-Knopf, kein
+            // Drop/Paste-Upload), attachmentsDisabledHint zeigt stattdessen nur einen Text an.
+            <Composer
+              label="Nachricht schreiben"
+              boxId="msg"
+              boxLabel="Nachricht"
+              value={text}
+              onChange={setText}
+              onSend={() => void submit()}
+              roomId={roomId}
+              onPick={(p) => picked.current.set(p.username, p.id)}
+              files={room.mls_enabled ? undefined : files}
+              onFiles={room.mls_enabled ? undefined : addFiles}
+              onDropFile={room.mls_enabled ? undefined : dropFile}
+              mentionsEnabled={!room.mls_enabled}
+              attachmentsDisabledHint={room.mls_enabled ? "In verschlüsselten Räumen sind Anhänge noch nicht möglich." : undefined}
+            />
           ) : (
             <p className="hint">{ended ? "" : "In diesem Raum darfst du nicht schreiben."}</p>
           )}

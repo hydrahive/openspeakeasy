@@ -179,6 +179,18 @@ class BackupWrapNotFoundError extends Error {
   }
 }
 
+/** Sicherheitsreview Befund C3: `PUT …/wrap` und `DELETE …/wrap?kind=recovery` verlangen jetzt
+ * `current_password` im Rumpf (dasselbe Muster wie `POST /api/v1/password`: `400 invalid_input` mit
+ * `field: "current_password"`, Nachricht "Das aktuelle Passwort ist falsch.", `internal/accounts/
+ * accounts.go` `ChangePassword`). Eigener Fehlertyp, damit die Oberfläche gezielt eine Feldmeldung am
+ * Passwortfeld zeigen kann statt eines allgemeinen Fehlers. */
+export class WrongCurrentPasswordError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WrongCurrentPasswordError";
+  }
+}
+
 interface ApiErrorBody {
   error: { code: string; message: string; field?: string };
 }
@@ -211,6 +223,16 @@ async function callStatus<T>(fetchFn: typeof fetch, method: string, path: string
     if (res.status === 410 && errCode === "wrap_stale") throw new BackupWrapStaleError(data as ServerBackupWrap);
     if (res.status === 409 && errCode === "wrap_exists") throw new BackupWrapExistsError();
     if (res.status === 409 && errCode === "target_deleted") throw new BackupTargetDeletedError();
+    // C3: 400 invalid_input mit field="current_password" NUR bei PUT/DELETE .../backup/wrap (das falsche
+    // current_password beim Ändern/Löschen der Einpackung) — bei anderen Endpunkten dieses Moduls käme
+    // dasselbe Feld nie vor, der Pfad-Filter verhindert eine falsche Zuordnung bei einem anderen 400.
+    // Server (PR sec-backend): falsches Passwort → 403 password_mismatch; fehlendes → 400 mit field.
+    if (res.status === 403 && errCode === "password_mismatch" && path.includes("/backup/wrap")) {
+      throw new WrongCurrentPasswordError((data as ApiErrorBody).error.message);
+    }
+    if (res.status === 400 && errCode === "invalid_input" && (data as ApiErrorBody | null)?.error.field === "current_password" && path.includes("/backup/wrap")) {
+      throw new WrongCurrentPasswordError((data as ApiErrorBody).error.message);
+    }
     const message = (data as ApiErrorBody | null)?.error.message ?? `Unerwartete Antwort des Servers (${res.status}).`;
     throw new E2EError("server", message);
   }
@@ -232,10 +254,16 @@ export interface BackupApi {
   getRecords(roomId: string, opts?: { beforeSeq?: number; limit?: number }): Promise<{ records: BackupRecordRow[]; hasMore: boolean }>;
   /** 5e: Einpackung lesen. `undefined`, wenn es keine dieser Art gibt (404). Wirft `BackupWrapStaleError` (410, nur password). */
   getWrap(kind: "password" | "recovery"): Promise<ServerBackupWrap | undefined>;
-  /** 5f: Einpackung schreiben. Wirft `BackupWrapExistsError` bei `create_only: true` und vorhandener Einpackung (409). */
-  putWrap(req: { kind: "password" | "recovery"; salt?: string; wrapped: string; kdfM?: number; kdfT?: number; kdfP?: number; createOnly?: boolean }): Promise<void>;
-  /** 5g: Wiederherstellungsschlüssel-Einpackung löschen (nur `kind="recovery"`), idempotent. */
-  deleteRecoveryWrap(): Promise<void>;
+  /** 5f: Einpackung schreiben. Wirft `BackupWrapExistsError` bei `create_only: true` und vorhandener
+   * Einpackung (409). Sicherheitsreview Befund C3: `currentPassword` ist PFLICHT außer beim allerersten
+   * Anlegen (`createOnly: true`, Vertrag 3.4 Schritt 2 — zu diesem Zeitpunkt hat das Konto noch gar keine
+   * Einpackung, "aktuelles Passwort" wäre dort sinnlos verlangt; der Server prüft das serverseitig nicht
+   * anders, aber `ensureBackupKey` unten ruft `createOnly` nur im Erstkontakt auf, wo das Passwort ohnehin
+   * gerade im Speicher ist und mitgeschickt wird). Wirft `WrongCurrentPasswordError` bei falschem Passwort. */
+  putWrap(req: { kind: "password" | "recovery"; salt?: string; wrapped: string; kdfM?: number; kdfT?: number; kdfP?: number; createOnly?: boolean; currentPassword: string }): Promise<void>;
+  /** 5g: Wiederherstellungsschlüssel-Einpackung löschen (nur `kind="recovery"`), idempotent. Wirft
+   * `WrongCurrentPasswordError` bei falschem Passwort (Befund C3). */
+  deleteRecoveryWrap(currentPassword: string): Promise<void>;
 }
 
 /** Baut die API-Funktionen für 5a–5g gegen eine beliebige `fetch`-Funktion (Muster `e2e/api.ts`s
@@ -278,10 +306,11 @@ export function createBackupApi(fetchFn: typeof fetch): BackupApi {
         kdf_t: req.kdfT,
         kdf_p: req.kdfP,
         create_only: req.createOnly ?? false,
+        current_password: req.currentPassword,
       });
     },
-    async deleteRecoveryWrap() {
-      await call<void>(fetchFn, "DELETE", "/api/v1/e2e/backup/wrap?kind=recovery");
+    async deleteRecoveryWrap(currentPassword) {
+      await call<void>(fetchFn, "DELETE", "/api/v1/e2e/backup/wrap?kind=recovery", { current_password: currentPassword });
     },
   };
 }
@@ -299,7 +328,7 @@ function serverWrapToBackupWrap(wrap: ServerBackupWrap): BackupWrap {
   };
 }
 
-function backupWrapToPutRequest(wrap: BackupWrap, createOnly: boolean): Parameters<BackupApi["putWrap"]>[0] {
+function backupWrapToPutRequest(wrap: BackupWrap, createOnly: boolean, currentPassword: string): Parameters<BackupApi["putWrap"]>[0] {
   return {
     kind: wrap.kind,
     salt: wrap.salt ? toBase64UrlLocal(wrap.salt) : undefined,
@@ -308,6 +337,7 @@ function backupWrapToPutRequest(wrap: BackupWrap, createOnly: boolean): Paramete
     kdfT: wrap.kdfT,
     kdfP: wrap.kdfP,
     createOnly,
+    currentPassword,
   };
 }
 
@@ -338,7 +368,10 @@ export async function ensureBackupKey(store: DeviceStorage, api: BackupApi, pass
   const salt = generateSalt();
   const newWrap = await wrapWithPassword(password, salt, newKey);
   try {
-    await api.putWrap(backupWrapToPutRequest(newWrap, true));
+    // C3: current_password ist hier formal dasselbe Login-Passwort, mit dem gerade erst erfolgreich
+    // angemeldet wurde — der Server verlangt es trotzdem konsequent bei JEDEM PUT .../wrap (kein
+    // Sonderfall nur für create_only, siehe BackupApi.putWrap-Doku oben).
+    await api.putWrap(backupWrapToPutRequest(newWrap, true, password));
   } catch (e) {
     if (!(e instanceof BackupWrapExistsError)) throw e;
     // Ein anderes Gerät war schneller (Vertrag: "verwirft es seinen Schlüssel und macht mit Schritt 1 weiter").
@@ -443,6 +476,79 @@ async function encryptBackupRecordWithStoredKey(store: DeviceStorage, record: Ba
   const backupKey = await store.getBackupKey();
   if (!backupKey) throw new E2EError("storage", "Dieses Gerät hat (noch) keinen Sicherungsschlüssel (ensureBackupKey zuerst aufrufen).");
   return encryptBackupRecord(backupKey, record);
+}
+
+// ---- Sicherheitsreview Befund C7 ("Ehrlicher Sicherungsstatus") ----
+//
+// Bisher hieß "Dein Verlauf ist gesichert" nur: Es gibt einen lokalen backup_key. Scheitert das Nachladen
+// EINES Raums (z. B. Netzwerkfehler mitten im Durchlauf), kehrt `setupBackup` beim nächsten Aufruf sofort
+// zurück (`store.getBackupKey()` ist ja schon gesetzt) — der fehlgeschlagene Raum wird NIE nachgeholt,
+// ohne dass irgendwo sichtbar wäre, dass überhaupt etwas fehlgeschlagen ist. Diese Sektion hält den
+// Fortschritt JE RAUM im Gerätespeicher fest (meta-Store, unverschlüsselt wie Versionen/Gerätekennungen
+// — Raum-IDs sind kein Geheimnis, sie stehen im Protokoll ohnehin offen) und macht fehlende Räume beim
+// nächsten Aufruf idempotent fertig, ohne schon fertige erneut hochzuladen.
+
+const BACKUP_PROGRESS_META_KEY = "backup_progress";
+
+/** Eine Zeile Fortschritt je Raum (Befund C7: "Raum fertig, Zeitpunkt"). `doneAt` ist der `tick()`/
+ * `Date.now()`-Wert des AUFRUFERS (dieses Modul kennt keine Uhr, der Aufrufer reicht sie durch die
+ * Default-Funktion `() => Date.now()` unten) — nur zur Anzeige ("zuletzt am …"), keine Ordnungsfunktion
+ * innerhalb dieses Moduls selbst. */
+export interface BackupRoomProgress {
+  roomId: string;
+  doneAt: number;
+}
+
+/** Liefert den gespeicherten Fortschritt (Vorgabe: leere Liste, kein Fehler — ein Gerät von vor C7 hat
+ * noch keinen Eintrag). Exportiert für `index.ts`s `backupStatus()` (Befund C7, drei Zustände dort
+ * dokumentiert — `BackupStatus` selbst lebt in `index.ts`, nicht hier, damit es nur EINE Definition gibt). */
+export async function readBackupProgress(store: DeviceStorage): Promise<BackupRoomProgress[]> {
+  return (await store.getMeta<BackupRoomProgress[]>(BACKUP_PROGRESS_META_KEY)) ?? [];
+}
+
+async function markRoomDone(store: DeviceStorage, roomId: string, now: number): Promise<void> {
+  const progress = await readBackupProgress(store);
+  const existing = progress.find((p) => p.roomId === roomId);
+  if (existing) existing.doneAt = now;
+  else progress.push({ roomId, doneAt: now });
+  await store.putMeta(BACKUP_PROGRESS_META_KEY, progress);
+}
+
+/** Vertrag-übergreifende Kernfunktion für `setupBackup`/`resumeBackup` (Befund C7): Migriert genau die
+ * Räume aus `roomIds`, die laut dem gespeicherten Fortschritt noch NICHT fertig sind (idempotent — ein
+ * schon fertiger Raum wird nie erneut hochgeladen, außer der Aufrufer löscht den Fortschritt). Ein
+ * fehlschlagender Raum (Netzwerkfehler, Server-Fehler) wird protokolliert und ÜBERSPRUNGEN, nicht
+ * geworfen — die anderen Räume laufen weiter, der fehlgeschlagene bleibt beim nächsten Aufruf "pending"
+ * (kein stilles Verschlucken: der Aufrufer bekommt `failedRoomIds` zurück). */
+export async function migrateRoomsResumable(
+  store: DeviceStorage,
+  api: BackupApi,
+  roomIds: readonly string[],
+  fetchRoomEvents: (roomId: string) => Promise<readonly BackupSourceEvent[]>,
+  now: () => number,
+): Promise<{ migratedRooms: number; uploaded: number; failedRoomIds: string[] }> {
+  const progress = await readBackupProgress(store);
+  const done = new Set(progress.map((p) => p.roomId));
+  const pending = roomIds.filter((id) => !done.has(id));
+
+  let migratedRooms = 0;
+  let uploaded = 0;
+  const failedRoomIds: string[] = [];
+  for (const roomId of pending) {
+    try {
+      const events = await fetchRoomEvents(roomId);
+      const result = await migrateRoomFromCache(store, api, roomId, events);
+      if (result.uploaded > 0) migratedRooms++;
+      uploaded += result.uploaded;
+      await markRoomDone(store, roomId, now());
+    } catch (e) {
+      // C7: "fehlende Räume … idempotent fertig machen" — ein Fehler bei EINEM Raum darf die anderen
+      // nicht aufhalten UND darf diesen Raum nicht fälschlich als "fertig" markieren (kein markRoomDone).
+      console.warn(`Verlaufssicherung für Raum ${roomId} fehlgeschlagen (wird beim nächsten Versuch nachgeholt):`, e);
+      failedRoomIds.push(roomId);
+    }
+  }
+  return { migratedRooms, uploaded, failedRoomIds };
 }
 
 // ---- Abschnitt 6 Punkt 3: Sicherung eines Raums lesen und öffnen ----

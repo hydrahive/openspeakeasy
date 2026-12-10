@@ -23,9 +23,16 @@ export function Composer(props: {
    * mls_enabled-Raum — die Autovervollständigung (@-Vorschläge) bleibt dort aus. Vorgabe `true`
    * (unverändertes Verhalten für Räume und Klartext-DMs). */
   mentionsEnabled?: boolean;
+  /** Sicherheitsreview Befund C2: In `mls_enabled`-Räumen gibt es (noch) keine verschlüsselten Anhänge.
+   * Gesetzt statt `onFiles`, zeigt diesen Text als Hinweis bei Ablegen/Einfügen einer Datei, OHNE
+   * `onFiles` je aufzurufen — es geht dann GARANTIERT keine Anfrage an `/attachments` raus, weil die
+   * Datei den Composer gar nicht als `File`-Objekt in Richtung RoomView verlässt (kein `onFiles`-Aufruf,
+   * kein Anhang-Knopf). Auch der Anhang-Knopf selbst entfällt (siehe unten, `props.onFiles` ungesetzt). */
+  attachmentsDisabledHint?: string;
 }) {
   const mentionsEnabled = props.mentionsEnabled ?? true;
   const [over, setOver] = useState(false);
+  const [disabledHint, setDisabledHint] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const [caret, setCaret] = useState(0);
   const [hits, setHits] = useState<Peer[]>([]);
@@ -96,7 +103,7 @@ export function Composer(props: {
         props.onSend();
       }}
       onDragOver={(event) => {
-        if (props.onFiles && event.dataTransfer.types.includes("Files")) {
+        if ((props.onFiles || props.attachmentsDisabledHint) && event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
           setOver(true);
         }
@@ -106,12 +113,20 @@ export function Composer(props: {
       }}
       onDrop={(event) => {
         setOver(false);
-        if (props.onFiles && event.dataTransfer.files.length > 0) {
-          event.preventDefault();
-          props.onFiles(Array.from(event.dataTransfer.files));
-        }
+        if (event.dataTransfer.files.length === 0) return;
+        event.preventDefault();
+        // C2: In mls_enabled-Räumen (attachmentsDisabledHint gesetzt, onFiles bewusst nicht übergeben)
+        // wird NIE uploadFile/addFiles erreicht — nur der Hinweis erscheint, keine Datei verlässt diese
+        // Komponente Richtung RoomView.
+        if (props.onFiles) props.onFiles(Array.from(event.dataTransfer.files));
+        else if (props.attachmentsDisabledHint) setDisabledHint(true);
       }}
     >
+      {disabledHint && props.attachmentsDisabledHint && (
+        <p className="hint" role="status">
+          {props.attachmentsDisabledHint}
+        </p>
+      )}
       {props.files && props.files.length > 0 && (
         <ul className="pending" aria-label="Dateien für diese Nachricht">
           {props.files.map((f) => (
@@ -191,9 +206,13 @@ export function Composer(props: {
           onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
           onPaste={(event) => {
             const fs = Array.from(event.clipboardData.files);
-            if (props.onFiles && fs.length > 0) {
+            if (fs.length === 0) return;
+            if (props.onFiles) {
               event.preventDefault(); // eingefügte Bilder und Dateien werden Anhänge
               props.onFiles(fs);
+            } else if (props.attachmentsDisabledHint) {
+              event.preventDefault(); // C2: kein Upload, nur der Hinweis unten
+              setDisabledHint(true);
             }
           }}
           onKeyDown={(event) => {

@@ -46,6 +46,13 @@ interface FakeAccount {
   backupRecords: Map<string, FakeBackupRecord>; // key: event_id (Vertrag: "nur eine je (user_id, event_id)")
   backupWraps: Map<"password" | "recovery", FakeBackupWrap>;
   passwordResetAt: number | null; // ms (Vertrag 4c/8: users.password_reset_at)
+  /** Sicherheitsreview Befund C3: Login-Passwort dieses Kontos, geprüft bei `PUT`/`DELETE …/wrap`
+   * (`current_password` im Rumpf). Der Fake kennt (anders als der echte Server) kein Login — Konten
+   * entstehen hier über `account_key`, nie über einen Benutzername/Passwort-Endpunkt — darum `null` als
+   * Vorgabe: "noch kein festes Passwort gesetzt", JEDER Wert gilt dann als richtig (bestehende Tests
+   * rufen `ensureBackupKey`/`putWrap` mit beliebigen Test-Passwörtern auf, ohne das Konzept zu kennen).
+   * Erst `setAccountPassword` (Testhilfe für den NEUEN Falsch-Passwort-Test) macht die Prüfung scharf. */
+  password: string | null;
 }
 interface FakeRoom {
   roomId: string;
@@ -160,6 +167,12 @@ export function makeFakeServer() {
     account(userId).passwordResetAt = tick();
   }
 
+  /** Testhilfe (Sicherheitsreview Befund C3): setzt das Login-Passwort dieses Kontos auf einen anderen
+   * Wert als die Vorgabe `"pw"` — für den Test "falsches current_password -> 400". */
+  function setAccountPassword(userId: string, password: string): void {
+    account(userId).password = password;
+  }
+
   let bindCalls = 0;
   async function handle(url: string, init?: RequestInit): Promise<Response> {
     const method = init?.method ?? "GET";
@@ -171,7 +184,7 @@ export function makeFakeServer() {
       let acc = accounts.get(sessionUserId);
       if (!acc) {
         if (!body.account_key) return json(400, { error: { code: "invalid_input", message: "account_key fehlt" } });
-        acc = { account_key: body.account_key, devices: new Map(), deviceList: null, backupRecords: new Map(), backupWraps: new Map(), passwordResetAt: null };
+        acc = { account_key: body.account_key, devices: new Map(), deviceList: null, backupRecords: new Map(), backupWraps: new Map(), passwordResetAt: null, password: null };
         accounts.set(sessionUserId, acc);
       }
       if (acc.devices.has(body.device_id)) return json(409, { error: { code: "device_exists", message: "schon da" } });
@@ -463,6 +476,16 @@ export function makeFakeServer() {
 
     if (method === "PUT" && url === "/api/v1/e2e/backup/wrap") {
       const acc = account(sessionUserId);
+      // Sicherheitsreview Befund C3: current_password ist Pflicht (wie POST /api/v1/password,
+      // internal/accounts/accounts.go ChangePassword), hier als Formfehler nachgebaut — kein echtes
+      // Hashing, nur ein String-Vergleich (der Fake prüft ohnehin keine echte Kryptografie, s. Dateikopf).
+      // acc.password === null: noch kein festes Testpasswort gesetzt (Vorgabe, s. FakeAccount) — jeder
+      // Wert gilt dann als richtig, solange nur IRGENDEIN current_password mitgeschickt wurde.
+      if (typeof body.current_password !== "string" || (acc.password !== null && body.current_password !== acc.password)) {
+        return typeof body?.current_password !== "string"
+          ? json(400, { error: { code: "invalid_input", message: "current_password ist Pflicht.", field: "current_password" } })
+          : json(403, { error: { code: "password_mismatch", message: "Das aktuelle Passwort ist falsch." } });
+      }
       const kind = body.kind as "password" | "recovery";
       if (body.create_only && (acc.backupWraps.get("password") || acc.backupWraps.get("recovery"))) {
         return json(409, { error: { code: "wrap_exists", message: "Für dieses Konto gibt es schon eine Einpackung." } });
@@ -473,6 +496,11 @@ export function makeFakeServer() {
 
     if (method === "DELETE" && url === "/api/v1/e2e/backup/wrap?kind=recovery") {
       const acc = account(sessionUserId);
+      if (typeof body?.current_password !== "string" || (acc.password !== null && body.current_password !== acc.password)) {
+        return typeof body?.current_password !== "string"
+          ? json(400, { error: { code: "invalid_input", message: "current_password ist Pflicht.", field: "current_password" } })
+          : json(403, { error: { code: "password_mismatch", message: "Das aktuelle Passwort ist falsch." } });
+      }
       acc.backupWraps.delete("recovery");
       return json(204, null);
     }
@@ -532,6 +560,6 @@ export function makeFakeServer() {
     (last.content as { ciphertext: string }).ciphertext = b64;
   }
 
-  return { fetchAs, commitEventsSince, eventsSince, addMemberEvent, tamperLastEvent, bindCount: () => bindCalls, deleteEventCascade, setPasswordResetAt };
+  return { fetchAs, commitEventsSince, eventsSince, addMemberEvent, tamperLastEvent, bindCount: () => bindCalls, deleteEventCascade, setPasswordResetAt, setAccountPassword };
 }
 

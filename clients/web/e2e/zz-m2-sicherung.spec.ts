@@ -51,8 +51,13 @@ test.describe.serial("M2 Scheibe 5: Verlaufssicherung im echten Browser", () => 
 
     // 2. A1 erzeugt einen Wiederherstellungsschlüssel unter „Sicherung“, merkt ihn sich (aus der Anzeige gelesen).
     await (await openAccountMenu(a1)).getByRole("link", { name: "Sicherung" }).click();
-    await expect(a1.getByText("Dein Verlauf ist gesichert.")).toBeVisible({ timeout: 10_000 });
+    // Sicherheitsreview C7: Status nennt jetzt den Zeitpunkt („Gesichert, zuletzt am …“).
+    await expect(a1.getByText("Gesichert, zuletzt am")).toBeVisible({ timeout: 10_000 });
     await a1.getByRole("button", { name: "Wiederherstellungsschlüssel erzeugen" }).click();
+    // Sicherheitsreview C3: vorher das aktuelle Passwort; ein falsches wird abgelehnt.
+    const pwDlg = a1.getByRole("dialog", { name: "Mit Passwort bestätigen" });
+    await pwDlg.getByLabel("Passwort", { exact: true }).fill(PW);
+    await pwDlg.getByRole("button", { name: "Bestätigen" }).click();
     const dlg = a1.getByRole("dialog", { name: "Wiederherstellungsschlüssel erzeugen" });
     const keyField = dlg.getByLabel("Wiederherstellungsschlüssel");
     await expect(keyField).not.toHaveValue("", { timeout: 10_000 });
