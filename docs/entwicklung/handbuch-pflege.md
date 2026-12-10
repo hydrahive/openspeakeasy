@@ -110,7 +110,7 @@ Der Code liegt auf GitHub (`hydrahive/openspeakeasy`, Zweig `main`). Bei jedem P
 
 ## Das Wiki ist eine Spiegelung
 
-Das GitHub-Wiki des Repositories wird **automatisch aus `docs/` erzeugt** (`tools/wiki-sync`, Workflow `wiki.yml`). Es läuft nach jedem erfolgreichen Prüflauf auf `main`.
+Das GitHub-Wiki des Repositories wird **automatisch aus `docs/` erzeugt** (`tools/wiki-sync`, Workflow `wiki.yml`). Es läuft nach jedem erfolgreichen Prüflauf, der durch einen Push auf `main` im eigenen Repository ausgelöst wurde (nie nach Pull Requests oder aus Forks), oder per Hand auf `main`.
 
 - **Quelle ist immer das Repository.** Änderungen direkt im Wiki werden beim nächsten Lauf überschrieben. Jede erzeugte Seite sagt das im Kopf und nennt ihre Quelldatei.
 - **Gespiegelt werden** `docs/manual/`, `docs/entwicklung/` und `docs/adr/`. Nicht gespiegelt werden der Entwicklungsplan, Vorlagen und die Abdeckungsliste; Links darauf zeigen ins Repository.

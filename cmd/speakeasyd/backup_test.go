@@ -376,6 +376,19 @@ func TestT13_AufbewahrungUndFehlendeEinstellung(t *testing.T) {
 	if out, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+dbA, "SPEAKEASY_DATA_DIR="); err == nil || !strings.Contains(out, "SPEAKEASY_DATA_DIR") {
 		t.Fatalf("fehlendes Verzeichnis muss gemeldet werden: err=%v out=%s", err, out)
 	}
+	// Sicherheitsreview 2026-12-10: Ein Ziel IM Datenverzeichnis wird abgelehnt (sonst wandert jede alte Sicherung
+	// in die nächste), auch über einen Symlink von außen.
+	innen := filepath.Join(dirA, "sicherungen")
+	if out, err := skript(t, []string{"sichern", innen}, "SPEAKEASY_DATABASE_URL="+dbA, "SPEAKEASY_DATA_DIR="+dirA); err == nil || !strings.Contains(out, "liegt im Datenverzeichnis") {
+		t.Fatalf("Ziel im Datenverzeichnis muss abgelehnt werden: err=%v out=%s", err, out)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dirA, link); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := skript(t, []string{"sichern", filepath.Join(link, "x")}, "SPEAKEASY_DATABASE_URL="+dbA, "SPEAKEASY_DATA_DIR="+dirA); err == nil || !strings.Contains(out, "liegt im Datenverzeichnis") {
+		t.Fatalf("Ziel über Symlink im Datenverzeichnis muss abgelehnt werden: err=%v out=%s", err, out)
+	}
 	// Die Datenbank hat noch keine Tabellen (kein Server lief): Die Sicherung scheitert, und es bleibt keine halbe Sicherung liegen.
 	if _, err := skript(t, []string{"sichern", ziel}, "SPEAKEASY_DATABASE_URL="+dbA, "SPEAKEASY_DATA_DIR="+dirA); err == nil {
 		t.Fatal("ohne Tabelle events muss die Sicherung scheitern")

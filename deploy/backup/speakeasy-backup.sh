@@ -110,6 +110,10 @@ sichern)
   [ "$keep" -ge 1 ] || fehler "SPEAKEASY_BACKUP_KEEP muss mindestens 1 sein"
   [ -d "$SPEAKEASY_DATA_DIR" ] || fehler "Datenverzeichnis $SPEAKEASY_DATA_DIR gibt es nicht"
   mkdir -p "$ziel"
+  # Das Ziel darf nicht im Datenverzeichnis liegen, sonst landet jede alte Sicherung in der nächsten
+  # (Sicherheitsreview 2026-12-10). Echte Pfade vergleichen (Symlinks aufgelöst).
+  echt_ziel=$(realpath "$ziel"); echt_daten=$(realpath "$SPEAKEASY_DATA_DIR")
+  case "$echt_ziel/" in "$echt_daten"/*) fehler "Zielordner $ziel liegt im Datenverzeichnis $SPEAKEASY_DATA_DIR; bitte einen Ordner außerhalb wählen (z. B. /var/backups/speakeasy)";; esac
   # Es läuft immer nur eine Sicherung je Zielordner. Wer zweimal gleichzeitig startet (zum Beispiel löst ein
   # Zeitgeber doppelt aus), wartet, bis die erste fertig ist. Ohne diese Sperre geraten gleichzeitige Läufe an
   # denselben Namen und räumen sich gegenseitig die Arbeitsordner weg (das trat im Test auf).

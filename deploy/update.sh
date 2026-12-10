@@ -16,6 +16,11 @@
 #   SICHERUNG      Sicherungsskript, wird vor dem Tausch aufgerufen (Standard: daneben liegendes
 #                  deploy/backup/speakeasy-backup.sh, braucht SPEAKEASY_DATA_DIR gesetzt)
 #   SPEAKEASY_DATA_DIR  Datenverzeichnis für die Sicherung (Standard: /var/lib/speakeasy)
+#   SICHERUNGSZIEL Ordner für die Sicherung vor dem Tausch (Standard: /var/backups/speakeasy, wie der
+#                  Sicherungsdienst). Darf NICHT im Datenverzeichnis liegen, sonst wandern alte
+#                  Sicherungen in jede neue (Sicherheitsreview 2026-12-10).
+#   HERKUNFT_PRUEFEN  1 (Standard): Herkunftsnachweis mit `gh attestation verify` prüfen, bevor die
+#                  geladene Datei überhaupt ausgeführt wird. 0 schaltet das ab (nicht empfohlen).
 #   GESUNDHEIT     URL für die Health-Prüfung nach dem Neustart (Standard: http://127.0.0.1:8080/healthz)
 #   WARTEN         Sekunden, die auf den Dienst und /healthz gewartet wird (Standard: 20)
 set -euo pipefail
@@ -26,6 +31,8 @@ ZIEL=${ZIEL:-/usr/local/bin/speakeasyd}
 SPEAKEASY_DATA_DIR=${SPEAKEASY_DATA_DIR:-/var/lib/speakeasy}
 hier=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SICHERUNG=${SICHERUNG:-$hier/backup/speakeasy-backup.sh}
+SICHERUNGSZIEL=${SICHERUNGSZIEL:-/var/backups/speakeasy}
+HERKUNFT_PRUEFEN=${HERKUNFT_PRUEFEN:-1}
 GESUNDHEIT=${GESUNDHEIT:-http://127.0.0.1:8080/healthz}
 WARTEN=${WARTEN:-20}
 
@@ -82,16 +89,43 @@ echo "update.sh: lade $version von $REPO ..."
 basis="https://github.com/$REPO/releases/download/$version"
 curl -fsSL -o "$arbeitsordner/speakeasyd-linux-amd64" "$basis/speakeasyd-linux-amd64"
 curl -fsSL -o "$arbeitsordner/SHA256SUMS" "$basis/SHA256SUMS"
+if [ "$HERKUNFT_PRUEFEN" = 1 ]; then
+	curl -fsSL -o "$arbeitsordner/nachweis.sigstore.json" "$basis/speakeasyd-linux-amd64.sigstore.json" \
+		|| fehler "dieses Release hat keinen Herkunftsnachweis (speakeasyd-linux-amd64.sigstore.json); nichts wurde verändert"
+fi
 ( cd "$arbeitsordner" && sha256sum -c --ignore-missing SHA256SUMS ) \
 	|| fehler "Prüfsumme stimmt nicht, nichts wurde verändert"
-chmod +x "$arbeitsordner/speakeasyd-linux-amd64"
-"$arbeitsordner/speakeasyd-linux-amd64" -version >/dev/null 2>&1 \
+
+# Herkunft (Sicherheitsreview 2026-12-10, Befund 1): Die Prüfsumme erkennt nur kaputte Übertragungen;
+# wer das Release austauscht, tauscht SHA256SUMS mit. Darum VOR jeder Ausführung den signierten
+# Herkunftsnachweis prüfen: gebaut vom Workflow release-nightly.yml dieses Repositorys aus main.
+# Gilt auch im Probelauf.
+if [ "$HERKUNFT_PRUEFEN" = 1 ]; then
+	command -v gh >/dev/null || fehler "gh (GitHub CLI) wird für die Herkunftsprüfung gebraucht (oder HERKUNFT_PRUEFEN=0, nicht empfohlen)"
+	gh attestation verify "$arbeitsordner/speakeasyd-linux-amd64" --bundle "$arbeitsordner/nachweis.sigstore.json" --repo "$REPO" \
+		--signer-workflow "$REPO/.github/workflows/release-nightly.yml" --source-ref refs/heads/main >/dev/null \
+		|| fehler "Herkunftsnachweis fehlt oder passt nicht, die Datei wird NICHT ausgeführt, nichts wurde verändert"
+	echo "update.sh: Herkunft geprüft (release-nightly.yml aus main von $REPO)"
+else
+	echo "update.sh: Warnung: Herkunftsprüfung abgeschaltet (HERKUNFT_PRUEFEN=0)" >&2
+fi
+chmod 755 "$arbeitsordner" "$arbeitsordner/speakeasyd-linux-amd64"
+
+# Die Versionsabfrage startet die neue Datei. Nicht als root: als nobody, wenn möglich.
+probe() {
+	if [ "$(id -u)" = 0 ] && command -v setpriv >/dev/null; then
+		setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs "$arbeitsordner/speakeasyd-linux-amd64" -version
+	else
+		"$arbeitsordner/speakeasyd-linux-amd64" -version
+	fi
+}
+probe >/dev/null 2>&1 \
 	|| fehler "die geladene Programmdatei lässt sich nicht ausführen (falsche Architektur?)"
-echo "update.sh: geladen und geprüft: $("$arbeitsordner/speakeasyd-linux-amd64" -version 2>&1)"
+echo "update.sh: geladen und geprüft: $(probe 2>&1)"
 
 echo "update.sh: sichere vorher den laufenden Stand ..."
 if [ -x "$SICHERUNG" ]; then
-	run env SPEAKEASY_DATA_DIR="$SPEAKEASY_DATA_DIR" "$SICHERUNG" sichern "$SPEAKEASY_DATA_DIR/sicherungen"
+	run env SPEAKEASY_DATA_DIR="$SPEAKEASY_DATA_DIR" "$SICHERUNG" sichern "$SICHERUNGSZIEL"
 else
 	echo "update.sh: Warnung: Sicherungsskript $SICHERUNG nicht gefunden oder nicht ausführbar, überspringe die Sicherung." >&2
 fi

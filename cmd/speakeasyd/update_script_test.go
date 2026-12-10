@@ -51,11 +51,22 @@ done
 case "$url" in
 */speakeasyd-linux-amd64) cp "` + quelle + `/speakeasyd-linux-amd64" "$ziel" ;;
 */SHA256SUMS) cp "` + quelle + `/SHA256SUMS" "$ziel" ;;
+*/speakeasyd-linux-amd64.sigstore.json) echo '{}' > "$ziel" ;;
 */healthz) exit 0 ;;
 *) echo "fake-curl: unbekannte Adresse $url" >&2; exit 22 ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(curl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Fake-gh: „gh attestation verify“ gilt als bestanden, außer FAKE_GH_ABLEHNEN=1. Schreibt jeden
+	// Aufruf ins Protokoll, damit der Test die Argumente (Bündel, Workflow, main) prüfen kann.
+	gh := `#!/bin/sh
+echo "$*" >> "${FAKE_GH_LOG:-/dev/null}"
+[ "${FAKE_GH_ABLEHNEN:-0}" = 1 ] && { echo "verification failed" >&2; exit 1; }
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(gh), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	systemctl := `#!/bin/sh
@@ -145,5 +156,46 @@ func TestUpdateScriptLehntFalscheSummeAb(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(out), []byte("Prüfsumme stimmt nicht")) {
 		t.Errorf("erwarte Hinweis auf falsche Prüfsumme, bekommen:\n%s", out)
+	}
+}
+
+// Sicherheitsreview 2026-12-10, Befund 1: Ein Release ohne gültigen Herkunftsnachweis wird abgelehnt,
+// BEVOR die geladene Datei ausgeführt wird (auch im Probelauf). Beleg: die Datei ist hier ein Skript,
+// das bei Ausführung eine Markerdatei anlegt; nach der Ablehnung darf es sie nicht geben.
+func TestUpdateScriptLehntFehlendeHerkunftVorDerAusfuehrungAb(t *testing.T) {
+	quelle := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ausgefuehrt")
+	falsch := "#!/bin/sh\ntouch " + marker + "\necho 'speakeasyd test (deadbee)'\n"
+	if err := os.WriteFile(filepath.Join(quelle, "speakeasyd-linux-amd64"), []byte(falsch), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(falsch))
+	if err := os.WriteFile(filepath.Join(quelle, "SHA256SUMS"), []byte(hex.EncodeToString(sum[:])+"  speakeasyd-linux-amd64\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeDir := fakeBinDir(t, quelle)
+	ghLog := filepath.Join(t.TempDir(), "gh.log")
+	out, err := runUpdateScript(t, []string{
+		"PATH=" + fakeDir + ":" + os.Getenv("PATH"),
+		"FAKE_SYSTEMCTL_LOG=" + filepath.Join(t.TempDir(), "systemctl.log"),
+		"FAKE_GH_ABLEHNEN=1",
+		"FAKE_GH_LOG=" + ghLog,
+		"ZIEL=/nicht/vorhanden",
+		"SICHERUNG=/nicht/vorhanden",
+	})
+	if err == nil {
+		t.Fatalf("erwarte Ablehnung ohne gültigen Herkunftsnachweis, bekommen:\n%s", out)
+	}
+	if !bytes.Contains([]byte(out), []byte("Herkunftsnachweis fehlt oder passt nicht")) {
+		t.Errorf("erwarte Hinweis auf den Herkunftsnachweis, bekommen:\n%s", out)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("die geladene Datei wurde trotz abgelehnter Herkunft ausgeführt")
+	}
+	raw, _ := os.ReadFile(ghLog)
+	for _, want := range []string{"attestation verify", "--bundle", "release-nightly.yml", "refs/heads/main"} {
+		if !bytes.Contains(raw, []byte(want)) {
+			t.Errorf("gh-Aufruf ohne %q: %s", want, raw)
+		}
 	}
 }
